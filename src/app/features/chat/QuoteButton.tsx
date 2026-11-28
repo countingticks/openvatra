@@ -73,6 +73,23 @@ export function QuoteButton({
         card: spot(rect, box, area, cardHalfWidth, cardHeight)
       })
     }
+    // A mouse selection is only offered once the button is released; the words change under the pointer until then.
+    let dragging = false
+    const onSelectionChange = (): void => {
+      if (!dragging) {
+        update()
+        return
+      }
+      if (!card.current) setPlaced(null)
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.button === 0) dragging = true
+    }
+    const onPointerUp = (): void => {
+      if (!dragging) return
+      dragging = false
+      update()
+    }
     const hide = (): void => {
       setPlaced(null)
       setReplying(false)
@@ -81,12 +98,16 @@ export function QuoteButton({
       if (event.key === 'Escape') hide()
     }
     const scroller = container.current
-    document.addEventListener('selectionchange', update)
+    document.addEventListener('selectionchange', onSelectionChange)
     document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerup', onPointerUp)
+    scroller?.addEventListener('pointerdown', onPointerDown)
     scroller?.addEventListener('scroll', hide)
     return () => {
-      document.removeEventListener('selectionchange', update)
+      document.removeEventListener('selectionchange', onSelectionChange)
       document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerup', onPointerUp)
+      scroller?.removeEventListener('pointerdown', onPointerDown)
       scroller?.removeEventListener('scroll', hide)
     }
   }, [container])

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem, Event, Transcript } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import { routePath } from '@app/store/route'
+import { sidebarCurrent } from '@app/ui/sidebarStyles'
 import { Shell } from '@app/shell/Shell'
 import { selectRoute } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
@@ -97,6 +98,9 @@ describe('ChatList', () => {
     expect(routePath(selectRoute(store.getState()))).toBe('chat/c2')
     expect(row('Rust lifetimes, again')).toHaveAttribute('aria-current', 'page')
     expect(row('Trip to Cluj')).not.toHaveAttribute('aria-current')
+    sidebarCurrent.split(' ').forEach((name) => expect(row('Rust lifetimes, again')).toHaveClass(name))
+    expect(row('Trip to Cluj')).not.toHaveClass('bg-sidebar-accent')
+    expect(row('Trip to Cluj')).not.toHaveClass('font-medium')
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Rust lifetimes, again' })
     ).toBeInTheDocument()
@@ -395,8 +399,11 @@ describe('chat actions', () => {
       coreWrites(rendered.coreHttp).filter((write) => write.method === 'DELETE')
 
     fireEvent.click(within(await openActions('Trip to Cluj')).getByRole('menuitem', { name: 'Delete' }))
-    const dialog = await screen.findByRole('dialog', { name: "Delete 'Trip to Cluj'?" })
-    expect(within(dialog).getByText("This can't be undone.")).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: 'Delete chat' })
+    expect(
+      within(dialog).getByText("Are you sure you want to delete “Trip to Cluj”? This can't be undone.")
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull()
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus())
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -408,6 +415,20 @@ describe('chat actions', () => {
     await waitFor(() =>
       expect(deletes()).toEqual([{ method: 'DELETE', path: '/api/chats/c1', body: undefined }])
     )
+  })
+
+  it('cuts a long title to 60 characters in the delete question', async () => {
+    const long = 'abcdefghij'.repeat(7)
+    show([chat('c1', long)])
+
+    fireEvent.click(within(await openActions(long)).getByRole('menuitem', { name: 'Delete' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete chat' })
+
+    expect(
+      within(dialog).getByText(
+        `Are you sure you want to delete “${long.slice(0, 60)}…”? This can't be undone.`
+      )
+    ).toBeInTheDocument()
   })
 
   describe('search', () => {

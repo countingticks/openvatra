@@ -999,6 +999,38 @@ describe('ChatScreen', () => {
       expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull()
     })
 
+    it('a mouse selection shows Quote only once the button is released', async () => {
+      show({ open: { transcript: answered('Some answer words') } })
+      const words = await screen.findByText('Some answer words')
+
+      fireEvent.pointerDown(words, { button: 0 })
+      select(textOf(words), 5, 11)
+      expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull()
+      fireEvent.pointerUp(document)
+      expect(await screen.findByRole('button', { name: 'Quote' })).toBeInTheDocument()
+    })
+
+    it('a selection cleared before the button is released shows no Quote', async () => {
+      show({ open: { transcript: answered('Some answer words') } })
+      const words = await screen.findByText('Some answer words')
+
+      fireEvent.pointerDown(words, { button: 0 })
+      select(textOf(words), 5, 11)
+      document.getSelection()?.removeAllRanges()
+      fireEvent(document, new Event('selectionchange'))
+      fireEvent.pointerUp(document)
+      expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull()
+    })
+
+    it('a secondary-button press does not hold Quote back', async () => {
+      show({ open: { transcript: answered('Some answer words') } })
+      const words = await screen.findByText('Some answer words')
+
+      fireEvent.pointerDown(words, { button: 2 })
+      select(textOf(words), 5, 11)
+      expect(await screen.findByRole('button', { name: 'Quote' })).toBeInTheDocument()
+    })
+
     it('a selection over 4,000 characters shows Quote as aria-disabled with its title', async () => {
       show({ open: { transcript: answered('x'.repeat(4001)) } })
       const words = await screen.findByText('x'.repeat(4001))
