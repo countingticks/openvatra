@@ -59,7 +59,7 @@ export function QuoteReply({
       <p className="ml-1 line-clamp-2 border-l-2 border-border pl-3 text-sm whitespace-pre-wrap text-muted-foreground">
         {text}
       </p>
-      <div className="flex items-end gap-1">
+      <div className="flex min-h-[30px] items-end gap-1">
         <textarea
           ref={field}
           rows={1}
