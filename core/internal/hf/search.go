@@ -178,7 +178,7 @@ func searchHit(m hfModel, seen map[string]bool) (Repo, bool) {
 	for i, s := range m.Siblings {
 		names[i] = s.RFilename
 	}
-	quants := quantCount(names)
+	quants, projector := scanNames(names)
 	if quants < 1 {
 		return Repo{}, false
 	}
@@ -189,20 +189,21 @@ func searchHit(m hfModel, seen map[string]bool) (Repo, bool) {
 		Downloads: m.Downloads,
 		Likes:     m.Likes,
 		UpdatedAt: m.LastModified,
-		Tags:      tagsFor(name, m.Tags, m.PipelineTag, false),
+		Tags:      tagsFor(name, m.Tags, m.PipelineTag, projector),
 		Quants:    quants,
 	}, true
 }
 
-// quantCount is the number of groups Files would list from these repo paths, judged by name alone: sizes and
-// hashes are not in a search answer, so Files may still drop a group counted here (decision 23).
-func quantCount(names []string) int {
+// scanNames is what Files would list from these repo paths, judged by name alone: the number of quant groups,
+// and whether a usable projector is there too. Sizes and hashes are not in a search answer, so Files may still drop
+// a group counted here (decision 23).
+func scanNames(names []string) (quants int, projector bool) {
 	entries := make([]treeEntry, len(names))
 	for i, n := range names {
 		entries[i] = treeEntry{Type: "file", Path: n}
 	}
-	groups, _ := groupFiles(entries, func(e treeEntry) (GroupFile, bool) {
+	groups, projectors := groupFiles(entries, func(e treeEntry) (GroupFile, bool) {
 		return GroupFile{Name: path.Base(e.Path), Path: e.Path}, checkName(e.Path)
 	})
-	return len(groups)
+	return len(groups), len(projectors) > 0
 }
