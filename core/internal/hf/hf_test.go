@@ -167,10 +167,10 @@ func TestSearchRecordedAnswer(t *testing.T) {
 		updated          string
 		tags             []string
 	}{
-		{"DavidAU", "Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF", 1873950, 4349, "2026-11-24T04:17:40Z", []string{"Code"}},
-		{"ISTA-DASLab", "Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF", 970097, 688, "2026-10-19T17:48:41Z", []string{"Code", "MoE"}},
-		{"nerkyor", "Qwen3.8-27B-Coder390-EfficientThink-Opus5.5-GPT6Astra-Grok4.7-DSV4Pro-K3-SFT-RLOO-MTP-DFlash2", 890761, 595, "2026-11-15T13:32:17Z", []string{"Code"}},
-		{"ccore", "Qwen3.5-4B-3D-Coder", 636513, 1192, "2026-11-06T01:12:46Z", []string{"Code"}},
+		{"DavidAU", "Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF", 1873950, 4349, "2026-11-24T04:17:40Z", []string{"Code", "Vision"}},
+		{"ISTA-DASLab", "Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF", 970097, 688, "2026-10-19T17:48:41Z", []string{"Code", "Vision", "MoE"}},
+		{"nerkyor", "Qwen3.8-27B-Coder390-EfficientThink-Opus5.5-GPT6Astra-Grok4.7-DSV4Pro-K3-SFT-RLOO-MTP-DFlash2", 890761, 595, "2026-11-15T13:32:17Z", []string{"Code", "Vision"}},
+		{"ccore", "Qwen3.5-4B-3D-Coder", 636513, 1192, "2026-11-06T01:12:46Z", []string{"Code", "Vision"}},
 		{"llmfan46", "Qwen3-Coder-Next-Uncensored-Heretic-GGUF", 607818, 6, "2026-08-30T05:27:30Z", []string{"Code"}},
 		{"Qwen", "Qwen2.5-Coder-7B-Instruct-GGUF", 521041, 683, "2024-11-12T07:59:32Z", []string{"Code"}},
 		{"unsloth", "Qwen3-Coder-30B-A3B-Instruct-GGUF", 459823, 1240, "2026-01-30T06:29:38Z", []string{"Code", "MoE"}},

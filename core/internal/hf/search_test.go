@@ -96,7 +96,8 @@ func TestSearchRecordedAnswerPagesAndQuants(t *testing.T) {
 		t.Fatalf("page 0 = %v (hasMore %v), want the first 10 in order", ids(first), first.HasMore)
 	}
 
-	// Files on a tree of the same names (size 1, a valid sha) lists as many groups as search counted.
+	// Files on a tree of the same names (size 1, a valid sha) lists as many groups as search counted and
+	// the same Vision tag.
 	for i, r := range first.Repos {
 		entries := []string{}
 		for _, s := range recorded[i].Siblings {
@@ -109,6 +110,9 @@ func TestSearchRecordedAnswerPagesAndQuants(t *testing.T) {
 		}
 		if r.Quants != len(l.Groups) || r.Quants < 1 {
 			t.Errorf("%s: quants = %d, Files lists %d", r.ID, r.Quants, len(l.Groups))
+		}
+		if slices.Contains(r.Tags, "Vision") != slices.Contains(l.Tags, "Vision") {
+			t.Errorf("%s: search tags %v, Files tags %v", r.ID, r.Tags, l.Tags)
 		}
 	}
 	if r := first.Repos[1]; r.ID != "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF" || r.Quants != 1 {
@@ -124,25 +128,47 @@ func TestSearchRecordedAnswerPagesAndQuants(t *testing.T) {
 	}
 }
 
-func TestSearchQuantCount(t *testing.T) {
+func TestSearchScanNames(t *testing.T) {
 	cases := []struct {
-		name  string
-		names []string
-		want  int
+		name      string
+		names     []string
+		want      int
+		projector bool
 	}{
-		{"split parts count once", []string{"m-Q4_K_M-00001-of-00002.gguf", "m-Q4_K_M-00002-of-00002.gguf"}, 1},
-		{"a split group missing a part counts 0", []string{"m-Q4_K_M-00001-of-00003.gguf", "m-Q4_K_M-00002-of-00003.gguf"}, 0},
-		{"projectors count 0", []string{"mmproj-F16.gguf", "sub/MMPROJ-m-BF16.gguf"}, 0},
-		{"the same quant in two folders counts 2", []string{"a/x-Q4_K_M.gguf", "b/y-Q4_K_M.gguf"}, 2},
-		{"an unsafe segment counts 0", []string{"bad dir/m-Q4_K_M.gguf", "../m-Q5_K_M.gguf"}, 0},
-		{"other files count 0", []string{".gitattributes", "README.md"}, 0},
+		{"split parts count once", []string{"m-Q4_K_M-00001-of-00002.gguf", "m-Q4_K_M-00002-of-00002.gguf"}, 1, false},
+		{"a split group missing a part counts 0", []string{"m-Q4_K_M-00001-of-00003.gguf", "m-Q4_K_M-00002-of-00003.gguf"}, 0, false},
+		{"projectors count 0", []string{"mmproj-F16.gguf", "sub/MMPROJ-m-BF16.gguf"}, 0, true},
+		{"the same quant in two folders counts 2", []string{"a/x-Q4_K_M.gguf", "b/y-Q4_K_M.gguf"}, 2, false},
+		{"an unsafe segment counts 0", []string{"bad dir/m-Q4_K_M.gguf", "../m-Q5_K_M.gguf"}, 0, false},
+		{"other files count 0", []string{".gitattributes", "README.md"}, 0, false},
+		{"an unsafe projector is not counted", []string{"../mmproj-F16.gguf", "m-Q4_K_M.gguf"}, 1, false},
+		{"a projector with a quant", []string{"mmproj-F16.gguf", "m-Q4_K_M.gguf"}, 1, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := quantCount(tc.names); got != tc.want {
-				t.Fatalf("quantCount(%v) = %d, want %d", tc.names, got, tc.want)
+			if got, projector := scanNames(tc.names); got != tc.want || projector != tc.projector {
+				t.Fatalf("scanNames(%v) = %d, %v, want %d, %v", tc.names, got, projector, tc.want, tc.projector)
 			}
 		})
+	}
+}
+
+func TestSearchVisionFromProjector(t *testing.T) {
+	f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": servePages(0, func(int) []string {
+		return []string{
+			`{"id":"o/v","tags":["gguf"],"siblings":[{"rfilename":"m-Q4_K_M.gguf"},{"rfilename":"mmproj-F16.gguf"}]}`,
+			`{"id":"o/t","tags":["gguf"],"siblings":[{"rfilename":"m-Q4_K_M.gguf"}]}`,
+		}
+	})})
+	p := searchPage(t, f.client(t, Config{}), "qwen", 0)
+	if !slices.Equal(ids(p), []string{"o/v", "o/t"}) {
+		t.Fatalf("repos = %v", ids(p))
+	}
+	if !slices.Contains(p.Repos[0].Tags, "Vision") {
+		t.Errorf("o/v tags = %v, want Vision", p.Repos[0].Tags)
+	}
+	if slices.Contains(p.Repos[1].Tags, "Vision") {
+		t.Errorf("o/t tags = %v, want no Vision", p.Repos[1].Tags)
 	}
 }
 
