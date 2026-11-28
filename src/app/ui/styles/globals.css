@@ -269,3 +269,10 @@
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
+
+/* One frame without transitions on a theme switch, so every colour changes at once (next-themes' technique). */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
