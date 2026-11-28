@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import { coreWrites, type FakeCoreHttp } from '../../../fakeCoreHttp'
 import { exampleConnection, renderWithStore } from '../../../renderWithStore'
@@ -494,6 +494,15 @@ describe('Get more models: pages of results', () => {
       return { body: { repos, page, hasMore: page < 2 } }
     })
   }
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+  afterEach(() => {
+    // @ts-expect-error jsdom has none; the describe added it
+    delete Element.prototype.scrollIntoView
+    delete document.documentElement.dataset.motion
+    vi.restoreAllMocks()
+  })
   const pageParams = (http: FakeCoreHttp): (string | null)[] =>
     searchRequests(http).map((url) => url.searchParams.get('page'))
   const next = (dialog: HTMLElement): HTMLElement => within(dialog).getByRole('button', { name: 'Next ›' })
@@ -526,6 +535,45 @@ describe('Get more models: pages of results', () => {
     expect(within(dialog).getByText('r11')).toBeInTheDocument()
     expect(pageParams(coreHttp)).toEqual(['0', '1'])
     await waitFor(() => expect(heading).toHaveFocus())
+  })
+
+  it('does not scroll on the first page', async () => {
+    await firstPage()
+
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('scrolls the heading to the top and focuses it without scrolling on Next', async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    const { dialog } = await firstPage()
+
+    fireEvent.click(next(dialog))
+
+    const heading = await within(dialog).findByRole('heading', { name: 'Results 11–20' })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts[0]).toBe(heading)
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' })
+    expect(focus.mock.contexts).toContain(heading)
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  })
+
+  it('scrolls instantly with Animations off', async () => {
+    const { dialog } = await firstPage()
+    // After the shell has made its own decision on <html>.
+    await act(async () => {
+      document.documentElement.dataset.motion = 'reduce'
+    })
+    fireEvent.click(next(dialog))
+    await within(dialog).findByText('Results 11–20')
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+
+    fireEvent.click(previous(dialog))
+    await within(dialog).findByText('Results 1–10')
+
+    await waitFor(() =>
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' })
+    )
   })
 
   it('disables Next on the last page', async () => {
