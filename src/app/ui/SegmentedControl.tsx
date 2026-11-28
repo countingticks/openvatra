@@ -66,8 +66,7 @@ export function SegmentedControl<T extends string>({
           style={{ width: pill.width, transform: `translateX(${pill.left}px)` }}
           className={cn(
             'absolute top-[3px] bottom-[3px] left-0 rounded-md bg-popover shadow-sm dark:bg-accent',
-            pill.slide &&
-              'transition-[transform,width] duration-200 ease-out in-data-[motion=reduce]:transition-none'
+            pill.slide && 'transition-[transform,width] duration-200 ease-out'
           )}
         />
       )}

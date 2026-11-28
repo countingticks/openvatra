@@ -151,8 +151,8 @@ export function modelDetail(model: ModelInfo): string {
 export function stateDot(state: ModelInfo['state']): string {
   switch (state) {
     case 'loading':
-      // The app's motion setting (data-motion on <html>) turns the pulse off.
-      return 'animate-pulse bg-brand in-data-[motion=reduce]:animate-none'
+      // The app's global motion rule (data-motion on <html>) stops the pulse.
+      return 'animate-pulse bg-brand'
     case 'ready':
       return 'bg-brand'
     case 'error':

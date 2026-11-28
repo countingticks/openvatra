@@ -172,8 +172,8 @@ function ChatView(): React.JSX.Element {
       <div className="relative flex h-full flex-col">
         {/* A div, not <header>: the title bar is the window's one banner landmark, and it keeps the drag region. */}
         <div
-          className="flex h-10 shrink-0 items-center pr-40 pl-5"
-          style={sidebarOpen ? undefined : { paddingLeft: 150 }}
+          data-sidebar={sidebarOpen ? 'open' : 'closed'}
+          className="flex h-10 shrink-0 items-center pr-40 pl-5 transition-[padding-left] duration-240 ease-[var(--panel-ease)] data-[sidebar=closed]:pl-[150px]"
         >
           <h1 className="truncate text-sm font-medium">
             {chatId === undefined ? 'New chat' : (chat?.chat.title ?? '')}
@@ -198,7 +198,7 @@ function ChatView(): React.JSX.Element {
                 size="icon"
                 aria-label="Scroll to latest"
                 onClick={jumpToLatest}
-                className="absolute bottom-3.5 left-1/2 size-[34px] -translate-x-1/2 animate-in rounded-full bg-background dark:bg-background duration-160 fade-in slide-in-from-bottom-1 in-data-[motion=reduce]:animate-none"
+                className="absolute bottom-3.5 left-1/2 size-[34px] -translate-x-1/2 animate-in rounded-full bg-background dark:bg-background duration-160 fade-in slide-in-from-bottom-1"
               >
                 <ArrowDown aria-hidden className="size-4" />
               </Button>

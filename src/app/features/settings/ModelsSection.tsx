@@ -110,10 +110,7 @@ export function ModelsSection(): React.JSX.Element {
           Advanced
           <ChevronDown
             aria-hidden
-            className={cn(
-              'size-4 text-muted-foreground transition-transform in-data-[motion=reduce]:transition-none',
-              showAdvanced && 'rotate-180'
-            )}
+            className={cn('size-4 text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}
           />
         </button>
         {showAdvanced && (

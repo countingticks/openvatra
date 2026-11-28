@@ -200,7 +200,7 @@ export function InstalledRow({
         aria-hidden={!expanded}
         inert={!expanded}
         className={cn(
-          'grid transition-[grid-template-rows,opacity] duration-200 ease-out in-data-[motion=reduce]:transition-none',
+          'grid transition-[grid-template-rows,opacity] duration-200 ease-out',
           expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
         )}
       >
