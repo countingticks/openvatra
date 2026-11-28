@@ -3,6 +3,7 @@ import { HfRepoRow } from './HfRepoRow'
 import { resultRange } from './hfText'
 import { failureReason } from './modelText'
 import { useSearchHfQuery } from '@app/core/generated'
+import { useReducedMotion } from '@app/ui/useReducedMotion'
 
 interface HfResultsProps {
   query: string
@@ -22,12 +23,15 @@ export function HfResults({ query }: HfResultsProps): React.JSX.Element {
   const heading = useRef<HTMLHeadingElement>(null)
   // Focus moves to the header only after a page turn, never on the first answer.
   const turned = useRef(false)
+  const reduced = useReducedMotion()
 
   useEffect(() => {
     if (!data || !turned.current) return
     turned.current = false
-    heading.current?.focus()
-  }, [data])
+    // Scroll first: Settings' pane keeps its offset across a page turn, and focus alone would not move it.
+    heading.current?.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+    heading.current?.focus({ preventScroll: true })
+  }, [data, reduced])
 
   function turn(to: number): void {
     turned.current = true
