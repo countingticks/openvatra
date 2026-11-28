@@ -2,6 +2,7 @@ import { Settings } from 'lucide-react'
 import { ChatList } from '@app/features/chat'
 import { cn } from '@app/lib/utils'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
+import { sidebarCurrent, sidebarIdle } from '@app/ui/sidebarStyles'
 import { selectActiveTab, selectSidebarOpen, settingsOpened, tabSelected } from '@app/store/uiSlice'
 import { settingsShortcut, sidebarId, tabs } from './tabs'
 
@@ -36,9 +37,7 @@ export function Sidebar(): React.JSX.Element {
               className={cn(
                 'flex h-8 items-center gap-2.5 rounded-sm px-2.5 text-left',
                 focusRing,
-                tab.id === activeTab
-                  ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-                  : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'
+                tab.id === activeTab ? sidebarCurrent : sidebarIdle
               )}
             >
               <tab.icon aria-hidden className="size-4" />

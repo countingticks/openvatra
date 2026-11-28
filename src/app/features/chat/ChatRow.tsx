@@ -22,6 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@app/ui/dropdown-menu'
+import { sidebarCurrent } from '@app/ui/sidebarStyles'
 import { useReducedMotion } from '@app/ui/useReducedMotion'
 import { useAppDispatch } from '@app/store/hooks'
 import { navigated } from '@app/store/uiSlice'
@@ -144,7 +145,7 @@ export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Ele
               className={cn(
                 'flex w-full items-center gap-2 rounded-sm py-1.5 pr-8 pl-2.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
                 current
-                  ? 'bg-background text-foreground'
+                  ? sidebarCurrent
                   : 'text-muted-foreground group-hover:bg-sidebar-accent/60 group-hover:text-sidebar-foreground'
               )}
             >

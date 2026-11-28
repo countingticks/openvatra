@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem, Event, Transcript } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import { routePath } from '@app/store/route'
+import { sidebarCurrent } from '@app/ui/sidebarStyles'
 import { Shell } from '@app/shell/Shell'
 import { selectRoute } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
@@ -97,6 +98,9 @@ describe('ChatList', () => {
     expect(routePath(selectRoute(store.getState()))).toBe('chat/c2')
     expect(row('Rust lifetimes, again')).toHaveAttribute('aria-current', 'page')
     expect(row('Trip to Cluj')).not.toHaveAttribute('aria-current')
+    sidebarCurrent.split(' ').forEach((name) => expect(row('Rust lifetimes, again')).toHaveClass(name))
+    expect(row('Trip to Cluj')).not.toHaveClass('bg-sidebar-accent')
+    expect(row('Trip to Cluj')).not.toHaveClass('font-medium')
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Rust lifetimes, again' })
     ).toBeInTheDocument()
