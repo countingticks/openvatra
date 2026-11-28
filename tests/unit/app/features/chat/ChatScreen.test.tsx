@@ -12,7 +12,7 @@ import type {
 import type { ModelInfo } from '@app/core/types'
 import { ChatScreen } from '@app/features/chat'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
-import { navigated, selectCanGoBack, selectRoute } from '@app/store/uiSlice'
+import { navigated, selectCanGoBack, selectRoute, sidebarToggled } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
 
@@ -436,6 +436,24 @@ describe('ChatScreen', () => {
       store.dispatch(navigated({ tab: 'chat' }))
     })
     expect(screen.getByRole('heading', { level: 1, name: 'New chat' })).toBeInTheDocument()
+  })
+
+  it('marks the title header open or closed with the sidebar, never with an inline padding', async () => {
+    const { store } = show({ open: {} })
+    const header = (await screen.findByRole('heading', { level: 1, name: 'Quantization formats' }))
+      .parentElement!
+    expect(header).toHaveAttribute('data-sidebar', 'open')
+
+    act(() => {
+      store.dispatch(sidebarToggled())
+    })
+    expect(header).toHaveAttribute('data-sidebar', 'closed')
+
+    act(() => {
+      store.dispatch(sidebarToggled())
+    })
+    expect(header).toHaveAttribute('data-sidebar', 'open')
+    expect(header.style.paddingLeft).toBe('')
   })
 
   it('announces "Answer finished" once an answer completes, not what was there on opening', async () => {

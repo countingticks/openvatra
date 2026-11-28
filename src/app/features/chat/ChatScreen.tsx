@@ -172,8 +172,8 @@ function ChatView(): React.JSX.Element {
       <div className="relative flex h-full flex-col">
         {/* A div, not <header>: the title bar is the window's one banner landmark, and it keeps the drag region. */}
         <div
-          className="flex h-10 shrink-0 items-center pr-40 pl-5"
-          style={sidebarOpen ? undefined : { paddingLeft: 150 }}
+          data-sidebar={sidebarOpen ? 'open' : 'closed'}
+          className="flex h-10 shrink-0 items-center pr-40 pl-5 transition-[padding-left] duration-240 ease-[var(--panel-ease)] data-[sidebar=closed]:pl-[150px]"
         >
           <h1 className="truncate text-sm font-medium">
             {chatId === undefined ? 'New chat' : (chat?.chat.title ?? '')}
