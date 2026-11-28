@@ -23,7 +23,7 @@ const engines: { value: Engine; label: string }[] = [
 ]
 
 // The numbers jump while the first measurement settles, and animate once they are true.
-const slide = 'transition-[width] in-data-[motion=reduce]:transition-none'
+const slide = 'transition-[width]'
 
 const gigabytes = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`
 

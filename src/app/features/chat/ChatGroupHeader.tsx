@@ -1,6 +1,5 @@
 import { ChevronDown } from 'lucide-react'
 import { cn } from '@app/lib/utils'
-import { useReducedMotion } from '@app/ui/useReducedMotion'
 
 /** A group's fold button: chevron and label. */
 export function ChatGroupHeader({
@@ -15,7 +14,6 @@ export function ChatGroupHeader({
   controls?: string
   onToggle(): void
 }): React.JSX.Element {
-  const reducedMotion = useReducedMotion()
   return (
     <button
       type="button"
@@ -26,11 +24,7 @@ export function ChatGroupHeader({
     >
       <ChevronDown
         aria-hidden
-        className={cn(
-          'size-3 shrink-0',
-          !reducedMotion && 'transition-transform duration-[160ms]',
-          folded && '-rotate-90'
-        )}
+        className={cn('size-3 shrink-0', 'transition-transform duration-[160ms]', folded && '-rotate-90')}
       />
       {label}
     </button>

@@ -14,6 +14,7 @@
  * (lightness, chroma, hue): equal L looks equally bright. The hex each one came from is in the comment.
  */
 :root {
+  --panel-ease: cubic-bezier(0.2, 0, 0, 1);
   --radius: 0.625rem;
   --background: oklch(1 0 0); /* #FFFFFF */
   --foreground: oklch(0.21 0.006 285.9); /* #18181B */
@@ -243,7 +244,6 @@
  */
 @layer components {
   .sidebar-panel {
-    --panel-ease: cubic-bezier(0.2, 0, 0, 1);
     transition:
       width 240ms var(--panel-ease),
       visibility 0s linear 0s;
@@ -254,9 +254,18 @@
       width 240ms var(--panel-ease),
       visibility 0s linear 240ms;
   }
-  /* Animations off (Settings, or Windows via System): data-motion on <html> is the app's one decision. */
-  :root[data-motion='reduce'] .sidebar-panel,
-  :root[data-motion='reduce'] .sidebar-panel[data-state='closed'] {
-    transition: none;
-  }
+}
+
+/* Animations off (Settings, or Windows via System): data-motion on <html> is the app's one decision.
+   0.01ms, not none, so animationend/transitionend still fire: Base UI waits on them to unmount a closing
+   popup. */
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
 }

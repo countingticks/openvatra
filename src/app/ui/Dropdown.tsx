@@ -82,7 +82,7 @@ export function Dropdown<T extends string>({
         <Select.Icon>
           <ChevronDown
             aria-hidden
-            className="size-3.5 text-muted-foreground transition-transform group-data-popup-open:rotate-180 in-data-[motion=reduce]:transition-none"
+            className="size-3.5 text-muted-foreground transition-transform group-data-popup-open:rotate-180"
           />
         </Select.Icon>
       </Select.Trigger>

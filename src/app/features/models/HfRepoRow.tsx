@@ -58,10 +58,7 @@ export function HfRepoRow({ repo }: HfRepoRowProps): React.JSX.Element {
           onClick={() => setOpen(!open)}
           className="group flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ChevronRight
-            aria-hidden
-            className="size-4 transition-transform in-data-[motion=reduce]:transition-none group-aria-expanded:rotate-90"
-          />
+          <ChevronRight aria-hidden className="size-4 transition-transform group-aria-expanded:rotate-90" />
         </button>
       </div>
       {open && <HfFileGroups owner={repo.owner} name={repo.name} onTags={onTags} />}

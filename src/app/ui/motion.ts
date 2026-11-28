@@ -1,6 +1,6 @@
 // Whether the app animates. One decision for the whole UI, made from Settings → Animations and Windows' own
-// reduced-motion preference, and written onto <html data-motion="reduce" | "full">: CSS transitions key off the
-// attribute, and components read it through useReducedMotion.
+// reduced-motion preference, and written onto <html data-motion="reduce" | "full">: CSS follows the
+// attribute through one global rule in globals.css; components with JS motion read it through useReducedMotion.
 import type { Settings } from '@shared/settings'
 
 export const motionAttribute = 'data-motion'

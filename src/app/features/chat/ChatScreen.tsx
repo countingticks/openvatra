@@ -198,7 +198,7 @@ function ChatView(): React.JSX.Element {
                 size="icon"
                 aria-label="Scroll to latest"
                 onClick={jumpToLatest}
-                className="absolute bottom-3.5 left-1/2 size-[34px] -translate-x-1/2 animate-in rounded-full bg-background dark:bg-background duration-160 fade-in slide-in-from-bottom-1 in-data-[motion=reduce]:animate-none"
+                className="absolute bottom-3.5 left-1/2 size-[34px] -translate-x-1/2 animate-in rounded-full bg-background dark:bg-background duration-160 fade-in slide-in-from-bottom-1"
               >
                 <ArrowDown aria-hidden className="size-4" />
               </Button>

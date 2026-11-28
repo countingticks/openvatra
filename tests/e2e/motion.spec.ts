@@ -54,3 +54,36 @@ test('Animations On: the sidebar slides (60 ms in, it is still on its way)', asy
   expect(width).toBeGreaterThan(0)
   expect(width).toBeLessThan(224)
 })
+
+test('System with Windows asking for less motion: Settings opens without animating', async () => {
+  await mainWindow.keyboard.press('Control+,')
+  const settings = mainWindow.getByRole('dialog', { name: 'Settings' })
+  await settings
+    .getByRole('radiogroup', { name: 'Animations' })
+    .getByRole('radio', { name: 'System' })
+    .click()
+  await mainWindow.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+
+  // Playwright pins prefers-reduced-motion to no-preference, so the test sets what Windows would.
+  await mainWindow.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(mainWindow.locator('html')).toHaveAttribute('data-motion', 'reduce')
+
+  const running = await mainWindow.evaluate(async () => {
+    const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true }))
+    let dialog = document.querySelector('[role="dialog"]')
+    while (!dialog) {
+      await frame()
+      dialog = document.querySelector('[role="dialog"]')
+    }
+    await frame()
+    return dialog.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length
+  })
+  expect(running).toBe(0)
+
+  // The closing animation's end event still fires, so the dialog unmounts.
+  await mainWindow.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+  await mainWindow.emulateMedia({ reducedMotion: null })
+})

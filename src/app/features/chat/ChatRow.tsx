@@ -23,7 +23,6 @@ import {
   DropdownMenuTrigger
 } from '@app/ui/dropdown-menu'
 import { sidebarCurrent } from '@app/ui/sidebarStyles'
-import { useReducedMotion } from '@app/ui/useReducedMotion'
 import { useAppDispatch } from '@app/store/hooks'
 import { navigated } from '@app/store/uiSlice'
 import { DeleteChatDialog } from './DeleteChatDialog'
@@ -47,7 +46,6 @@ interface Action {
 export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Element {
   const dispatch = useAppDispatch()
   const platform = usePlatform()
-  const reducedMotion = useReducedMotion()
   const [updateChat] = useUpdateChatMutation()
   const [deleteChat] = useDeleteChatMutation()
   const [editing, setEditing] = useState(false)
@@ -160,10 +158,7 @@ export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Ele
               {/* Keeps "answering" and "cut off" a separate word in the button's name. */}{' '}
               {(state === 'queued' || state === 'running') && (
                 <span className="grid size-3 shrink-0 place-items-center">
-                  <span
-                    aria-hidden
-                    className={cn('size-1.5 rounded-full bg-primary', !reducedMotion && 'animate-pulse')}
-                  />
+                  <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-primary" />
                   <span className="sr-only">answering</span>
                 </span>
               )}
