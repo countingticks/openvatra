@@ -6,6 +6,7 @@
 //   npm run check -- tests/unit/foo       same, but only the unit tests under the given paths
 //   npm run check -- --e2e                all of the above, then build the app and run every end-to-end test
 //   npm run check -- tests/e2e/a.spec.ts  the checks, then build and run only the given end-to-end specs
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- a plain JS script, there is no type syntax to put it in */
 import { spawn } from 'node:child_process'
 
 const args = process.argv.slice(2)
