@@ -7,6 +7,7 @@ import { usePlatform } from '@app/platform/usePlatform'
 import { ChatGroupHeader } from './ChatGroupHeader'
 import { chatGroupIds, groupChats, type ChatGroupId } from './chatGroups'
 import { ChatRow } from './ChatRow'
+import { Hint } from '@app/ui/Hint'
 import { useLocalDay } from './useLocalDay'
 
 const searchDelayMs = 200
@@ -72,26 +73,28 @@ export function ChatList(): React.JSX.Element {
           Chats
         </h2>
         <div className="flex items-center gap-0.5">
-          <button
-            ref={searchButton}
-            type="button"
-            aria-label="Search chats"
-            title="Search chats"
-            aria-expanded={searching}
-            onClick={toggleSearch}
-            className={iconButton}
-          >
-            <Search aria-hidden className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="New chat"
-            title="New chat"
-            onClick={() => dispatch(navigated({ tab: 'chat' }))}
-            className={iconButton}
-          >
-            <Plus aria-hidden className="size-3.5" />
-          </button>
+          <Hint label="Search chats" side="bottom">
+            <button
+              ref={searchButton}
+              type="button"
+              aria-label="Search chats"
+              aria-expanded={searching}
+              onClick={toggleSearch}
+              className={iconButton}
+            >
+              <Search aria-hidden className="size-3.5" />
+            </button>
+          </Hint>
+          <Hint label="New chat" side="bottom">
+            <button
+              type="button"
+              aria-label="New chat"
+              onClick={() => dispatch(navigated({ tab: 'chat' }))}
+              className={iconButton}
+            >
+              <Plus aria-hidden className="size-3.5" />
+            </button>
+          </Hint>
         </div>
       </div>
       {searching && (

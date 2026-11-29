@@ -3,6 +3,7 @@ import { ArrowUp, Square } from 'lucide-react'
 import { usePlatform } from '@app/platform/usePlatform'
 import type { Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
+import { Hint } from '@app/ui/Hint'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
 
 const draftKey = (chatId: string | undefined): string => `chat.draft:${chatId || 'new'}`
@@ -224,27 +225,29 @@ export function Composer({
             className="field-sizing-content max-h-[188px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-[15px] leading-[22px] outline-none placeholder:text-muted-foreground"
           />
           {answering ? (
-            <button
-              type="button"
-              aria-label="Stop (Esc)"
-              title="Stop (Esc)"
-              onClick={onStop}
-              className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Square aria-hidden className="size-4 fill-current" />
-            </button>
-          ) : (
-            sendable && (
+            <Hint label="Stop" shortcut="Escape">
               <button
                 type="button"
-                aria-label="Send (Enter)"
-                title="Send (Enter)"
-                disabled={sending}
-                onClick={() => void send()}
-                className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                aria-label="Stop (Esc)"
+                onClick={onStop}
+                className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ArrowUp aria-hidden className="size-5" strokeWidth={2.4} />
+                <Square aria-hidden className="size-4 fill-current" />
               </button>
+            </Hint>
+          ) : (
+            sendable && (
+              <Hint label="Send" shortcut="Enter">
+                <button
+                  type="button"
+                  aria-label="Send (Enter)"
+                  disabled={sending}
+                  onClick={() => void send()}
+                  className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                >
+                  <ArrowUp aria-hidden className="size-5" strokeWidth={2.4} />
+                </button>
+              </Hint>
             )
           )}
         </div>

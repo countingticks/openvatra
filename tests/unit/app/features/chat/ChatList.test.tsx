@@ -9,6 +9,7 @@ import { selectRoute } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
 import type { OptionalMember } from '../../../fakePlatform'
 import { renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 
 const chat = (id: string, title: string, overrides: Partial<ChatItem> = {}): ChatItem => ({
   id,
@@ -114,6 +115,17 @@ describe('ChatList', () => {
 
     expect(routePath(selectRoute(store.getState()))).toBe('chat')
     expect(screen.getByRole('heading', { level: 1, name: 'New chat' })).toBeInTheDocument()
+  })
+
+  it('hints Search chats and New chat without a native title', async () => {
+    show([chat('c1', 'Trip to Cluj')], { lastRoute: 'chat/c1' })
+    await screen.findByRole('list', { name: 'Chats' })
+    const search = screen.getByRole('button', { name: 'Search chats' })
+    const create = screen.getByRole('button', { name: 'New chat' })
+
+    expect(search).not.toHaveAttribute('title')
+    expect(create).not.toHaveAttribute('title')
+    expect(await showHint(create)).toHaveTextContent('New chat')
   })
 
   it('says which chat is answering and which was cut off', async () => {

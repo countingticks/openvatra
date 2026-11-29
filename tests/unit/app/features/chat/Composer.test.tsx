@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Quote } from '@app/core/generated'
 import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
 import { renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 
 function show(
   storage: Record<string, string> = {},
@@ -186,6 +187,15 @@ describe('Composer quote', () => {
     expect(onSend).toHaveBeenLastCalledWith('Explain', expect.any(String), [{ text: 'q' }])
     expect(box()).toHaveValue('')
     expect(platform.storage.values.has('chat.quotes:c1')).toBe(false)
+  })
+
+  it('hints Send with its shortcut, without a native title', async () => {
+    show()
+    fireEvent.change(box(), { target: { value: 'hi' } })
+    const send = screen.getByRole('button', { name: 'Send (Enter)' })
+
+    expect(send).not.toHaveAttribute('title')
+    expect(await showHint(send)).toHaveTextContent('SendEnter')
   })
 
   it('an unreplied quote with an empty box shows no Send', () => {

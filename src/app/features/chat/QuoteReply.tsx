@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp } from 'lucide-react'
 import { maxReplyChars } from './quoteSelection'
+import { Hint } from '@app/ui/Hint'
 
 /** The card Quote opens where the button was: a reply to the quote. Enter adds it; Esc or a click outside closes it. */
 export function QuoteReply({
@@ -79,15 +80,16 @@ export function QuoteReply({
           className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-muted-foreground"
         />
         {reply.trim() !== '' && (
-          <button
-            type="button"
-            aria-label="Add quote (Enter)"
-            title="Add quote (Enter)"
-            onClick={add}
-            className="grid size-[30px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <ArrowUp aria-hidden className="size-4" strokeWidth={2.4} />
-          </button>
+          <Hint label="Add quote" shortcut="Enter">
+            <button
+              type="button"
+              aria-label="Add quote (Enter)"
+              onClick={add}
+              className="grid size-[30px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ArrowUp aria-hidden className="size-4" strokeWidth={2.4} />
+            </button>
+          </Hint>
         )}
       </div>
       {tooLong && <p className="px-1 text-xs text-destructive">At most 4,000 characters</p>}

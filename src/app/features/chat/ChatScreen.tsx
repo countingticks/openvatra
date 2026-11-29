@@ -16,6 +16,7 @@ import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
 import { Ember } from '@app/ui/Ember'
+import { Hint } from '@app/ui/Hint'
 import { OverlayScroll } from '@app/ui/OverlayScroll'
 import { PixelBackdrop } from '@app/ui/PixelBackdrop'
 import { Composer, type ComposerHandle } from './Composer'
@@ -193,15 +194,17 @@ function ChatView(): React.JSX.Element {
           }}
           overlay={
             showLatest && (
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label="Scroll to latest"
-                onClick={jumpToLatest}
-                className="absolute bottom-3.5 left-1/2 size-[34px] -translate-x-1/2 animate-in rounded-full bg-background dark:bg-background duration-160 fade-in slide-in-from-bottom-1"
-              >
-                <ArrowDown aria-hidden className="size-4" />
-              </Button>
+              <Hint label="Scroll to latest">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Scroll to latest"
+                  onClick={jumpToLatest}
+                  className="absolute bottom-3.5 left-1/2 size-[34px] -translate-x-1/2 animate-in rounded-full bg-background dark:bg-background duration-160 fade-in slide-in-from-bottom-1"
+                >
+                  <ArrowDown aria-hidden className="size-4" />
+                </Button>
+              </Hint>
             )
           }
         >

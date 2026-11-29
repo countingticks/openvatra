@@ -15,6 +15,7 @@ import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { navigated, selectCanGoBack, selectRoute, sidebarToggled } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 
 // Records each markdown parse, so a test can tell which answers re-rendered.
 const parsed = vi.hoisted(() => ({ texts: [] as string[] }))
@@ -360,6 +361,8 @@ describe('ChatScreen', () => {
       }
     })
     const stop = await screen.findByRole('button', { name: 'Stop (Esc)' })
+    expect(stop).not.toHaveAttribute('title')
+    expect(await showHint(stop)).toHaveTextContent('StopEsc')
 
     fireEvent.click(stop)
     fireEvent.keyDown(message(), { key: 'Escape' })
@@ -920,6 +923,7 @@ describe('ChatScreen', () => {
       expect(screen.queryByRole('button', { name: 'Add quote (Enter)' })).toBeNull()
 
       fireEvent.change(replyBox(), { target: { value: 'Explain this' } })
+      expect(screen.getByRole('button', { name: 'Add quote (Enter)' })).not.toHaveAttribute('title')
       fireEvent.click(screen.getByRole('button', { name: 'Add quote (Enter)' }))
 
       expect(
@@ -1059,14 +1063,15 @@ describe('ChatScreen', () => {
       expect(await screen.findByRole('button', { name: 'Quote' })).toBeInTheDocument()
     })
 
-    it('a selection over 4,000 characters shows Quote as aria-disabled with its title', async () => {
+    it('a selection over 4,000 characters shows Quote as aria-disabled with its reason', async () => {
       show({ open: { transcript: answered('x'.repeat(4001)) } })
       const words = await screen.findByText('x'.repeat(4001))
 
       select(textOf(words), 0, 4001)
       const quote = await screen.findByRole('button', { name: 'Quote' })
       expect(quote).toHaveAttribute('aria-disabled', 'true')
-      expect(quote).toHaveAttribute('title', 'Select at most 4,000 characters to quote')
+      expect(quote).toHaveAttribute('aria-description', 'Select at most 4,000 characters to quote')
+      expect(quote).not.toHaveAttribute('title')
       fireEvent.click(quote)
 
       expect(screen.queryByRole('group', { name: 'Quote' })).toBeNull()
