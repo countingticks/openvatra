@@ -113,7 +113,12 @@ test('a long code block collapses behind Expand, on an opaque card', async () =>
 test('hovering Copy answer shows its styled hint', async () => {
   const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
 
-  await conversation.getByRole('button', { name: 'Copy answer' }).hover()
+  const copy = conversation.getByRole('button', { name: 'Copy answer' })
+  await copy.hover()
+  // A second move inside the button: the hint opens from pointer movement, and the first one can land before the
+  // answer has finished laying out.
+  const box = await copy.boundingBox()
+  if (box) await mainWindow.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2 + 1)
 
   const hint = mainWindow.locator('[data-hint]')
   await expect(hint).toBeVisible()
