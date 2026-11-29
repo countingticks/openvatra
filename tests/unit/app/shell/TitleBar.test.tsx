@@ -2,6 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import { renderWithStore } from '../../renderWithStore'
+import { showHint } from '../../showHint'
 
 const titleBar = (): HTMLElement => screen.getByRole('banner')
 const windowButton = (name: string): HTMLElement => within(titleBar()).getByRole('button', { name })
@@ -14,6 +15,21 @@ describe('title bar', () => {
       .getAllByRole('button')
       .map((button) => button.getAttribute('aria-label'))
     expect(names).toEqual(['Menu', 'Sidebar', 'Back', 'Forward', 'Minimize', 'Maximize', 'Close'])
+  })
+
+  it('shows styled hints, not native titles', async () => {
+    renderWithStore(<Shell />)
+
+    for (const button of within(titleBar()).getAllByRole('button')) {
+      expect(button).not.toHaveAttribute('title')
+    }
+    expect(await showHint(windowButton('Sidebar'))).toHaveTextContent('Close sidebarCtrl+B')
+  })
+
+  it('names the window button in its hint', async () => {
+    renderWithStore(<Shell />)
+
+    expect(await showHint(windowButton('Minimize'))).toHaveTextContent('Minimize')
   })
 
   it('sends each window button to main', () => {

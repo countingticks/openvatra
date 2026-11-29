@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { ChevronRight, Download, Heart } from 'lucide-react'
 import { HfFileGroups } from './HfFileGroups'
 import { compactCount, quantsLabel, updatedAgo } from './hfText'
+import { Hint } from '@app/ui/Hint'
 import type { Repo } from '@app/core/generated'
 
 interface HfRepoRowProps {
@@ -51,15 +52,17 @@ export function HfRepoRow({ repo }: HfRepoRowProps): React.JSX.Element {
         <span className="w-[84px] shrink-0 text-right text-xs text-muted-foreground">
           {updatedAgo(repo.updatedAt, now)}
         </span>
-        <button
-          type="button"
-          aria-label={`Files in ${repo.owner}/${repo.name}`}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="group flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight aria-hidden className="size-4 transition-transform group-aria-expanded:rotate-90" />
-        </button>
+        <Hint label={open ? 'Hide files' : 'Files'}>
+          <button
+            type="button"
+            aria-label={`Files in ${repo.owner}/${repo.name}`}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="group flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronRight aria-hidden className="size-4 transition-transform group-aria-expanded:rotate-90" />
+          </button>
+        </Hint>
       </div>
       {open && <HfFileGroups owner={repo.owner} name={repo.name} onTags={onTags} />}
     </li>

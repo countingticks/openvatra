@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import { selectActiveTab, selectRoute } from '@app/store/uiSlice'
 import { renderWithStore } from '../../renderWithStore'
+import { showHint } from '../../showHint'
 
 const sidebar = (): HTMLElement => screen.getByRole('navigation', { name: 'Main' })
 const tabButton = (name: string): HTMLElement => within(sidebar()).getByRole('button', { name })
@@ -15,6 +16,13 @@ describe('Shell', () => {
       .getAllByRole('button')
       .map((button) => button.textContent)
     expect(names).toEqual(['Chat', 'Code', 'Automations'])
+  })
+
+  it('hints the tab name and its shortcut instead of a native title', async () => {
+    renderWithStore(<Shell />)
+
+    expect(tabButton('Chat')).not.toHaveAttribute('title')
+    expect(await showHint(tabButton('Chat'))).toHaveTextContent('ChatCtrl+1')
   })
 
   it('opens on Chat the first time', () => {
@@ -106,6 +114,7 @@ describe('Shell', () => {
     const row = screen.getByRole('button', { name: 'Settings' })
     expect(row).toHaveTextContent('Settings')
     expect(row).not.toHaveAttribute('title')
+    expect(await showHint(row)).toHaveTextContent('SettingsCtrl+,')
     expect(row).toHaveAttribute('aria-keyshortcuts', 'Control+Comma')
     expect(row).toHaveAttribute('aria-haspopup', 'dialog')
 

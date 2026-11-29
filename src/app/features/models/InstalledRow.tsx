@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { ModelOptionsForm } from './ModelOptionsForm'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 import { failureReason, formatSize, shortContext, stateDot } from './modelText'
 import { useRemoveModelMutation, useUnloadModelMutation, type ModelOptions } from '@app/core/generated'
 import { cn } from '@app/lib/utils'
@@ -182,16 +183,18 @@ export function InstalledRow({
         <span className="w-14 shrink-0 text-right text-xs text-muted-foreground">
           {formatSize(model.sizeBytes)}
         </span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Options for ${model.name}`}
-          aria-expanded={expanded}
-          aria-controls={optionsId}
-          onClick={onToggle}
-        >
-          <ChevronDown aria-hidden className={cn('transition-transform', expanded && 'rotate-180')} />
-        </Button>
+        <Hint label={expanded ? 'Hide options' : 'Options'}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Options for ${model.name}`}
+            aria-expanded={expanded}
+            aria-controls={optionsId}
+            onClick={onToggle}
+          >
+            <ChevronDown aria-hidden className={cn('transition-transform', expanded && 'rotate-180')} />
+          </Button>
+        </Hint>
       </div>
 
       {/* Always mounted so it can animate shut: grid rows go 0fr <-> 1fr. While closed it is hidden from assistive
