@@ -677,6 +677,10 @@ export type Memory = {
   ramBytes: number
   vramBytes: number
 }
+export type Thinking = {
+  effort: boolean
+  mode: 'none' | 'always' | 'toggle'
+}
 export type Model = {
   busy: boolean
   context: Choice | null
@@ -694,6 +698,8 @@ export type Model = {
   state: 'stopped' | 'loading' | 'ready' | 'error'
   /** Code, Vision, MoE, Embeddings, in that order */
   tags: string[]
+  /** chat models only: whether the chat template thinks first and takes a reasoning effort */
+  thinking?: Thinking | null
 }
 export type StateBody = {
   models: Model[]

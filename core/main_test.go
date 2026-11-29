@@ -926,6 +926,13 @@ func TestToProviderModels(t *testing.T) {
 			t.Fatalf("models = %+v", got)
 		}
 	})
+	t.Run("a chat model carries its thinking caps", func(t *testing.T) {
+		withThinking := []models.Model{{ID: "gpt", Kind: models.KindChat, Thinking: models.Thinking{Mode: models.ThinkingAlways, Effort: true}}}
+		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), withThinking, hw.Report{}, plain(unknownNeeds))
+		if len(got) != 1 || got[0].Thinking != (provider.Thinking{Mode: provider.ThinkingAlways, Effort: true}) {
+			t.Fatalf("models = %+v", got)
+		}
+	})
 	t.Run("--no-mmproj takes Vision away", func(t *testing.T) {
 		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Args: "--no-mmproj"}}}), found, hw.Report{}, plain(unknownNeeds))
 		if got[0].Vision {

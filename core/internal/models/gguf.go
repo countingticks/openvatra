@@ -122,6 +122,7 @@ type header struct {
 	name         string           // general.name, trimmed
 	pooling      map[string]int64 // "<arch>.pooling_type" -> value; the architecture key may come after it
 	ints         map[string]int64 // shape keys by full key; head_count_kv holds the largest of an array
+	thinking     Thinking         // derived from tokenizer.chat_template; the text itself is not kept
 
 	// The tensor table. A table that fails to read leaves tableOK false and the keys intact.
 	tableOK   bool
@@ -356,7 +357,7 @@ func (g *ggufReader) readTable(count uint64, h *header) error {
 // general.architecture.
 func parseHeader(r io.Reader, requireArch bool) (header, error) {
 	g := &ggufReader{r: bufio.NewReaderSize(r, 1<<16)}
-	h := header{pooling: map[string]int64{}, ints: map[string]int64{}}
+	h := header{pooling: map[string]int64{}, ints: map[string]int64{}, thinking: Thinking{Mode: ThinkingNone}}
 
 	var magic [4]byte
 	if err := g.read(magic[:]); err != nil || string(magic[:]) != "GGUF" {
@@ -401,6 +402,12 @@ func parseHeader(r io.Reader, requireArch bool) (header, error) {
 				return h, err
 			}
 			h.name = strings.TrimSpace(n)
+		case key == "tokenizer.chat_template" && t == typeString:
+			tpl, err := g.str()
+			if err != nil {
+				return h, err
+			}
+			h.thinking = thinkingOf(tpl)
 		case strings.HasSuffix(key, ".pooling_type"):
 			v, ok, err := g.readInt(t)
 			if err != nil {
@@ -599,6 +606,7 @@ type fileInfo struct {
 	blocks     []int
 	blockCount int
 	nextn      int
+	thinking   Thinking
 }
 
 // classify reads one file's header and returns its kind and shape, or KindUnreadable with the reason.
@@ -617,6 +625,7 @@ func classify(path string, size int64, requireArch bool) fileInfo {
 	return fileInfo{
 		kind: h.kind(), shape: h.shape(size), rawExperts: raw, tableOK: ok, moe: h.ints[h.architecture+".expert_count"] > 0,
 		name: h.name, blocks: h.blocks(), blockCount: blockCount, nextn: nextn,
+		thinking: h.thinking,
 	}
 }
 
@@ -656,4 +665,29 @@ func inspect(path string, requireArch bool) fileInfo {
 func kindOf(path string) (Kind, string) {
 	i := inspect(path, true)
 	return i.kind, i.msg
+}
+
+// Thinking modes: whether a chat template makes the model think before it answers.
+const (
+	ThinkingNone   = "none"
+	ThinkingAlways = "always"
+	ThinkingToggle = "toggle"
+)
+
+// Thinking is what a chat template says about reasoning.
+type Thinking struct {
+	Mode   string `json:"mode" enum:"none,always,toggle"`
+	Effort bool   `json:"effort"`
+}
+
+// thinkingOf reads the two facts off a chat template with plain substring checks.
+func thinkingOf(template string) Thinking {
+	t := Thinking{Mode: ThinkingNone, Effort: strings.Contains(template, "reasoning_effort")}
+	switch {
+	case strings.Contains(template, "enable_thinking"):
+		t.Mode = ThinkingToggle
+	case strings.Contains(template, "<think>"), strings.Contains(template, "reasoning_content"), t.Effort:
+		t.Mode = ThinkingAlways
+	}
+	return t
 }

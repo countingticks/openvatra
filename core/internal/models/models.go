@@ -38,6 +38,9 @@ type Model struct {
 	Shape engine.Shape
 	// GeneralName is the header's general.name, trimmed; "" when absent or unreadable.
 	GeneralName string
+	// Thinking is from the first file's tokenizer.chat_template; zero for embedding and unreadable models (callers
+	// ignore it there).
+	Thinking Thinking
 	// Name, Quant and Tags are set by Describe.
 	Name  string
 	Quant string // "" = unknown
@@ -157,6 +160,7 @@ func Discover(root string) ([]Model, error) {
 		// Read the header only for models that stay listed. Rerankers are hidden until a RAG step can use one.
 		info := inspect(m.Path, true)
 		m.Kind, m.Error, m.Shape, m.GeneralName = info.kind, info.msg, info.shape, info.name
+		m.Thinking = info.thinking
 		blocks := info.blocks
 		if n := partCount[m.Path]; n > 1 && m.Kind != KindUnreadable {
 			m.Shape, blocks = withParts(m, n, info)

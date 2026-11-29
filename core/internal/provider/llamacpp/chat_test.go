@@ -163,6 +163,30 @@ func TestCompleteNoThinkingTurnsThinkingOff(t *testing.T) {
 	}
 }
 
+func TestCompleteSendsReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name       string
+		noThinking bool
+		want       string
+	}{
+		{"effort alone", false, `{"reasoning_effort":"high"}`},
+		{"with no thinking", true, `{"enable_thinking":false,"reasoning_effort":"high"}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
+			req := hello()
+			req.NoThinking, req.Effort = tc.noThinking, "high"
+			if _, _, err := completeWith(t, up, req); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(requestKeys(t, up.bodies()[0])["chat_template_kwargs"]); got != tc.want {
+				t.Fatalf("chat_template_kwargs = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCompleteSendsMaxOutAndTemperature(t *testing.T) {
 	up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
 	temp := 0.25
