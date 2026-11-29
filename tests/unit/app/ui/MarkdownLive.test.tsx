@@ -42,6 +42,7 @@ describe('Markdown live', () => {
   it('shows a live answer closed code block whole', () => {
     render(<Markdown live text={'```ts\nconst a = 1\n```\n\nmore'} />)
 
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull()
   })
 })
