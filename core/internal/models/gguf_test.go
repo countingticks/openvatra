@@ -561,3 +561,30 @@ func TestCheckHeader(t *testing.T) {
 		t.Fatal("a non-GGUF stream gave no error")
 	}
 }
+
+func TestThinkingFromChatTemplate(t *testing.T) {
+	tests := []struct {
+		name string
+		tpl  *string
+		want Thinking
+	}{
+		{"qwen3 toggles", ptr("{%- if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>{%- endif %}"), Thinking{ThinkingToggle, false}},
+		{"deepseek r1 always thinks", ptr("{{ bos }}<｜Assistant｜><think>\n"), Thinking{ThinkingAlways, false}},
+		{"gpt-oss has an effort", ptr("Reasoning: {{ reasoning_effort }}<|channel|>analysis"), Thinking{ThinkingAlways, true}},
+		{"plain template", ptr("{% for message in messages %}{{ message.content }}{% endfor %}"), Thinking{ThinkingNone, false}},
+		{"no template key", nil, Thinking{ThinkingNone, false}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := denseKeys()
+			if tc.tpl != nil {
+				keys = append(keys, strKV("tokenizer.chat_template", *tc.tpl))
+			}
+			if got := discoverOne(t, buildHeader(3, keys...)).Thinking; got != tc.want {
+				t.Errorf("Thinking = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
