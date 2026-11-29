@@ -109,3 +109,13 @@ test('a long code block collapses behind Expand, on an opaque card', async () =>
   expect(background).not.toBe('transparent')
   expect(background).not.toMatch(/\/\s*0?\.\d+\s*\)|rgba\([^)]*,\s*0?\.\d+\s*\)/)
 })
+
+test('hovering Copy answer shows its styled hint', async () => {
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+
+  await conversation.getByRole('button', { name: 'Copy answer' }).hover()
+
+  const hint = mainWindow.locator('[data-hint]')
+  await expect(hint).toBeVisible()
+  await expect(hint).toHaveText('Copy')
+})

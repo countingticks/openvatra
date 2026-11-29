@@ -3,6 +3,7 @@ import { Pencil } from 'lucide-react'
 import type { Quote } from '@app/core/generated'
 import { cn } from '@app/lib/utils'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 import { AnswerActions } from './AnswerActions'
 import { AnswerBlock } from './AnswerBlock'
 import { thoughtLabel } from './answerText'
@@ -110,18 +111,19 @@ export function Transcript({
                 label="Copy message"
               />
               {starters.has(entry.key) && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Edit message"
-                  aria-disabled={!idle || undefined}
-                  title={idle ? undefined : 'Stop the answer first'}
-                  onClick={() => {
-                    if (idle) setEditing(entry.key)
-                  }}
-                >
-                  <Pencil aria-hidden className="size-3.5" />
-                </Button>
+                <Hint label={idle ? 'Edit' : 'Stop the answer first'} describe={!idle}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Edit message"
+                    aria-disabled={!idle || undefined}
+                    onClick={() => {
+                      if (idle) setEditing(entry.key)
+                    }}
+                  >
+                    <Pencil aria-hidden className="size-3.5" />
+                  </Button>
+                </Hint>
               )}
               {starters.has(entry.key) && (
                 <RewindButton blocked={!idle} onRewind={() => onRewind(entry.runId)} />

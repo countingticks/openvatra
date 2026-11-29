@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Undo2 } from 'lucide-react'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 
 /** Rewind (Undo2): removes this message and what came after it on the click, no confirm (decision 25). */
 export function RewindButton({
@@ -20,16 +21,17 @@ export function RewindButton({
   }
 
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Rewind message"
-      aria-disabled={blocked || undefined}
-      title={blocked ? 'Stop the answer first' : undefined}
-      disabled={pending}
-      onClick={rewind}
-    >
-      <Undo2 aria-hidden className="size-3.5" />
-    </Button>
+    <Hint label={blocked ? 'Stop the answer first' : 'Rewind'} describe={blocked}>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Rewind message"
+        aria-disabled={blocked || undefined}
+        disabled={pending}
+        onClick={rewind}
+      >
+        <Undo2 aria-hidden className="size-3.5" />
+      </Button>
+    </Hint>
   )
 }

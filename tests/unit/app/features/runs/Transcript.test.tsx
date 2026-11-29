@@ -12,6 +12,7 @@ import type {
 import { runView, Transcript } from '@app/features/runs'
 import { fullTime } from '@app/ui/relativeTime'
 import { renderWithStore } from '../../../renderWithStore'
+import { hintShown, showHint } from '../../../showHint'
 
 const stats = (overrides: Partial<MessageStats> = {}): MessageStats => ({
   promptTokens: 412,
@@ -232,7 +233,27 @@ describe('Transcript', () => {
     expect(writeText).toHaveBeenCalledWith('Hello world')
   })
 
-  it('shows the speed with the full stats line as its title, and nothing for no speed', () => {
+  it('hints an idle Edit by its name, without a description', async () => {
+    show(transcript([input(1, 'A'), answer(2)]))
+    const edit = screen.getByRole('button', { name: 'Edit message' })
+
+    expect(await showHint(edit)).toHaveTextContent(/^Edit$/)
+    expect(edit).not.toHaveAttribute('aria-description')
+  })
+
+  it('keeps the Copy hint open after a click and reads Copied', async () => {
+    show(transcript([input(1, 'A'), answer(2, { parts: [{ kind: 'text', text: 'Hello' }] })]))
+    const copy = screen.getByRole('button', { name: 'Copy answer' })
+    await showHint(copy)
+
+    await act(async () => {
+      fireEvent.click(copy)
+    })
+
+    await waitFor(() => expect(hintShown()).toHaveTextContent('Copied'))
+  })
+
+  it('shows the speed with the full stats line as its hint, and nothing for no speed', () => {
     show(
       transcript([
         input(1, 'A'),
@@ -242,7 +263,9 @@ describe('Transcript', () => {
       ])
     )
 
-    expect(screen.getByText('38 tok/s')).toHaveAttribute('title', '38 tok/s · 412 in · 286 out · 7.5 s')
+    const speed = screen.getByText('38 tok/s')
+    expect(speed).toHaveAttribute('aria-description', '38 tok/s · 412 in · 286 out · 7.5 s')
+    expect(speed).not.toHaveAttribute('title')
     expect(screen.getAllByText(/tok\/s/)).toHaveLength(1)
   })
 
@@ -278,7 +301,7 @@ describe('Transcript', () => {
     expect(within(rows[2]).getByRole('button', { name: 'Edit message' })).toBeInTheDocument()
   })
 
-  it("shows each input's and answer's age, and the full date as its title", () => {
+  it("shows each input's and answer's age, and the full date as its hint", () => {
     const now = new Date('2026-06-01T12:00:00Z').getTime()
     vi.useFakeTimers({ toFake: ['Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     vi.setSystemTime(now)
@@ -289,8 +312,10 @@ describe('Transcript', () => {
     const five = screen.getByText('5 minutes ago')
     const justNow = screen.getByText('just now')
     expect(five.tagName).toBe('TIME')
-    expect(five).toHaveAttribute('title', fullTime(inputTime))
-    expect(justNow).toHaveAttribute('title', fullTime(answerTime))
+    expect(five).toHaveAttribute('aria-description', fullTime(inputTime))
+    expect(justNow).toHaveAttribute('aria-description', fullTime(answerTime))
+    expect(five).not.toHaveAttribute('title')
+    expect(justNow).not.toHaveAttribute('title')
   })
 
   it('updates the age once a minute', () => {
@@ -400,7 +425,8 @@ describe('Transcript', () => {
     expect(screen.queryByRole('button', { name: 'Regenerate answer' })).toBeNull()
     const edit = screen.getByRole('button', { name: 'Edit message' })
     expect(edit).toHaveAttribute('aria-disabled', 'true')
-    expect(edit).toHaveAttribute('title', 'Stop the answer first')
+    expect(edit).toHaveAttribute('aria-description', 'Stop the answer first')
+    expect(edit).not.toHaveAttribute('title')
     fireEvent.click(edit)
     expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull()
   })
@@ -639,7 +665,8 @@ describe('Transcript', () => {
 
       const rewind = screen.getByRole('button', { name: 'Rewind message' })
       expect(rewind).toHaveAttribute('aria-disabled', 'true')
-      expect(rewind).toHaveAttribute('title', 'Stop the answer first')
+      expect(rewind).toHaveAttribute('aria-description', 'Stop the answer first')
+      expect(rewind).not.toHaveAttribute('title')
       fireEvent.click(rewind)
       expect(shown.onRewind).not.toHaveBeenCalled()
     })
