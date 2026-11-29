@@ -29,24 +29,15 @@ interface Setup {
   options?: ChatOptions
   chatId?: string | undefined
   model?: string | null
-  answering?: boolean
   storage?: Record<string, string>
 }
 
-function Harness({
-  chatId,
-  model,
-  answering
-}: {
-  chatId: string | undefined
-  model: string
-  answering: boolean
-}): React.JSX.Element {
+function Harness({ chatId, model }: { chatId: string | undefined; model: string }): React.JSX.Element {
   return (
     <ModelButton
       model={model}
       onPick={async () => {}}
-      options={<AnswerOptions chatId={chatId} model={model} answering={answering} />}
+      options={<AnswerOptions chatId={chatId} model={model} />}
     />
   )
 }
@@ -54,7 +45,7 @@ function Harness({
 function show(setup: Setup = {}): ReturnType<typeof renderWithStore> {
   const chatId = 'chatId' in setup ? setup.chatId : 'c1'
   const rendered = renderWithStore(
-    <Harness chatId={chatId} model={setup.model ?? 'm'} answering={setup.answering ?? false} />,
+    <Harness chatId={chatId} model={setup.model ?? 'm'} />,
     {},
     { models: [model('m', setup.thinking)], storage: setup.storage }
   )
@@ -167,13 +158,6 @@ describe('AnswerOptions', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Creative/ }))
 
     await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, preset: 'creative' } }]))
-  })
-
-  it('says a change applies from the next message while an answer streams', async () => {
-    show({ answering: true })
-    const dialog = await open()
-
-    expect(within(dialog).getByText('Applies from your next message')).toBeInTheDocument()
   })
 
   it('shows a message when core refuses the change', async () => {

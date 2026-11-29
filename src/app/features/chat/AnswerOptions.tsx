@@ -79,12 +79,10 @@ function ChoiceRow<T extends string>({
 /** How this chat answers (thinking, effort, style): the rows under the model list in the model button's menu. */
 export function AnswerOptions({
   chatId,
-  model,
-  answering
+  model
 }: {
   chatId: string | undefined
   model: string | null
-  answering: boolean
 }): React.JSX.Element {
   const thinkingId = useId()
   const { options, set } = useChatOptions(chatId)
@@ -141,7 +139,6 @@ export function AnswerOptions({
           {"Couldn't save. Try again."}
         </p>
       )}
-      {answering && <p className="px-2 text-xs text-muted-foreground">Applies from your next message</p>}
     </>
   )
 }

@@ -252,7 +252,7 @@ function ChatView(): React.JSX.Element {
                   <ModelButton
                     model={model}
                     onPick={pick}
-                    options={<AnswerOptions chatId={chatId} model={model} answering={answering} />}
+                    options={<AnswerOptions chatId={chatId} model={model} />}
                   />
                   <LiveContextPopover context={context} activeRun={activeRun} />
                 </div>
