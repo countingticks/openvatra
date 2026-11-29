@@ -141,6 +141,10 @@ test('the jump rail brings the first message back into view', async () => {
     await expect(answers).toHaveCount(index + 2, { timeout: 20_000 })
   }
 
+  // The window fits the display: on CI's 1024 px screen the open sidebar leaves the transcript under the rail's
+  // 760 px, so the sidebar closes to give the gutter room.
+  await mainWindow.keyboard.press('Control+b')
+  await expect(mainWindow.getByRole('button', { name: 'Sidebar' })).toHaveAttribute('aria-expanded', 'false')
   const rail = conversation.getByRole('navigation', { name: 'Messages' })
   await expect(rail).toBeVisible()
   await expect(rail.getByRole('button')).toHaveCount(4)
