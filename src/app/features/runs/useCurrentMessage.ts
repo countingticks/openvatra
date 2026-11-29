@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 
+/** The share of the view, from its top, that counts as "being read". */
+const band = 0.4
+
 /**
  * The message being read: the last of `keys` (the rendered messages of the user's, top to bottom, each on an element
- * `data-message="<key>"` inside `scroller`) that is in, or has scrolled up out of, the top 40% of the view.
- * `null` before any has, and where IntersectionObserver is missing.
+ * `data-message="<key>"` inside `scroller`) whose top is at or above the end of the view's top 40%. Measured on
+ * mount and on each scroll (once per frame) rather than tracked through intersection changes, which miss a message
+ * that jumps across the band in one step. `null` before any has.
  */
 export function useCurrentMessage(
   scroller: React.RefObject<HTMLElement | null>,
@@ -15,27 +19,32 @@ export function useCurrentMessage(
 
   useEffect(() => {
     const root = scroller.current
-    if (!root || typeof IntersectionObserver === 'undefined' || id === '') return
-    const ordered = id.split('\n')
-    const wanted = new Set(ordered)
-    const passed = new Set<string>()
-    const observer = new IntersectionObserver(
-      (seen) => {
-        for (const entry of seen) {
-          const key = (entry.target as HTMLElement).dataset.message
-          if (key === undefined) continue
-          const above = entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0)
-          if (entry.isIntersecting || above) passed.add(key)
-          else passed.delete(key)
-        }
-        setCurrent({ id, key: ordered.findLast((key) => passed.has(key)) ?? null })
-      },
-      { root, rootMargin: '0px 0px -60% 0px', threshold: 0 }
-    )
-    root.querySelectorAll<HTMLElement>('[data-message]').forEach((element) => {
-      if (wanted.has(element.dataset.message ?? '')) observer.observe(element)
-    })
-    return () => observer.disconnect()
+    if (!root || id === '') return
+    const wanted = new Set(id.split('\n'))
+    const measure = (): void => {
+      const limit = root.getBoundingClientRect().top + band * root.clientHeight
+      let key: string | null = null
+      for (const element of root.querySelectorAll<HTMLElement>('[data-message]')) {
+        const name = element.dataset.message ?? ''
+        if (wanted.has(name) && element.getBoundingClientRect().top <= limit) key = name
+      }
+      setCurrent({ id, key })
+    }
+    let frame = 0
+    const onScroll = (): void => {
+      if (frame === 0) {
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          measure()
+        })
+      }
+    }
+    onScroll()
+    root.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      root.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+    }
   }, [scroller, id])
 
   return current.id === id ? current.key : null

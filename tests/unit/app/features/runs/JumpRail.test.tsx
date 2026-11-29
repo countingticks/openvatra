@@ -98,45 +98,16 @@ function Harness({ wires, withScroller = true, onJump }: Props): React.JSX.Eleme
   )
 }
 
-/** A fake IntersectionObserver that records its observers, so a test can report what is in view. */
-interface FakeObserver {
-  options: IntersectionObserverInit | undefined
-  observed: Element[]
-  callback: IntersectionObserverCallback
-}
-let observers: FakeObserver[] = []
-
+/** A fake IntersectionObserver that never reports: the transcript's window needs one to exist. */
 function stubObserver(): void {
-  observers = []
   vi.stubGlobal(
     'IntersectionObserver',
     class {
-      private readonly fake: FakeObserver
-      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
-        this.fake = { options, observed: [], callback }
-        observers.push(this.fake)
-      }
-      observe(element: Element): void {
-        this.fake.observed.push(element)
-      }
+      observe = vi.fn()
       disconnect = vi.fn()
       unobserve = vi.fn()
     }
   )
-}
-
-/** Reports the message in the top band to the rail's observer (the one with the top 40% root margin). */
-function inBand(...keys: string[]): void {
-  const fake = observers.filter((o) => o.options?.rootMargin === '0px 0px -60% 0px').at(-1)!
-  const entries = fake.observed
-    .filter((el) => keys.includes((el as HTMLElement).dataset.message ?? ''))
-    .map((target) => ({
-      target,
-      isIntersecting: true,
-      boundingClientRect: { top: 10 },
-      rootBounds: { top: 0 }
-    }))
-  act(() => fake.callback(entries as unknown as IntersectionObserverEntry[], {} as IntersectionObserver))
 }
 
 const log = (): HTMLElement => screen.getByRole('log', { name: 'Conversation' })
@@ -223,11 +194,16 @@ describe('JumpRail', () => {
     expect(screen.queryByRole('navigation', { name: 'Messages' })).not.toBeInTheDocument()
   })
 
-  it('marks the message in the top band as current, and the first when none has passed', () => {
+  it('marks the last message that reached the top of the view, and the first when none has', () => {
+    // The log's view starts at 100 and has no height here, so the band ends there too.
+    tops = { 'seq:1': 400, 'seq:3': 700, 'seq:5': 1000 }
     renderWithStore(<Harness wires={[three, three]} />)
+    act(() => vi.advanceTimersToNextFrame())
     expect(marks()[0]).toHaveAttribute('aria-current', 'true')
 
-    inBand('seq:3')
+    tops = { 'seq:1': -300, 'seq:3': 50, 'seq:5': 500 }
+    fireEvent.scroll(log())
+    act(() => vi.advanceTimersToNextFrame())
 
     expect(marks().map((mark) => mark.getAttribute('aria-current'))).toEqual([null, 'true', null])
   })

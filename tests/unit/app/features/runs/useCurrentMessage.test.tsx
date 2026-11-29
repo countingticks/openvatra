@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCurrentMessage } from '@app/features/runs/useCurrentMessage'
@@ -10,7 +10,7 @@ function Probe(): React.JSX.Element {
   const current = useCurrentMessage(scroller, keys)
   return (
     <>
-      <div ref={scroller}>
+      <div ref={scroller} role="log">
         {keys.map((key) => (
           <div key={key} data-message={key} />
         ))}
@@ -20,82 +20,67 @@ function Probe(): React.JSX.Element {
   )
 }
 
-interface Fake {
-  options: IntersectionObserverInit
-  observed: Element[]
-  callback: IntersectionObserverCallback
+// The log's view starts at 100 and is 500 px tall: the band ends at 100 + 200 = 300.
+let tops: Record<string, number> = {}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  tops = { a: 400, b: 700, c: 1000 }
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return {
+      top: this.getAttribute('role') === 'log' ? 100 : (tops[this.dataset.message ?? ''] ?? 0)
+    } as DOMRect
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const scrollTo = (next: Record<string, number>): void => {
+  tops = next
+  fireEvent.scroll(screen.getByRole('log'))
+  act(() => vi.advanceTimersToNextFrame())
 }
 
 describe('useCurrentMessage', () => {
-  let observers: Fake[] = []
-  beforeEach(() => {
-    observers = []
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        private readonly fake: Fake
-        constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
-          this.fake = { options, observed: [], callback }
-          observers.push(this.fake)
-        }
-        observe(element: Element): void {
-          this.fake.observed.push(element)
-        }
-        disconnect = vi.fn()
-        unobserve = vi.fn()
-      }
-    )
-  })
-  afterEach(() => vi.unstubAllGlobals())
-
-  const report = (...seen: Array<[key: string, isIntersecting: boolean, top: number]>): void => {
-    const fake = observers.at(-1)!
-    const entries = seen.map(([key, isIntersecting, top]) => ({
-      target: fake.observed.find((el) => (el as HTMLElement).dataset.message === key),
-      isIntersecting,
-      boundingClientRect: { top },
-      rootBounds: { top: 0 }
-    }))
-    act(() => fake.callback(entries as unknown as IntersectionObserverEntry[], {} as IntersectionObserver))
-  }
-
-  it('observes the three messages with the top 40% as its root margin', () => {
+  it('reads null when no message has reached the top 40%', () => {
     render(<Probe />)
+    act(() => vi.advanceTimersToNextFrame())
 
-    expect(observers).toHaveLength(1)
-    expect(observers[0].observed.map((el) => (el as HTMLElement).dataset.message)).toEqual(keys)
-    expect(observers[0].options).toMatchObject({ rootMargin: '0px 0px -60% 0px', threshold: 0 })
+    expect(screen.getByRole('status')).toHaveTextContent('none')
   })
 
   it('takes the message in the band, and the last of two passed messages', () => {
     render(<Probe />)
 
-    report(['a', true, 10], ['b', false, 500], ['c', false, 900])
+    scrollTo({ a: 150, b: 450, c: 800 })
     expect(screen.getByRole('status')).toHaveTextContent('a')
 
-    report(['a', false, -300], ['b', true, 20])
+    scrollTo({ a: -300, b: 250, c: 600 })
     expect(screen.getByRole('status')).toHaveTextContent('b')
   })
 
-  it('keeps a message that left upwards and drops one that left downwards', () => {
+  it('counts a message that left upwards, but not one scrolled back below the band', () => {
     render(<Probe />)
-    report(['a', true, 10], ['b', true, 20])
-    expect(screen.getByRole('status')).toHaveTextContent('b')
+    scrollTo({ a: -900, b: -600, c: 100 })
+    expect(screen.getByRole('status')).toHaveTextContent('c')
 
-    report(['b', false, 600])
-    expect(screen.getByRole('status')).toHaveTextContent('a')
-
-    report(['a', false, -400])
+    // Scrolling back in one step: b and c jump from above the band to below it.
+    scrollTo({ a: 150, b: 700, c: 1000 })
     expect(screen.getByRole('status')).toHaveTextContent('a')
   })
 
-  it('reads null when nothing has passed, or without IntersectionObserver', () => {
+  it('measures once per frame, however many scroll events came', () => {
     render(<Probe />)
-    report(['a', false, 300], ['b', false, 600])
+    tops = { a: 100, b: 700, c: 1000 }
+    fireEvent.scroll(screen.getByRole('log'))
+    fireEvent.scroll(screen.getByRole('log'))
     expect(screen.getByRole('status')).toHaveTextContent('none')
 
-    vi.stubGlobal('IntersectionObserver', undefined)
-    render(<Probe />)
-    expect(screen.getAllByRole('status')[1]).toHaveTextContent('none')
+    act(() => vi.advanceTimersToNextFrame())
+    expect(screen.getByRole('status')).toHaveTextContent('a')
   })
 })
