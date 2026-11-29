@@ -112,6 +112,11 @@ type worker struct {
 	// The fixed part's exact size, counted the first time the run asks the model and kept for the rest of it.
 	fixedTokens int
 	counted     bool
+
+	// The chat's answer options, read the first time the run asks the model and kept for the rest of it, so an
+	// option changed mid-run takes effect from the next run.
+	optionsRead bool
+	options     event.ChatOptions
 }
 
 // live is a run's answer so far. mu is held while a delta is added and published, and while Partials reads, so a
@@ -690,6 +695,13 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	if contextSize == 0 {
 		contextSize = defaultContextSize
 	}
+	if !w.optionsRead {
+		chat, _, err := e.c.Views.Chat(w.ctx, st.ChatID)
+		if err != nil {
+			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		}
+		w.options, w.optionsRead = chat.Options, true
+	}
 	system := p.SystemPrompt(e.now())
 	e.countFixed(w, lease, st, system)
 	in, err := e.input(w.ctx, st, system)
@@ -734,6 +746,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 			return st, stepOutcome{end: true, err: errContextExceeded}
 		}
 
+		applyOptions(&plan.Request, w.options, model.Thinking)
 		started = time.Now()
 		res, err = e.c.Chat.Complete(lease.Context(), plan.Request, w.live.add(e.c.Log, e.now))
 		if !errors.Is(err, provider.ErrContextExceeded) || w.live.hasText() || w.ctx.Err() != nil {
@@ -776,6 +789,30 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		next.WantTitle = false
 	}
 	return next, stepOutcome{}
+}
+
+// presetSampling is the sampling a preset stands for; the default (and any unknown value) leaves it to the model.
+func presetSampling(preset string) provider.Sampling {
+	temp := func(v float64) *float64 { return &v }
+	switch preset {
+	case "precise":
+		return provider.Sampling{Temperature: temp(0.3)}
+	case "creative":
+		return provider.Sampling{Temperature: temp(1.0), TopP: temp(0.95)}
+	}
+	return provider.Sampling{}
+}
+
+// applyOptions sets what the chat's options decide on an answer request: whether the model thinks (only a model that
+// can switch it off is asked to), how hard (only a model that takes an effort, and only while it thinks) and how it
+// samples.
+func applyOptions(req *provider.Request, o event.ChatOptions, t provider.Thinking) {
+	req.NoThinking = !o.Thinking && t.Mode == provider.ThinkingToggle
+	req.Effort = ""
+	if t.Effort && !req.NoThinking {
+		req.Effort = o.Effort
+	}
+	req.Sampling = presetSampling(o.Preset)
 }
 
 // decideTitle sets st.WantTitle once, when the worker starts: a run titles its chat when its profile asks for
