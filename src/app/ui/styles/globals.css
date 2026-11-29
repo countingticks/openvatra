@@ -273,8 +273,10 @@
   scroll-behavior: auto !important;
 }
 
-/* One frame without transitions on a theme switch, so every colour changes at once (next-themes' technique). */
-:root[data-theme-switching] *,
+/* One frame without transitions on a theme switch, so every colour changes at once (next-themes' technique).
+   The segmented pill is skipped so its slide keeps running; its transition has no colour, so it still changes
+   colour in the same frame. */
+:root[data-theme-switching] *:not([data-pill]),
 :root[data-theme-switching] *::before,
 :root[data-theme-switching] *::after {
   transition: none !important;
