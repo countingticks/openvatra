@@ -130,3 +130,29 @@ test('hovering Copy answer shows its styled hint', async () => {
     await mainWindow.mouse.move(hintBox.x + hintBox.width / 2, hintBox.y + hintBox.height / 2, { steps: 4 })
   await expect(mainWindow.locator('[data-hint][data-open]')).toHaveCount(0)
 })
+
+test('the jump rail brings the first message back into view', async () => {
+  const message = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const answers = conversation.getByRole('button', { name: 'Copy answer' })
+  for (const [index, text] of ['Second', 'Third', 'Fourth'].entries()) {
+    await message.fill(text)
+    await message.press('Enter')
+    await expect(answers).toHaveCount(index + 2, { timeout: 20_000 })
+  }
+
+  const rail = conversation.getByRole('navigation', { name: 'Messages' })
+  await expect(rail).toBeVisible()
+  await expect(rail.getByRole('button')).toHaveCount(4)
+  // Four 30-line answers do not fit the window, so the conversation sits at its end.
+  const first = conversation.locator('[data-message]').first()
+  await expect(first).not.toBeInViewport()
+
+  await rail.getByRole('button', { name: 'Message 1: Show code' }).click()
+
+  await expect(first).toBeInViewport()
+  await expect(rail.getByRole('button', { name: 'Message 1: Show code' })).toHaveAttribute(
+    'aria-current',
+    'true'
+  )
+})
