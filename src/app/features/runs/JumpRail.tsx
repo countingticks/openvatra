@@ -45,17 +45,6 @@ export function JumpRail({
   const gap = markGap(marks.length, height)
   const reduced = useReducedMotion()
 
-  const [open, setOpen] = useState(false)
-  const nav = useRef<HTMLElement>(null)
-  // Keyboard focus keeps the list open when the pointer leaves.
-  const focused = useRef(false)
-  const currentLine = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (open && typeof currentLine.current?.scrollIntoView === 'function') {
-      currentLine.current.scrollIntoView({ block: 'nearest' })
-    }
-  }, [open])
-
   // Ends the pending correction of the last jump: its frame, its scrollend and the reader-takes-over listeners.
   const pending = useRef<(() => void) | null>(null)
   useEffect(() => () => pending.current?.(), [])
@@ -90,7 +79,6 @@ export function JumpRail({
 
   function jump(mark: MessageMark): void {
     pending.current?.()
-    setOpen(false)
     onJump?.()
     const el = scroller.current
     const undo: Array<() => void> = []
@@ -116,21 +104,7 @@ export function JumpRail({
   if (marks.length === 0) return null
   return (
     <nav
-      ref={nav}
       aria-label="Messages"
-      onPointerEnter={() => setOpen(true)}
-      onPointerLeave={() => {
-        if (!focused.current) setOpen(false)
-      }}
-      onFocus={() => {
-        focused.current = true
-        setOpen(true)
-      }}
-      onBlur={(event) => {
-        if (nav.current?.contains(event.relatedTarget as Node | null)) return
-        focused.current = false
-        setOpen(false)
-      }}
       className="pointer-events-auto absolute top-0 right-full mr-4 hidden w-6 -translate-y-1/2 flex-col @min-[760px]:flex"
     >
       {marks.map((mark, index) => (
@@ -142,9 +116,6 @@ export function JumpRail({
           className="flex w-6 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           style={{ height: gap + 2 }}
           onClick={() => jump(mark)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setOpen(false)
-          }}
         >
           <span
             aria-hidden
@@ -155,28 +126,6 @@ export function JumpRail({
           />
         </button>
       ))}
-      {open && (
-        // The padding bridges the gap to the rail, so moving the pointer across keeps the list open.
-        <div aria-hidden className="absolute top-1/2 left-full -translate-y-1/2 pl-3">
-          <div className="max-h-[min(420px,60vh)] w-72 animate-in overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md duration-160 fade-in">
-            {marks.map((mark, index) => (
-              <button
-                key={mark.key}
-                ref={mark.key === current ? currentLine : undefined}
-                type="button"
-                tabIndex={-1}
-                className={cn(
-                  'block w-full truncate rounded-md px-2 py-1 text-left text-sm hover:bg-accent',
-                  mark.key === current ? 'font-semibold' : 'text-muted-foreground'
-                )}
-                onClick={() => jump(mark)}
-              >
-                {mark.label === '' ? `Message ${index + 1}` : mark.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </nav>
   )
 }
