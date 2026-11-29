@@ -43,7 +43,8 @@ type Model struct {
 	Quant *string  `json:"quant" doc:"null when the file name has no quantisation label"`
 	Tags  []string `json:"tags" doc:"Code, Vision, MoE, Embeddings, in that order"`
 	// Memory is what the loaded model takes.
-	Memory *Memory `json:"memory" doc:"null unless the model is ready; measured, else the fit estimate"`
+	Memory   *Memory          `json:"memory" doc:"null unless the model is ready; measured, else the fit estimate"`
+	Thinking *models.Thinking `json:"thinking,omitempty" doc:"chat models only: whether the chat template thinks first and takes a reasoning effort"`
 }
 
 // Memory is the video and system memory a loaded model takes.
@@ -114,9 +115,17 @@ func State(res provider.Resident, list func() ([]models.Model, error), choose fu
 		if tags == nil {
 			tags = []string{} // [] rather than null
 		}
+		var thinking *models.Thinking
+		if m.Kind == models.KindChat {
+			t := m.Thinking
+			if t.Mode == "" {
+				t.Mode = models.ThinkingNone // hand-built models; Discover always sets a mode
+			}
+			thinking = &t
+		}
 		out = append(out, Model{ModelState: st, SizeBytes: m.SizeBytes, Projector: projector, Kind: m.Kind, Error: errText,
 			Context: choice, MoE: m.Kind == models.KindChat && fit.MoE(m.Shape), Name: m.Name, Quant: quant, Tags: tags,
-			Memory: memoryOf(st, choice)})
+			Memory: memoryOf(st, choice), Thinking: thinking})
 	}
 	return StateBody{Models: out}, nil
 }

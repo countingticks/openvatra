@@ -1460,6 +1460,17 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "thinking": {
+            "description": "chat models only: whether the chat template thinks first and takes a reasoning effort",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Thinking"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2242,6 +2253,26 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "Thinking": {
+        "properties": {
+          "effort": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "none",
+              "always",
+              "toggle"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "effort"
         ],
         "type": "object"
       },

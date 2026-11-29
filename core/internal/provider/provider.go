@@ -29,6 +29,21 @@ type Model struct {
 	Context   int    // tokens the model loads with; 0 for embedding models
 	Vision    bool
 	ToolCalls bool // false for llama.cpp until Step 6
+	// Thinking is what the chat template says about reasoning; the zero value (Mode "") reads as none.
+	Thinking Thinking
+}
+
+// Thinking modes, the same strings as models.Thinking.
+const (
+	ThinkingNone   = "none"
+	ThinkingAlways = "always"
+	ThinkingToggle = "toggle"
+)
+
+// Thinking says whether a model thinks before it answers and whether it takes a reasoning effort.
+type Thinking struct {
+	Mode   string
+	Effort bool
 }
 
 // Chat is a provider that completes chats.
