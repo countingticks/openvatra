@@ -7,7 +7,7 @@ import type { TabId } from '@shared/settings'
 import { sameRoute, type Route } from './route'
 
 /** The Settings dialog's sections, in nav order. */
-export const settingsSections = ['general', 'models'] as const
+export const settingsSections = ['general', 'models', 'chat'] as const
 export type SettingsSection = (typeof settingsSections)[number]
 
 /** The tabs of Settings › Models. */

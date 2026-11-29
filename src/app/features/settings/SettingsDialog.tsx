@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
-import { Cpu, Info, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
+import { Cpu, Info, MessageSquare, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
+import { ChatSection } from './ChatSection'
 import { GeneralSection } from './GeneralSection'
 import { ModelsSection } from './ModelsSection'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@app/ui/dialog'
@@ -22,7 +23,8 @@ const sections: {
   content: () => React.JSX.Element
 }[] = [
   { id: 'general', title: 'General', icon: SlidersHorizontal, content: GeneralSection },
-  { id: 'models', title: 'Models', icon: Cpu, content: ModelsSection }
+  { id: 'models', title: 'Models', icon: Cpu, content: ModelsSection },
+  { id: 'chat', title: 'Chat', icon: MessageSquare, content: ChatSection }
 ]
 
 /** Sections to come, shown dimmed so it's clear where future settings will live. */
