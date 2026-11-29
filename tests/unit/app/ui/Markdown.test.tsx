@@ -2,6 +2,12 @@ import { readFileSync } from 'fs'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from '@app/ui/Markdown'
+import { measureLines } from '@app/ui/expandableMeasure'
+
+vi.mock('@app/ui/expandableMeasure', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@app/ui/expandableMeasure')>()),
+  measureLines: vi.fn(() => 0)
+}))
 
 describe('Markdown', () => {
   let writeText: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>
@@ -12,6 +18,7 @@ describe('Markdown', () => {
   })
 
   afterEach(() => {
+    vi.mocked(measureLines).mockReturnValue(0)
     vi.useRealTimers()
   })
 
@@ -36,6 +43,26 @@ describe('Markdown', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
     act(() => vi.advanceTimersByTime(1500))
     expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument()
+  })
+
+  it('collapses a long finished code block and still copies all of it', async () => {
+    vi.mocked(measureLines).mockReturnValue(20)
+    const code = Array.from({ length: 20 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n')
+    render(<Markdown text={'```ts\n' + code + '\n```'} />)
+
+    expect(screen.getByRole('button', { name: 'Expand' })).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
+    })
+
+    expect(writeText).toHaveBeenCalledWith(code + '\n')
+  })
+
+  it('shows no Expand on a short code block', () => {
+    vi.mocked(measureLines).mockReturnValue(5)
+    render(<Markdown text={'```ts\nconst a = 1\n```'} />)
+
+    expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull()
   })
 
   it('shows a script tag as text and never makes it an element', () => {
@@ -87,7 +114,11 @@ describe('Markdown', () => {
       const text = readFileSync('tests/perf/fixtures/answer.md', 'utf8')
       const flat = (html: string): string => html.replace(/>\n</g, '><')
       const full = render(<Markdown text={text} />)
-      const fullHtml = flat(full.container.innerHTML)
+      // The finished render wraps each code block in Expandable's two divs; a live one doesn't.
+      const fullHtml = flat(full.container.innerHTML).replace(
+        /<div id="[^"]*" class="font-mono[^"]*"><div>(<pre[\s\S]*?<\/pre>)<\/div><\/div>/g,
+        '$1'
+      )
       full.unmount()
       const live = render(<Markdown live text={text} />)
 
