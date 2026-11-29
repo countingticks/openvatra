@@ -1929,3 +1929,37 @@ func waitUntil(t *testing.T, ok func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+func TestNewChatAppendsNonDefaultOptionsWithItsFirstEvents(t *testing.T) {
+	for name, tc := range map[string]struct {
+		options *event.ChatOptions
+		want    []string
+	}{
+		"non-default": {&event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise"},
+			[]string{"chat.created", "chat.model", "chat.options"}},
+		"defaults": {&event.ChatOptions{Thinking: true, Effort: "medium", Preset: "default"},
+			[]string{"chat.created", "chat.model"}},
+		"nil": {nil, []string{"chat.created", "chat.model"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, providertest.Turn{Text: []string{"hi"}})
+			ref := f.start(Spec{Model: "m1", Text: "hello", RequestID: "r1", Options: tc.options})
+			var types []string
+			var seqs []int64
+			for _, e := range f.stored() {
+				if e.Stream == "chat:"+ref.ChatID {
+					types = append(types, e.Type)
+					seqs = append(seqs, e.Seq)
+				}
+			}
+			if len(types) < len(tc.want) || !slices.Equal(types[:len(tc.want)], tc.want) {
+				t.Fatalf("chat events = %v, want %v first", types, tc.want)
+			}
+			for i := 1; i < len(tc.want); i++ {
+				if seqs[i] != seqs[i-1]+1 {
+					t.Errorf("seqs = %v, want consecutive", seqs[:len(tc.want)])
+				}
+			}
+		})
+	}
+}

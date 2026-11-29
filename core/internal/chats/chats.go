@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -24,20 +25,52 @@ const ID = "chat"
 
 // Settings is the "chat" config section.
 type Settings struct {
-	LastModel *string `json:"lastModel"` // the model the last chat made with an explicit model used; nil = none yet
+	LastModel    *string      `json:"lastModel"` // the model the last chat made with an explicit model used; nil = none yet
+	Instructions string       `json:"instructions" doc:"added to every chat's system prompt, at most 4,000 characters"`
+	LastOptions  *LastOptions `json:"lastOptions" doc:"what a new chat's options start from; null = the defaults"`
+}
+
+// LastOptions is the part of a chat's options a new chat starts from; instructions stay with their chat.
+type LastOptions struct {
+	Thinking bool   `json:"thinking"`
+	Effort   string `json:"effort" enum:"low,medium,high"`
+	Preset   string `json:"preset" enum:"default,precise,creative"`
 }
 
 func (s Settings) Validate() error {
 	if s.LastModel != nil && *s.LastModel == "" {
 		return errors.New("lastModel must not be empty; use null for none")
 	}
+	if utf8.RuneCountInString(s.Instructions) > maxInstructionRunes {
+		return errors.New("instructions must be at most 4,000 characters")
+	}
+	if l := s.LastOptions; l != nil && !validEffortPreset(l.Effort, l.Preset) {
+		return errors.New("lastOptions: effort must be low, medium or high; preset default, precise or creative")
+	}
 	return nil
+}
+
+func validEffortPreset(effort, preset string) bool {
+	return slices.Contains([]string{"low", "medium", "high"}, effort) &&
+		slices.Contains([]string{"default", "precise", "creative"}, preset)
+}
+
+// checkOptions is o with its instructions trimmed, or ErrBadOptions.
+func checkOptions(o event.ChatOptions) (event.ChatOptions, error) {
+	o.Instructions = strings.TrimSpace(o.Instructions)
+	if !validEffortPreset(o.Effort, o.Preset) || utf8.RuneCountInString(o.Instructions) > maxInstructionRunes {
+		return event.ChatOptions{}, ErrBadOptions
+	}
+	return o, nil
 }
 
 // DefaultSettings is the section before any chat names a model.
 func DefaultSettings() Settings { return Settings{} }
 
 var ErrNoChatModel = errors.New("no chat model is installed")
+
+// ErrBadOptions is chat options with an unknown effort or preset, or instructions that are too long.
+var ErrBadOptions = errors.New("bad chat options")
 
 // Config is what a Service needs.
 type Config struct {
@@ -53,8 +86,9 @@ type Config struct {
 type SendInput struct {
 	RequestID, ChatID, Model, Text string
 	Replace                        bool
-	ReplaceFrom                    string        // a run id: retract it and every later run, then send Text (required) as a new run
-	Quotes                         []event.Quote // what the user quoted, sent above Text; nil = none
+	ReplaceFrom                    string             // a run id: retract it and every later run, then send Text (required) as a new run
+	Quotes                         []event.Quote      // what the user quoted, sent above Text; nil = none
+	Options                        *event.ChatOptions // a new chat's options; ignored with ChatID; nil = from lastOptions
 }
 
 // Service is the chats API over the store, the engine and the config.
@@ -69,6 +103,8 @@ const (
 	maxQuoteRunes = 4_000
 	maxReplyRunes = 4_000
 	maxTitleRunes = 200
+
+	maxInstructionRunes = 4_000
 )
 
 func New(c Config) *Service {
@@ -123,14 +159,27 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		return s.c.Engine.Start(ctx, spec)
 	}
 
+	var options *event.ChatOptions
+	if in.Options != nil {
+		o, err := checkOptions(*in.Options)
+		if err != nil {
+			return run.Ref{}, err
+		}
+		options = &o
+	} else if l := config.Get[Settings](s.c.Config, ID).LastOptions; l != nil {
+		options = &event.ChatOptions{Thinking: l.Thinking, Effort: l.Effort, Preset: l.Preset}
+	}
 	model, err := s.newChatModel(ctx, in.Model)
 	if err != nil {
 		return run.Ref{}, err
 	}
-	spec.Model = model
+	spec.Model, spec.Options = model, options
 	ref, err := s.c.Engine.Start(ctx, spec)
 	if err == nil && in.Model != "" {
 		s.rememberModel(in.Model)
+	}
+	if err == nil && in.Options != nil {
+		s.rememberOptions(*options)
 	}
 	return ref, err
 }
@@ -207,9 +256,33 @@ func hasChatModel(list []provider.Model, id string) bool {
 	return false
 }
 
-// rememberModel stores model as lastModel. A concurrent write may win the revision, so it reads again and retries
-// once; after that it logs, since the chat itself was made and only the next default is affected.
+// rememberModel stores model as lastModel.
 func (s *Service) rememberModel(model string) {
+	s.updateSettings("the chat model", func(v *Settings) bool {
+		if v.LastModel != nil && *v.LastModel == model {
+			return false
+		}
+		v.LastModel = &model
+		return true
+	})
+}
+
+// rememberOptions stores o, without its instructions, as lastOptions.
+func (s *Service) rememberOptions(o event.ChatOptions) {
+	last := LastOptions{Thinking: o.Thinking, Effort: o.Effort, Preset: o.Preset}
+	s.updateSettings("the chat options", func(v *Settings) bool {
+		if v.LastOptions != nil && *v.LastOptions == last {
+			return false
+		}
+		v.LastOptions = &last
+		return true
+	})
+}
+
+// updateSettings applies change (false = nothing to write) to the stored section. A concurrent write may win the
+// revision, so it reads again and retries once; after that it logs, since the chat itself was made and only the next
+// default is affected.
+func (s *Service) updateSettings(what string, change func(*Settings) bool) {
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		var entry config.SectionEntry
@@ -220,10 +293,9 @@ func (s *Service) rememberModel(model string) {
 		if err = json.Unmarshal(entry.Value, &v); err != nil {
 			break
 		}
-		if v.LastModel != nil && *v.LastModel == model {
+		if !change(&v) {
 			return
 		}
-		v.LastModel = &model
 		var value []byte
 		if value, err = json.Marshal(v); err != nil {
 			break
@@ -233,7 +305,7 @@ func (s *Service) rememberModel(model string) {
 		}
 	}
 	if err != nil {
-		s.log.Warn("could not remember the chat model", "model", model, "err", err)
+		s.log.Warn("could not remember "+what, "err", err)
 	}
 }
 
@@ -330,8 +402,16 @@ func (s *Service) Run(ctx context.Context, id string) (store.RunRow, int64, erro
 	return row, seq, err
 }
 
-// Update renames the chat as the user and/or moves it to another installed chat model, and returns it after.
-func (s *Service) Update(ctx context.Context, id string, title, model *string) (store.ChatRow, int64, error) {
+// ChatChange is what Update changes; nil = unchanged.
+type ChatChange struct {
+	Title, Model *string
+	Options      *event.ChatOptions
+}
+
+// Update renames the chat as the user, moves it to another installed chat model and/or sets its answer options, and
+// returns it after.
+func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.ChatRow, int64, error) {
+	title, model := c.Title, c.Model
 	chat, seq, err := s.c.Store.Chat(ctx, id)
 	if err != nil {
 		return store.ChatRow{}, 0, err
@@ -350,11 +430,25 @@ func (s *Service) Update(ctx context.Context, id string, title, model *string) (
 		}
 		payloads = append(payloads, event.ChatModel{Model: *model})
 	}
+	var options *event.ChatOptions
+	if c.Options != nil {
+		o, err := checkOptions(*c.Options)
+		if err != nil {
+			return store.ChatRow{}, 0, err
+		}
+		if o != chat.Options {
+			options = &o
+			payloads = append(payloads, o)
+		}
+	}
 	if len(payloads) == 0 {
 		return chat, seq, nil
 	}
 	if _, err := s.c.Store.Log().Append(ctx, "chat:"+id, payloads...); err != nil {
 		return store.ChatRow{}, 0, err
+	}
+	if options != nil {
+		s.rememberOptions(*options)
 	}
 	return s.c.Store.Chat(ctx, id)
 }

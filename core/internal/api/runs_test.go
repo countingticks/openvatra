@@ -620,3 +620,48 @@ func TestAStreamOpenedMidAnswerGetsThePartialThenHigherDeltas(t *testing.T) {
 		t.Fatalf("frame = %+v, want message.delta c at n 3", e)
 	}
 }
+
+func TestChatOptionsOverPatchAndStart(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn, hiTurn)
+	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	f.waitFor("run.finished", ref.RunID)
+
+	opts := `{"thinking":false,"effort":"high","preset":"precise","instructions":"Be brief."}`
+	rec := f.call(http.MethodPatch, "/api/chats/"+ref.ChatID, `{"options":`+opts+`}`)
+	var body ChatBody
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Chat.Options == nil {
+		t.Fatalf("PATCH = %d %s, want the chat with options", rec.Code, rec.Body)
+	}
+	want := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."}
+	if *body.Chat.Options != want {
+		t.Errorf("PATCH options = %+v, want %+v", *body.Chat.Options, want)
+	}
+	f.get("/api/chats/"+ref.ChatID, &body)
+	if body.Chat.Options == nil || *body.Chat.Options != want {
+		t.Errorf("GET options = %+v, want %+v", body.Chat.Options, want)
+	}
+
+	var raw struct {
+		Chats []map[string]any `json:"chats"`
+	}
+	f.get("/api/chats", &raw)
+	if len(raw.Chats) != 1 {
+		t.Fatalf("chats = %v", raw.Chats)
+	}
+	if _, has := raw.Chats[0]["options"]; has {
+		t.Errorf("a list item has options: %v", raw.Chats[0])
+	}
+
+	wantErrorCode(t, f.call(http.MethodPatch, "/api/chats/"+ref.ChatID, `{"options":{"thinking":true,"effort":"max","preset":"default","instructions":""}}`),
+		400, "invalid_request") // the schema's enum answers before the service does
+	wantErrorCode(t, f.call(http.MethodPatch, "/api/chats/"+ref.ChatID,
+		`{"options":{"thinking":true,"effort":"low","preset":"default","instructions":"`+strings.Repeat("x", 4001)+`"}}`),
+		400, "bad_request")
+
+	second := f.start(`{"requestId":"r2","text":"new","options":` + opts + `}`)
+	f.waitFor("run.finished", second.RunID)
+	f.get("/api/chats/"+second.ChatID, &body)
+	if body.Chat.Options == nil || *body.Chat.Options != want {
+		t.Errorf("new chat options = %+v, want %+v", body.Chat.Options, want)
+	}
+}

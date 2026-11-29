@@ -57,6 +57,8 @@ type Spec struct {
 	// ReplaceFrom (a run id): retract that run and every later one, then send Text as a new run. Needs Text and
 	// ChatID; not with Replace.
 	ReplaceFrom string
+	// Options are a new chat's answer options; nil or the defaults append nothing.
+	Options *event.ChatOptions
 }
 
 // Ref names the run a send went to; Seq is the log position a client reads the run from.
@@ -191,8 +193,11 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	chatID, model := s.ChatID, s.Model
 	if chatID == "" {
 		chatID = store.NewID()
-		if _, err := e.c.Log.Append(ctx, "chat:"+chatID,
-			event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}); err != nil {
+		created := []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
+		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
+			created = append(created, *s.Options)
+		}
+		if _, err := e.c.Log.Append(ctx, "chat:"+chatID, created...); err != nil {
 			return Ref{}, err
 		}
 	} else {

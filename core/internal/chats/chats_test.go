@@ -557,7 +557,7 @@ func TestUpdateRenamesAsUserAndChangesModel(t *testing.T) {
 	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
 
 	title, model := "  Trip plans  ", "m2"
-	chat, _, err := f.svc.Update(bg, ref.ChatID, &title, &model)
+	chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Title: &title, Model: &model})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,15 +566,15 @@ func TestUpdateRenamesAsUserAndChangesModel(t *testing.T) {
 	}
 
 	for _, bad := range []string{"", "   "} {
-		if _, _, err := f.svc.Update(bg, ref.ChatID, &bad, nil); !errors.Is(err, run.ErrBadInput) {
+		if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Title: &bad}); !errors.Is(err, run.ErrBadInput) {
 			t.Errorf("Update(title %q) = %v, want ErrBadInput", bad, err)
 		}
 	}
 	unknown := "nope"
-	if _, _, err := f.svc.Update(bg, ref.ChatID, nil, &unknown); !errors.Is(err, provider.ErrUnknownModel) {
+	if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Model: &unknown}); !errors.Is(err, provider.ErrUnknownModel) {
 		t.Errorf("Update(model nope) = %v, want ErrUnknownModel", err)
 	}
-	if _, _, err := f.svc.Update(bg, "missing", &title, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := f.svc.Update(bg, "missing", ChatChange{Title: &title}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("Update(missing chat) = %v, want ErrNotFound", err)
 	}
 }
@@ -614,5 +614,173 @@ func TestContextOfAnUnknownChatIsErrNotFound(t *testing.T) {
 	f := newFixture(t, installed)
 	if _, err := f.svc.Context(bg, "nope"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v, want store.ErrNotFound", err)
+	}
+}
+
+func (f *fixture) chatOptions(chatID string) event.ChatOptions {
+	f.t.Helper()
+	chat, _, err := f.store.Chat(bg, chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return chat.Options
+}
+
+// logLen is how many events the log holds.
+func (f *fixture) logLen() int {
+	f.t.Helper()
+	events, err := f.store.Log().Read(bg, 0, event.Filter{}, 1000)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return len(events)
+}
+
+func (f *fixture) countType(typ string) int {
+	f.t.Helper()
+	events, err := f.store.Log().Read(bg, 0, event.Filter{}, 1000)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.Type == typ {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fixture) setLastOptions(l LastOptions) {
+	f.t.Helper()
+	entry, err := f.cfg.Section(ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	value, _ := json.Marshal(Settings{LastOptions: &l})
+	if _, err := f.cfg.Put(ID, entry.Rev, value); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestUpdateWithOptionsAppendsThemOnceAndRemembersThemWithoutInstructions(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+
+	want := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."}
+	chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Options != want || f.countType("chat.options") != 1 {
+		t.Fatalf("options = %+v, chat.options events = %d", chat.Options, f.countType("chat.options"))
+	}
+	last := config.Get[Settings](f.cfg, ID).LastOptions
+	if last == nil || *last != (LastOptions{Thinking: false, Effort: "high", Preset: "precise"}) {
+		t.Errorf("lastOptions = %+v", last)
+	}
+
+	before := f.logLen()
+	if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &want}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.logLen(); got != before {
+		t.Errorf("the same options again grew the log from %d to %d", before, got)
+	}
+}
+
+func TestUpdateWithBadOptionsAppendsNothing(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+	before := f.logLen()
+
+	good := event.DefaultChatOptions()
+	for name, mutate := range map[string]func(*event.ChatOptions){
+		"instructions too long": func(o *event.ChatOptions) { o.Instructions = strings.Repeat("x", 4001) },
+		"effort max":            func(o *event.ChatOptions) { o.Effort = "max" },
+		"preset wild":           func(o *event.ChatOptions) { o.Preset = "wild" },
+	} {
+		o := good
+		mutate(&o)
+		if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o}); !errors.Is(err, ErrBadOptions) {
+			t.Errorf("%s: Update = %v, want ErrBadOptions", name, err)
+		}
+	}
+	if got := f.logLen(); got != before {
+		t.Errorf("log grew from %d to %d", before, got)
+	}
+}
+
+func TestOptionsInstructionsAreStoredTrimmed(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+
+	o := event.DefaultChatOptions()
+	o.Instructions = "  Be brief.  "
+	chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Options.Instructions != "Be brief." {
+		t.Errorf("instructions = %q", chat.Options.Instructions)
+	}
+}
+
+func TestNewChatSentWithOptionsStartsWithThemAndRemembersThem(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	want := event.ChatOptions{Thinking: false, Effort: "low", Preset: "creative", Instructions: "Be brief."}
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello", Options: &want})
+	if got := f.chatOptions(ref.ChatID); got != want {
+		t.Errorf("options = %+v, want %+v", got, want)
+	}
+	last := config.Get[Settings](f.cfg, ID).LastOptions
+	if last == nil || *last != (LastOptions{Thinking: false, Effort: "low", Preset: "creative"}) {
+		t.Errorf("lastOptions = %+v", last)
+	}
+
+	bad := event.ChatOptions{Effort: "max", Preset: "default"}
+	before := f.logLen()
+	if _, err := f.svc.Send(bg, SendInput{RequestID: "r2", Text: "x", Options: &bad}); !errors.Is(err, ErrBadOptions) {
+		t.Errorf("Send(bad options) = %v, want ErrBadOptions", err)
+	}
+	if got := f.logLen(); got != before {
+		t.Errorf("a refused send grew the log from %d to %d", before, got)
+	}
+}
+
+func TestNewChatWithoutOptionsStartsFromLastOptionsOrTheDefaults(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	f.setLastOptions(LastOptions{Thinking: false, Effort: "low", Preset: "creative"})
+	ref := f.send(SendInput{RequestID: "r1", Text: "hello"})
+	want := event.ChatOptions{Thinking: false, Effort: "low", Preset: "creative"}
+	if got := f.chatOptions(ref.ChatID); got != want {
+		t.Errorf("options = %+v, want %+v", got, want)
+	}
+
+	g := newFixture(t, installed, answer)
+	ref = g.send(SendInput{RequestID: "r1", Text: "hello"})
+	if got := g.chatOptions(ref.ChatID); got != event.DefaultChatOptions() {
+		t.Errorf("options = %+v, want the defaults", got)
+	}
+	if n := g.countType("chat.options"); n != 0 {
+		t.Errorf("chat.options events = %d, want 0", n)
+	}
+}
+
+func TestSettingsValidateRefusesLongInstructionsAndBadLastOptions(t *testing.T) {
+	for name, s := range map[string]Settings{
+		"instructions": {Instructions: strings.Repeat("é", 4001)},
+		"preset":       {LastOptions: &LastOptions{Effort: "low", Preset: "wild"}},
+	} {
+		if s.Validate() == nil {
+			t.Errorf("%s: Validate = nil, want an error", name)
+		}
+	}
+	ok := Settings{Instructions: strings.Repeat("é", 4000), LastOptions: &LastOptions{Effort: "high", Preset: "precise"}}
+	if err := ok.Validate(); err != nil {
+		t.Errorf("Validate = %v", err)
 	}
 }
