@@ -5,7 +5,8 @@ import { collapseTarget, measureLines, scrollParent } from '@app/ui/expandableMe
 import { cn } from '@app/lib/utils'
 
 /**
- * Clips content longer than `collapseOver` lines to `showLines` lines behind an Expand button. The caller sets
+ * Clips content longer than `collapseOver` lines to a box of `showLines` lines that scrolls on its own, behind an
+ * Expand button. The fade is sticky so it stays at the box's bottom while it scrolls. The caller sets
  * the font size and line height on `className`: the line counts are in that unit. A remount starts collapsed.
  */
 export function Expandable({
@@ -84,7 +85,7 @@ export function Expandable({
         className={cn(
           className,
           collapsed &&
-            "relative max-h-[calc(var(--lines)*1lh)] overflow-hidden after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2lh] after:bg-gradient-to-b after:from-transparent after:to-(--fade) after:content-['']"
+            "max-h-[calc(var(--lines)*1lh)] overflow-y-auto after:pointer-events-none after:sticky after:bottom-0 after:block after:h-[2lh] after:bg-gradient-to-b after:from-transparent after:to-(--fade) after:content-['']"
         )}
       >
         <div ref={content}>{children}</div>
@@ -94,7 +95,7 @@ export function Expandable({
           ref={button}
           variant="ghost"
           size="xs"
-          className="select-none"
+          className="select-none text-muted-foreground hover:bg-transparent hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:text-foreground dark:hover:bg-transparent"
           aria-expanded={open}
           aria-controls={id}
           onClick={toggle}

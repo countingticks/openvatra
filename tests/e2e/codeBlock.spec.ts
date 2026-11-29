@@ -78,6 +78,12 @@ test('a long code block collapses behind Expand, on an opaque card', async () =>
   const before = await height(region)
   // Clipped, not removed: all 30 lines are in the DOM but the region shows about 12.
   expect(await height(code)).toBeGreaterThan(before)
+  // The collapsed box scrolls on its own.
+  const scrolled = await region.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop
+  })
+  expect(scrolled).toBeGreaterThan(0)
   await expand.click()
 
   await expect(conversation.getByRole('button', { name: 'Collapse' })).toHaveAttribute(
