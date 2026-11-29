@@ -165,7 +165,7 @@ describe('model button', () => {
       expect(within(popover).queryByRole('button', { name })).toBeNull()
   })
 
-  it("sets a saved chat's model through core and closes, or shows why it could not", async () => {
+  it("sets a saved chat's model through core and stays open, or shows why it could not", async () => {
     function Saved(): React.JSX.Element {
       const [update] = useUpdateChatMutation()
       return (
@@ -194,9 +194,8 @@ describe('model button', () => {
     }))
     fireEvent.click(within(popover).getByRole('option', { name: 'Gemma' }))
 
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Models service' })).not.toBeInTheDocument()
-    )
+    await waitFor(() => expect(within(popover).queryByRole('alert')).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'Models service' })).toBeInTheDocument()
     expect(coreWrites(coreHttp)).toContainEqual({
       method: 'PATCH',
       path: '/api/chats/c1',

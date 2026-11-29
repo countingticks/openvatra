@@ -79,10 +79,8 @@ export function ModelButton({
           <ModelPicker
             models={models}
             selected={model}
-            onPick={async (id) => {
-              await onPick(id)
-              setOpen(false)
-            }}
+            // The menu stays open after a pick, so the answer options under the list can be changed too.
+            onPick={onPick}
             onManage={() => {
               setOpen(false)
               dispatch(settingsOpened({ section: 'models', tab: 'installed' }))
