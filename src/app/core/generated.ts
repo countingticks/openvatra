@@ -760,6 +760,22 @@ export type ChatModelEvent = {
   type: 'chat.model'
   v: number
 }
+export type ChatOptions = {
+  effort: 'low' | 'medium' | 'high'
+  /** this chat's instructions, at most 4,000 characters once trimmed */
+  instructions: string
+  preset: 'default' | 'precise' | 'creative'
+  thinking: boolean
+}
+export type ChatOptionsEvent = {
+  data: ChatOptions
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chat.options'
+  v: number
+}
 export type TurnRetracted = {
   runId: string
 }
@@ -962,6 +978,7 @@ export type Event =
   | ChatCreatedEvent
   | ChatTitledEvent
   | ChatModelEvent
+  | ChatOptionsEvent
   | TurnRetractedEvent
   | ChatDeletedEvent
   | RunQueuedEvent

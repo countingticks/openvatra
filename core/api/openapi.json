@@ -257,6 +257,74 @@
         ],
         "type": "object"
       },
+      "ChatOptions": {
+        "properties": {
+          "effort": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "instructions": {
+            "description": "this chat's instructions, at most 4,000 characters once trimmed",
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "default",
+              "precise",
+              "creative"
+            ],
+            "type": "string"
+          },
+          "thinking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "thinking",
+          "effort",
+          "preset",
+          "instructions"
+        ],
+        "type": "object"
+      },
+      "ChatOptionsEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatOptions"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chat.options"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
       "ChatTitled": {
         "properties": {
           "source": {
@@ -696,6 +764,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatModelEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatOptionsEvent"
           },
           {
             "$ref": "#/components/schemas/TurnRetractedEvent"
