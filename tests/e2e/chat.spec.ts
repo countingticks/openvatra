@@ -34,7 +34,13 @@ test.beforeAll(async () => {
   await run('go', ['build', '-C', 'core', '-o', fakeServer, './testdata/fake-server'])
   const modelsDir = join(workDir, 'models')
   await mkdir(modelsDir)
-  await writeFile(join(modelsDir, 'tiny.gguf'), ggufHeader('llama'))
+  // A template that mentions enable_thinking makes it a model with a Thinking switch.
+  await writeFile(
+    join(modelsDir, 'tiny.gguf'),
+    ggufHeader('llama', undefined, {
+      chatTemplate: '{% if enable_thinking is false %}{% endif %}<think>'
+    })
+  )
 
   userDataDir = await createUserDataDir()
 
@@ -45,7 +51,12 @@ test.beforeAll(async () => {
 async function launch(beforeReady: () => Promise<void> = async () => {}): Promise<void> {
   app = await electron.launch({
     args: appArgs(userDataDir),
-    env: { ...process.env, FAKE_SERVER_REPLY: answer, FAKE_SERVER_TOKEN_DELAY: '100ms' }
+    env: {
+      ...process.env,
+      FAKE_SERVER_REPLY: answer,
+      FAKE_SERVER_TOKEN_DELAY: '100ms',
+      FAKE_SERVER_REQUEST_LOG: join(workDir, 'requests.jsonl')
+    }
   })
   mainWindow = await app.firstWindow()
   await beforeReady()
@@ -180,4 +191,60 @@ test('Quote with a reply puts a card in the box, and sends it on its own', async
   await expect(conversation.getByText('Explain this', { exact: true })).toBeVisible()
   await expect(card).toHaveCount(0)
   await expect(copies).toHaveCount(2, { timeout: 20_000 })
+})
+
+test('Thinking off in Answer options reaches the model server with the next message', async () => {
+  interface Body {
+    max_tokens?: number
+    messages: { role: string; content: unknown }[]
+    chat_template_kwargs?: { enable_thinking?: boolean }
+  }
+  const lastText = (body: Body): string => {
+    const content = body.messages[body.messages.length - 1]?.content
+    return typeof content === 'string' ? content : JSON.stringify(content)
+  }
+  const sent = async (): Promise<Body[]> => {
+    const log = await readFile(join(workDir, 'requests.jsonl'), 'utf8').catch(() => '')
+    // Title requests set max_tokens; the answers do not.
+    return log
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as Body)
+      .filter((body) => body.max_tokens === undefined)
+  }
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const copies = conversation.getByRole('button', { name: 'Copy answer' })
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await expect(mainWindow.getByRole('heading', { level: 1 })).toHaveText('New chat')
+  await box.fill('first')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(1, { timeout: 20_000 })
+  // A message sent while the first run still finishes (its title step) queues into it: wait until it is over.
+  await expect(conversation.getByRole('button', { name: 'Rewind message' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+    { timeout: 20_000 }
+  )
+
+  await mainWindow.getByRole('button', { name: /^Answer options/ }).click()
+  await mainWindow
+    .getByRole('dialog', { name: 'Answer options' })
+    .getByRole('switch', { name: 'Thinking' })
+    .click()
+  await expect(mainWindow.getByRole('button', { name: 'Answer options (changed)' })).toBeVisible()
+  await mainWindow.keyboard.press('Escape')
+  await expect(mainWindow.getByRole('dialog', { name: 'Answer options' })).toHaveCount(0)
+
+  await box.fill('second')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(2, { timeout: 20_000 })
+
+  const bodies = await sent()
+  const first = bodies.find((body) => lastText(body) === 'first')
+  const second = bodies.find((body) => lastText(body) === 'second')
+  expect(first).toBeDefined()
+  expect(first?.chat_template_kwargs).toBeUndefined()
+  expect(second?.chat_template_kwargs?.enable_thinking).toBe(false)
 })

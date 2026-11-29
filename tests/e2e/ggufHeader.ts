@@ -8,9 +8,13 @@ export interface GgufLayers {
 /**
  * The smallest valid GGUF file: magic, version 3 and the key `general.architecture`. core reads the header to
  * classify a model, so a fake model must have one ("llama" reads as a chat model). Without layers it has no tensors
- * and that one key; with layers it also states block_count (and nextn_predict_layers) and holds one tensor per block.
+ * and that one key; with a chat template it also has `tokenizer.chat_template`; with layers it also states block_count (and nextn_predict_layers) and holds one tensor per block.
  */
-export function ggufHeader(architecture: string, layers?: GgufLayers): Buffer {
+export function ggufHeader(
+  architecture: string,
+  layers?: GgufLayers,
+  extra?: { chatTemplate?: string }
+): Buffer {
   const text = (value: string): Buffer => {
     const bytes = Buffer.from(value, 'utf8')
     const length = Buffer.alloc(8)
@@ -31,6 +35,9 @@ export function ggufHeader(architecture: string, layers?: GgufLayers): Buffer {
   const typeString = 8
 
   const pairs = [Buffer.concat([text('general.architecture'), u32(typeString), text(architecture)])]
+  if (extra?.chatTemplate !== undefined) {
+    pairs.push(Buffer.concat([text('tokenizer.chat_template'), u32(typeString), text(extra.chatTemplate)]))
+  }
   const tensors: Buffer[] = []
   if (layers) {
     pairs.push(Buffer.concat([text(`${architecture}.block_count`), u32(typeUint32), u32(layers.blockCount)]))
