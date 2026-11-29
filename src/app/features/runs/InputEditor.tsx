@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Quote } from '@app/core/generated'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 import { QuoteBlock } from './QuoteBlock'
 
 /** A message edited in place: Enter sends, Shift+Enter breaks the line, Esc cancels. */
@@ -50,15 +51,17 @@ export function InputEditor({
               <p className="mb-0 text-sm whitespace-pre-wrap text-muted-foreground">{quote.reply}</p>
             )}
           </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Remove quote"
-            disabled={pending}
-            onClick={() => setKept(kept.filter((_, at) => at !== index))}
-          >
-            <X aria-hidden className="size-3.5" />
-          </Button>
+          <Hint label="Remove quote">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Remove quote"
+              disabled={pending}
+              onClick={() => setKept(kept.filter((_, at) => at !== index))}
+            >
+              <X aria-hidden className="size-3.5" />
+            </Button>
+          </Hint>
         </div>
       ))}
       <textarea

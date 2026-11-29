@@ -109,3 +109,24 @@ test('a long code block collapses behind Expand, on an opaque card', async () =>
   expect(background).not.toBe('transparent')
   expect(background).not.toMatch(/\/\s*0?\.\d+\s*\)|rgba\([^)]*,\s*0?\.\d+\s*\)/)
 })
+
+test('hovering Copy answer shows its styled hint', async () => {
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+
+  const copy = conversation.getByRole('button', { name: 'Copy answer' })
+  await copy.hover()
+  // A second move inside the button: the hint opens from pointer movement, and the first one can land before the
+  // answer has finished laying out.
+  const box = await copy.boundingBox()
+  if (box) await mainWindow.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2 + 1)
+
+  const hint = mainWindow.locator('[data-hint]')
+  await expect(hint).toBeVisible()
+  await expect(hint).toHaveText('Copy')
+
+  // Onto the hint itself: it is not hoverable, so it closes once the pointer leaves the button.
+  const hintBox = await hint.boundingBox()
+  if (hintBox)
+    await mainWindow.mouse.move(hintBox.x + hintBox.width / 2, hintBox.y + hintBox.height / 2, { steps: 4 })
+  await expect(mainWindow.locator('[data-hint][data-open]')).toHaveCount(0)
+})

@@ -11,6 +11,7 @@ import {
   wentForward
 } from '@app/store/uiSlice'
 import { sidebarId, sidebarShortcut } from './tabs'
+import { Hint } from '@app/ui/Hint'
 
 /** The bar's square icon buttons: same size and highlight as a selected chat (design decision). */
 const iconButton =
@@ -35,42 +36,45 @@ export function TitleBar({ toggleRef }: TitleBarProps): React.JSX.Element {
   return (
     <header className="absolute inset-x-0 top-0 z-20 flex h-10 items-center gap-0.5 pl-1.5 [-webkit-app-region:drag]">
       <AppMenu />
-      <button
-        ref={toggleRef}
-        type="button"
-        aria-label="Sidebar"
-        aria-expanded={sidebarOpen}
-        aria-controls={sidebarId}
-        aria-keyshortcuts={sidebarShortcut}
-        title={`${sidebarOpen ? 'Close' : 'Open'} sidebar (Ctrl+B)`}
-        onClick={() => dispatch(sidebarToggled())}
-        className={iconButton}
-      >
-        <PanelLeft aria-hidden className="size-[18px]" />
-      </button>
-      {/* Dimmed (disabled) when there's nowhere to go. */}
-      <button
-        type="button"
-        aria-label="Back"
-        aria-keyshortcuts="Alt+ArrowLeft"
-        title="Back (Alt+←)"
-        disabled={!canGoBack}
-        onClick={() => dispatch(wentBack())}
-        className={iconButton}
-      >
-        <ArrowLeft aria-hidden className="size-[18px]" />
-      </button>
-      <button
-        type="button"
-        aria-label="Forward"
-        aria-keyshortcuts="Alt+ArrowRight"
-        title="Forward (Alt+→)"
-        disabled={!canGoForward}
-        onClick={() => dispatch(wentForward())}
-        className={iconButton}
-      >
-        <ArrowRight aria-hidden className="size-[18px]" />
-      </button>
+      <Hint label={`${sidebarOpen ? 'Close' : 'Open'} sidebar`} shortcut={sidebarShortcut} side="bottom">
+        <button
+          ref={toggleRef}
+          type="button"
+          aria-label="Sidebar"
+          aria-expanded={sidebarOpen}
+          aria-controls={sidebarId}
+          aria-keyshortcuts={sidebarShortcut}
+          onClick={() => dispatch(sidebarToggled())}
+          className={iconButton}
+        >
+          <PanelLeft aria-hidden className="size-[18px]" />
+        </button>
+      </Hint>
+      {/* Dimmed (disabled) when there's nowhere to go; a disabled button gets no pointer events, so no hint. */}
+      <Hint label="Back" shortcut="Alt+ArrowLeft" side="bottom">
+        <button
+          type="button"
+          aria-label="Back"
+          aria-keyshortcuts="Alt+ArrowLeft"
+          disabled={!canGoBack}
+          onClick={() => dispatch(wentBack())}
+          className={iconButton}
+        >
+          <ArrowLeft aria-hidden className="size-[18px]" />
+        </button>
+      </Hint>
+      <Hint label="Forward" shortcut="Alt+ArrowRight" side="bottom">
+        <button
+          type="button"
+          aria-label="Forward"
+          aria-keyshortcuts="Alt+ArrowRight"
+          disabled={!canGoForward}
+          onClick={() => dispatch(wentForward())}
+          className={iconButton}
+        >
+          <ArrowRight aria-hidden className="size-[18px]" />
+        </button>
+      </Hint>
       <div className="flex-1" />
       <WindowControls />
     </header>

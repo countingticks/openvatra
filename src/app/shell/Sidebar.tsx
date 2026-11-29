@@ -2,6 +2,7 @@ import { Settings } from 'lucide-react'
 import { ChatList } from '@app/features/chat'
 import { cn } from '@app/lib/utils'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
+import { Hint } from '@app/ui/Hint'
 import { sidebarCurrent, sidebarIdle } from '@app/ui/sidebarStyles'
 import { selectActiveTab, selectSidebarOpen, settingsOpened, tabSelected } from '@app/store/uiSlice'
 import { settingsShortcut, sidebarId, tabs } from './tabs'
@@ -27,22 +28,22 @@ export function Sidebar(): React.JSX.Element {
         <nav aria-label="Main" className="flex flex-col gap-0.5">
           {/* Buttons, not links: switching tabs doesn't load a page. aria-current marks the open one. */}
           {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-current={tab.id === activeTab ? 'page' : undefined}
-              aria-keyshortcuts={tab.shortcut}
-              title={`${tab.label} (${tab.shortcut.replace('Control', 'Ctrl')})`}
-              onClick={() => dispatch(tabSelected(tab.id))}
-              className={cn(
-                'flex h-8 items-center gap-2.5 rounded-sm px-2.5 text-left',
-                focusRing,
-                tab.id === activeTab ? sidebarCurrent : sidebarIdle
-              )}
-            >
-              <tab.icon aria-hidden className="size-4" />
-              {tab.label}
-            </button>
+            <Hint key={tab.id} label={tab.label} shortcut={tab.shortcut} side="right">
+              <button
+                type="button"
+                aria-current={tab.id === activeTab ? 'page' : undefined}
+                aria-keyshortcuts={tab.shortcut}
+                onClick={() => dispatch(tabSelected(tab.id))}
+                className={cn(
+                  'flex h-8 items-center gap-2.5 rounded-sm px-2.5 text-left',
+                  focusRing,
+                  tab.id === activeTab ? sidebarCurrent : sidebarIdle
+                )}
+              >
+                <tab.icon aria-hidden className="size-4" />
+                {tab.label}
+              </button>
+            </Hint>
           ))}
         </nav>
 
@@ -52,19 +53,21 @@ export function Sidebar(): React.JSX.Element {
         </div>
 
         {/* Settings is a dialog, not a page, so it's a row at the bottom rather than a tab (design decision). */}
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          aria-keyshortcuts={settingsShortcut}
-          onClick={() => dispatch(settingsOpened())}
-          className={cn(
-            'mt-1.5 flex h-[34px] items-center gap-2.5 rounded-[7px] px-2.5 text-left text-[13.5px] text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground',
-            focusRing
-          )}
-        >
-          <Settings aria-hidden className="size-4" />
-          Settings
-        </button>
+        <Hint label="Settings" shortcut={settingsShortcut} side="right">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-keyshortcuts={settingsShortcut}
+            onClick={() => dispatch(settingsOpened())}
+            className={cn(
+              'mt-1.5 flex h-[34px] items-center gap-2.5 rounded-[7px] px-2.5 text-left text-[13.5px] text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground',
+              focusRing
+            )}
+          >
+            <Settings aria-hidden className="size-4" />
+            Settings
+          </button>
+        </Hint>
       </div>
     </div>
   )

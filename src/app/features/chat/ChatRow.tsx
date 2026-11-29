@@ -22,6 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@app/ui/dropdown-menu'
+import { Hint } from '@app/ui/Hint'
 import { sidebarCurrent } from '@app/ui/sidebarStyles'
 import { useAppDispatch } from '@app/store/hooks'
 import { navigated } from '@app/store/uiSlice'
@@ -172,12 +173,14 @@ export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Ele
           )}
           {!editing && (
             <DropdownMenu onOpenChangeComplete={onMenuClosed}>
-              <DropdownMenuTrigger
-                aria-label={`Actions for ${title}`}
-                className="absolute top-1/2 right-1 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground opacity-0 outline-none group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:opacity-100"
-              >
-                <MoreHorizontal aria-hidden className="size-4" />
-              </DropdownMenuTrigger>
+              <Hint label="Actions">
+                <DropdownMenuTrigger
+                  aria-label={`Actions for ${title}`}
+                  className="absolute top-1/2 right-1 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground opacity-0 outline-none group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:opacity-100"
+                >
+                  <MoreHorizontal aria-hidden className="size-4" />
+                </DropdownMenuTrigger>
+              </Hint>
               <DropdownMenuContent align="start" className="w-44" finalFocus={finalFocus}>
                 {actions.map((action) => (
                   <Fragment key={action.label}>

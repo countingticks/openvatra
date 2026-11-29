@@ -4,6 +4,7 @@ import type { LlamaCppSettings } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import { coreWrites, fitQueries } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 import { Shell } from '@app/shell/Shell'
 import { settingsOpened } from '@app/store/uiSlice'
 import { chosen, nomic, openModels, putValues, qwen, ready } from './openModelsSection'
@@ -43,6 +44,18 @@ async function openOptionsOf(
 }
 
 describe('the installed list', () => {
+  it('hints its chevron as Options, then Hide options once expanded', async () => {
+    await openModels({ ...chosen, options: {} }, { coreState: ready, models: [qwen, nomic] })
+    const toggle = await screen.findByRole('button', { name: `Options for ${qwen.name}` })
+    expect(toggle).not.toHaveAttribute('title')
+    expect(await showHint(toggle)).toHaveTextContent(/^Options$/)
+
+    fireEvent.click(toggle)
+
+    await waitFor(() => expect(document.querySelector('[data-hint]')).toBeNull())
+    expect(await showHint(toggle)).toHaveTextContent('Hide options')
+  })
+
   it('lists chat models, then embedding models, each by name, with no Load, Unload pill or description', async () => {
     const alpha: ModelInfo = { ...qwen, id: 'zzz-file', name: 'alpha model' }
     await openModels(chosen, { coreState: ready, models: [nomic, qwen, alpha] })

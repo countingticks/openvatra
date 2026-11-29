@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import { exampleLocations, renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 
 const gear = (): HTMLElement => screen.getByRole('button', { name: 'Settings' })
 const dialog = (): HTMLElement => screen.getByRole('dialog', { name: 'Settings' })
@@ -42,6 +43,15 @@ describe('Settings dialog', () => {
 
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
       await waitFor(() => expect(gear()).toHaveFocus())
+    })
+
+    it('hints its ✕ as Close with Esc, without a native title', async () => {
+      renderWithStore(<Shell />)
+      const open = await openSettings()
+      const close = within(open).getByRole('button', { name: 'Close settings' })
+
+      expect(close).not.toHaveAttribute('title')
+      expect(await showHint(close)).toHaveTextContent('CloseEsc')
     })
 
     it('closes with Esc', async () => {

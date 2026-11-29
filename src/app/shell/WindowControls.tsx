@@ -1,6 +1,7 @@
 import { usePlatform } from '@app/platform/usePlatform'
 import { useMaximized } from './useMaximized'
 import { cn } from '@app/lib/utils'
+import { Hint } from '@app/ui/Hint'
 import type { AppWindowApi } from '@shared/ipc'
 
 // Windows' own sizes (46×40) and thin glyphs, so the buttons feel native although the UI draws them.
@@ -23,63 +24,66 @@ function Controls({ appWindow }: { appWindow: AppWindowApi }): React.JSX.Element
 
   return (
     <div className="flex h-10">
-      <button
-        type="button"
-        aria-label="Minimize"
-        title="Minimize"
-        className={button}
-        onClick={() => run(appWindow.minimize)}
-      >
-        <svg aria-hidden width="10" height="10" viewBox="0 0 10 10">
-          <path d="M0 5.5h10" stroke="currentColor" strokeWidth="1" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        aria-label={maximized ? 'Restore' : 'Maximize'}
-        title={maximized ? 'Restore' : 'Maximize'}
-        className={button}
-        onClick={() => run(appWindow.toggleMaximize)}
-      >
-        {maximized ? (
-          <svg
-            aria-hidden
-            width="10"
-            height="10"
-            viewBox="0 0 10 10"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1"
-          >
-            <rect x="0.5" y="2.5" width="7" height="7" />
-            <path d="M2.5 2.5V0.5h7v7h-2" />
+      <Hint label="Minimize" side="bottom">
+        <button
+          type="button"
+          aria-label="Minimize"
+          className={button}
+          onClick={() => run(appWindow.minimize)}
+        >
+          <svg aria-hidden width="10" height="10" viewBox="0 0 10 10">
+            <path d="M0 5.5h10" stroke="currentColor" strokeWidth="1" />
           </svg>
-        ) : (
-          <svg
-            aria-hidden
-            width="10"
-            height="10"
-            viewBox="0 0 10 10"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1"
-          >
-            <rect x="0.5" y="0.5" width="9" height="9" />
+        </button>
+      </Hint>
+      <Hint label={maximized ? 'Restore' : 'Maximize'} side="bottom">
+        <button
+          type="button"
+          aria-label={maximized ? 'Restore' : 'Maximize'}
+          className={button}
+          onClick={() => run(appWindow.toggleMaximize)}
+        >
+          {maximized ? (
+            <svg
+              aria-hidden
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1"
+            >
+              <rect x="0.5" y="2.5" width="7" height="7" />
+              <path d="M2.5 2.5V0.5h7v7h-2" />
+            </svg>
+          ) : (
+            <svg
+              aria-hidden
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1"
+            >
+              <rect x="0.5" y="0.5" width="9" height="9" />
+            </svg>
+          )}
+        </button>
+      </Hint>
+      <Hint label="Close" side="bottom">
+        <button
+          type="button"
+          aria-label="Close"
+          // Windows' own close red, with a white glyph.
+          className={cn(button, 'hover:bg-[#C42B1C] hover:text-white')}
+          onClick={() => run(appWindow.close)}
+        >
+          <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1">
+            <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" />
           </svg>
-        )}
-      </button>
-      <button
-        type="button"
-        aria-label="Close"
-        title="Close"
-        // Windows' own close red, with a white glyph.
-        className={cn(button, 'hover:bg-[#C42B1C] hover:text-white')}
-        onClick={() => run(appWindow.close)}
-      >
-        <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1">
-          <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" />
-        </svg>
-      </button>
+        </button>
+      </Hint>
     </div>
   )
 }

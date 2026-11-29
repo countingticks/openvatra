@@ -3,6 +3,7 @@ import { Cpu, Info, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide
 import { GeneralSection } from './GeneralSection'
 import { ModelsSection } from './ModelsSection'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@app/ui/dialog'
+import { Hint } from '@app/ui/Hint'
 import { OverlayScroll } from '@app/ui/OverlayScroll'
 import { cn } from '@app/lib/utils'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
@@ -97,13 +98,14 @@ export function SettingsDialog(): React.JSX.Element {
               <h2 id={headingId} className="text-base font-semibold">
                 {section.title}
               </h2>
-              <DialogClose
-                aria-label="Close settings"
-                title="Close (Esc)"
-                className="-mr-3 grid size-8 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X aria-hidden className="size-4" />
-              </DialogClose>
+              <Hint label="Close" shortcut="Escape" side="bottom">
+                <DialogClose
+                  aria-label="Close settings"
+                  className="-mr-3 grid size-8 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X aria-hidden className="size-4" />
+                </DialogClose>
+              </Hint>
             </div>
             <div className="flex flex-col px-6 pb-6">
               <Content />

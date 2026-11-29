@@ -1,6 +1,7 @@
 import { Reply, X } from 'lucide-react'
 import type { Quote } from '@app/core/generated'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 
 /** A quote waiting in the message box: one line, a "With reply" badge when it has one, and × to remove it. */
 export function QuoteCard({ quote, onRemove }: { quote: Quote; onRemove(): void }): React.JSX.Element {
@@ -17,9 +18,11 @@ export function QuoteCard({ quote, onRemove }: { quote: Quote; onRemove(): void 
       >
         {`“${quote.text}”`}
       </span>
-      <Button variant="ghost" size="icon-sm" aria-label="Remove quote" onClick={onRemove}>
-        <X aria-hidden className="size-3.5" />
-      </Button>
+      <Hint label="Remove quote">
+        <Button variant="ghost" size="icon-sm" aria-label="Remove quote" onClick={onRemove}>
+          <X aria-hidden className="size-3.5" />
+        </Button>
+      </Hint>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 
 /**
  * Copies `text` (a function is read at click time); its icon turns to Check and its label to "Copied" for 1.5 s.
@@ -29,8 +30,10 @@ export function CopyButton({
   }
 
   return (
-    <Button variant="ghost" size="icon-sm" aria-label={copied ? 'Copied' : label} onClick={copy}>
-      {copied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
-    </Button>
+    <Hint label={copied ? 'Copied' : 'Copy'} stayOnClick>
+      <Button variant="ghost" size="icon-sm" aria-label={copied ? 'Copied' : label} onClick={copy}>
+        {copied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
+      </Button>
+    </Hint>
   )
 }

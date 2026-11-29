@@ -1,3 +1,4 @@
+import { Hint } from '@app/ui/Hint'
 import { Popover, PopoverContent, PopoverTrigger } from '@app/ui/popover'
 import { formatTokens } from './formatTokens'
 import { contextRows, type ContextRow } from './contextRows'
@@ -50,14 +51,16 @@ export function ContextPopover({ context }: { context: ContextUse | null }): Rea
 
   return (
     <Popover>
-      <PopoverTrigger
-        aria-label={`Context: ${used.toLocaleString('en-US')} of ${size.toLocaleString('en-US')} tokens used. Show details`}
-        aria-haspopup="dialog"
-        className="flex h-7 items-center gap-2 rounded-sm px-2 text-xs font-medium text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
-      >
-        <Gauge share={Math.min(used / size, 1)} />
-        {formatTokens(used)} / {formatTokens(size)}
-      </PopoverTrigger>
+      <Hint label="Context usage">
+        <PopoverTrigger
+          aria-label={`Context: ${used.toLocaleString('en-US')} of ${size.toLocaleString('en-US')} tokens used. Show details`}
+          aria-haspopup="dialog"
+          className="flex h-7 items-center gap-2 rounded-sm px-2 text-xs font-medium text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+        >
+          <Gauge share={Math.min(used / size, 1)} />
+          {formatTokens(used)} / {formatTokens(size)}
+        </PopoverTrigger>
+      </Hint>
       <PopoverContent side="top" align="end" aria-label="Context usage" className="w-[300px]">
         <h2 className="text-[13px] font-medium">Context</h2>
         <div aria-hidden className="flex h-2 overflow-hidden rounded-full bg-accent">

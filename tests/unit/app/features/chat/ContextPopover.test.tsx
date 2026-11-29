@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ContextUse } from '@app/core/generated'
 import { ContextPopover } from '@app/features/chat/ContextPopover'
 import { renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 
 const context: ContextUse = {
   used: 3140,
@@ -18,6 +19,14 @@ describe('ContextPopover', () => {
     const { container } = renderWithStore(<ContextPopover context={value} />)
 
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('hints its button as Context usage', async () => {
+    renderWithStore(<ContextPopover context={context} />)
+
+    expect(await showHint(screen.getByRole('button', { name: /^Context: / }))).toHaveTextContent(
+      'Context usage'
+    )
   })
 
   it('shows the use on its button, opens a dialog with the parts, and closes with Esc', async () => {

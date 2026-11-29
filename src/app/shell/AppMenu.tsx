@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger
 } from '@app/ui/dropdown-menu'
 import { useAltMenu, type MenuName } from './useAltMenu'
+import { Hint } from '@app/ui/Hint'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import {
@@ -119,15 +120,16 @@ export function AppMenu(): React.JSX.Element {
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger
-        // Marked like the menu itself, so focusing the ≡ button doesn't count as "the field to return to".
-        data-app-menu
-        aria-label="Menu"
-        title="Menu (Alt)"
-        className="grid size-8 place-items-center rounded-sm text-muted-foreground outline-none [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
-      >
-        <Menu aria-hidden className="size-[18px]" />
-      </DropdownMenuTrigger>
+      <Hint label="Menu" shortcut="Alt" side="bottom">
+        <DropdownMenuTrigger
+          // Marked like the menu itself, so focusing the ≡ button doesn't count as "the field to return to".
+          data-app-menu
+          aria-label="Menu"
+          className="grid size-8 place-items-center rounded-sm text-muted-foreground outline-none [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+        >
+          <Menu aria-hidden className="size-[18px]" />
+        </DropdownMenuTrigger>
+      </Hint>
       <DropdownMenuContent
         data-app-menu
         aria-label="Menu"

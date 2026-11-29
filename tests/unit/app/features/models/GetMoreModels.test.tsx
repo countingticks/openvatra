@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import { coreWrites, type FakeCoreHttp } from '../../../fakeCoreHttp'
 import { exampleConnection, renderWithStore } from '../../../renderWithStore'
+import { showHint } from '../../../showHint'
 import { settingsOpened } from '@app/store/uiSlice'
 import type { Repo } from '@app/core/generated'
 import type { DownloadItem } from '@app/core/types'
@@ -596,6 +597,14 @@ describe('Get more models: pages of results', () => {
 
     expect(await within(dialog).findByText('Results 1–10')).toBeInTheDocument()
     expect(pageParams(coreHttp)).toEqual(['0', '1'])
+  })
+
+  it('hints the Files chevron as Files', async () => {
+    const { dialog } = await firstPage()
+    const files = within(dialog).getByRole('button', { name: 'Files in o/r1' })
+
+    expect(files).not.toHaveAttribute('title')
+    expect(await showHint(files)).toHaveTextContent(/^Files$/)
   })
 
   it('closes a repo opened on a page after Next and Previous', async () => {

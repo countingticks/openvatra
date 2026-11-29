@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from '@app/ui/Markdown'
 import { measureLines } from '@app/ui/expandableMeasure'
+import { showHint } from '../../showHint'
 
 vi.mock('@app/ui/expandableMeasure', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@app/ui/expandableMeasure')>()),
@@ -43,6 +44,12 @@ describe('Markdown', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
     act(() => vi.advanceTimersByTime(1500))
     expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument()
+  })
+
+  it('hints the code copy button as Copy', async () => {
+    render(<Markdown text={'```ts\nconst a = 1\n```'} />)
+
+    expect(await showHint(screen.getByRole('button', { name: 'Copy code' }))).toHaveTextContent(/^Copy$/)
   })
 
   it('collapses a long finished code block and still copies all of it', async () => {
@@ -112,7 +119,8 @@ describe('Markdown', () => {
 
     it('renders the same HTML as the full render for a finished answer', () => {
       const text = readFileSync('tests/perf/fixtures/answer.md', 'utf8')
-      const flat = (html: string): string => html.replace(/>\n</g, '><')
+      // The Copy button's tooltip trigger carries a generated id that differs between two renders.
+      const flat = (html: string): string => html.replace(/>\n</g, '><').replace(/ id="base-ui-[^"]*"/g, '')
       const full = render(<Markdown text={text} />)
       // The finished render wraps each code block in Expandable's two divs; a live one doesn't.
       const fullHtml = flat(full.container.innerHTML).replace(

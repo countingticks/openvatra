@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Quote } from '@app/core/generated'
 import { Button } from '@app/ui/button'
+import { Hint } from '@app/ui/Hint'
 import { maxQuoteChars, quotableText } from './quoteSelection'
 import { QuoteReply } from './QuoteReply'
 
@@ -119,26 +120,27 @@ export function QuoteButton({
   return (
     <div ref={layer} className="pointer-events-none absolute inset-0 z-10">
       {placed !== null && !replying && (
-        <Button
-          variant="outline"
-          size="sm"
-          aria-disabled={blocked || undefined}
-          title={blocked ? reason : undefined}
-          // The selection must survive until the click.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            if (!blocked) setReplying(true)
-          }}
-          style={{
-            left: placed.button.left,
-            top: placed.button.top,
-            transform: placed.button.below ? 'translateX(-50%)' : 'translate(-50%, -100%)'
-          }}
-          // Opaque on hover, as the model and context buttons are: outline's dark hover is see-through.
-          className="pointer-events-auto absolute bg-popover shadow-sm hover:bg-accent dark:bg-popover dark:hover:bg-accent"
-        >
-          Quote
-        </Button>
+        <Hint label={blocked ? reason : null} describe>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-disabled={blocked || undefined}
+            // The selection must survive until the click.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (!blocked) setReplying(true)
+            }}
+            style={{
+              left: placed.button.left,
+              top: placed.button.top,
+              transform: placed.button.below ? 'translateX(-50%)' : 'translate(-50%, -100%)'
+            }}
+            // Opaque on hover, as the model and context buttons are: outline's dark hover is see-through.
+            className="pointer-events-auto absolute bg-popover shadow-sm hover:bg-accent dark:bg-popover dark:hover:bg-accent"
+          >
+            Quote
+          </Button>
+        </Hint>
       )}
       {placed !== null && replying && (
         <QuoteReply
