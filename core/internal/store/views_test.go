@@ -357,6 +357,7 @@ func TestViewsRebuiltByReplayEqualTheLiveOnes(t *testing.T) {
 		answer(chatID, "half", true),
 		event.RunFinished{ChatID: chatID, State: "failed", Error: &event.RunError{Code: "backend_failed", Message: "x"}})
 	appendTo(t, s, "chat:"+chatID, event.TurnRetracted{RunID: first})
+	appendTo(t, s, "chat:"+chatID, event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."})
 	newChat(t, s, "another chat")
 
 	events, err := s.Log().Read(ctx, 0, event.Filter{}, 1000)
@@ -576,7 +577,7 @@ func TestVersion6DatabaseWithChatsMigratesTo7AndFindsThemByTitleAndText(t *testi
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 10 {
+	if v, _ := s.Version(); v != 11 {
 		t.Fatalf("version = %d", v)
 	}
 	for q, want := range map[string]int{"cluj": 1, "eat": 1, "the bistro": 1, "zebras": 0, "walrus": 0, "penguin": 0} {
@@ -605,7 +606,7 @@ func TestVersion5DatabaseWithOldChatsMigratesAndHasNoChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 10 {
+	if v, _ := s.Version(); v != 11 {
 		t.Fatalf("version = %d", v)
 	}
 	for _, table := range viewTables {
@@ -659,6 +660,52 @@ func TestChatsListsNewestFirstAndLeavesOutChatWithNoMessages(t *testing.T) {
 	}
 	if got := chatIDs(rows); !slices.Equal(got, []string{older, newer}) {
 		t.Errorf("after finishing older: %v, want [older newer]", got)
+	}
+}
+
+func TestChatOptionsDefaultUntilSetAndLastOneWins(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, _ := newChat(t, s, "hi")
+	c, _, err := s.Chat(ctx, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Options != event.DefaultChatOptions() {
+		t.Fatalf("options = %+v, want the defaults", c.Options)
+	}
+	want := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."}
+	seq := appendTo(t, s, "chat:"+chatID, want)[0].Seq
+	c, _, err = s.Chat(ctx, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Options != want || c.LastSeq != seq {
+		t.Fatalf("chat = %+v, want options %+v at seq %d", c, want, seq)
+	}
+	second := event.ChatOptions{Thinking: true, Effort: "low", Preset: "creative"}
+	appendTo(t, s, "chat:"+chatID, second)
+	if c, _, _ = s.Chat(ctx, chatID); c.Options != second {
+		t.Errorf("options = %+v, want %+v", c.Options, second)
+	}
+}
+
+func TestMigration0011GivesEarlierChatsDefaultOptions(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 10), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatID, _ := newChat(t, old, "hi")
+	old.Close()
+
+	s := openPicksStore(t, dir)
+	defer s.Close()
+	c, _, err := s.Chat(ctx, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Options != event.DefaultChatOptions() {
+		t.Errorf("options = %+v, want the defaults", c.Options)
 	}
 }
 

@@ -278,6 +278,8 @@ export type UpdateChatApiArg = {
   id: string
   body: {
     model?: string | null
+    /** the full set; the same set again writes nothing */
+    options?: ChatOptions | null
     title?: string | null
   }
 }
@@ -466,6 +468,13 @@ export type ActiveRun = {
   id: string
   state: 'queued' | 'running' | 'interrupted'
 }
+export type ChatOptions = {
+  effort: 'low' | 'medium' | 'high'
+  /** this chat's instructions, at most 4,000 characters once trimmed */
+  instructions: string
+  preset: 'default' | 'precise' | 'creative'
+  thinking: boolean
+}
 export type SnippetPart = {
   match: boolean
   text: string
@@ -474,6 +483,8 @@ export type ChatItem = {
   activeRun?: ActiveRun | null
   id: string
   model: string
+  /** getChat and updateChat only */
+  options?: ChatOptions | null
   /** search only: the best matching message */
   snippet?: SnippetPart[]
   title: string
@@ -582,8 +593,17 @@ export type ConfigAll = {
     [key: string]: SectionEntry
   }
 }
+export type LastOptions = {
+  effort: 'low' | 'medium' | 'high'
+  preset: 'default' | 'precise' | 'creative'
+  thinking: boolean
+}
 export type Settings = {
+  /** added to every chat's system prompt, at most 4,000 characters */
+  instructions: string
   lastModel: string | null
+  /** what a new chat's options start from; null = the defaults */
+  lastOptions: LastOptions | null
 }
 export type LlamaServerEffective = {
   path: string
@@ -758,6 +778,15 @@ export type ChatModelEvent = {
   stream: string
   time: number
   type: 'chat.model'
+  v: number
+}
+export type ChatOptionsEvent = {
+  data: ChatOptions
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chat.options'
   v: number
 }
 export type TurnRetracted = {
@@ -962,6 +991,7 @@ export type Event =
   | ChatCreatedEvent
   | ChatTitledEvent
   | ChatModelEvent
+  | ChatOptionsEvent
   | TurnRetractedEvent
   | ChatDeletedEvent
   | RunQueuedEvent
@@ -1032,6 +1062,8 @@ export type StartRun = {
   chatId?: string
   /** omit for the chat's model, or for a new chat the last one named */
   model?: string
+  /** a new chat's answer options; ignored with chatId */
+  options?: ChatOptions | null
   /** what the user quoted, each with an optional reply; text may be blank when a quote has a reply */
   quotes?: Quote[]
   /** last: retract the chat's last turn and send it again (with text: edited) */

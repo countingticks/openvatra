@@ -18,6 +18,7 @@ type ChatRow struct {
 	CreatedAt, UpdatedAt                   int64
 	ActiveRun, ActiveState                 string
 	LastSeq                                int64
+	Options                                event.ChatOptions
 }
 
 // RunRow is one row of the runs view. FinishedAt is 0 while the run is open.
@@ -42,7 +43,7 @@ type MessageRow struct {
 type RequestRef struct{ RunID, ChatID string }
 
 const chatColumns = `id, title, title_source, model, profile, created_at, updated_at, COALESCE(active_run, ''),
-	COALESCE(active_state, ''), last_seq`
+	COALESCE(active_state, ''), last_seq, options`
 
 const runColumns = `id, chat_id, profile, model, state, origin, first_seq, last_seq, created_at,
 	COALESCE(finished_at, 0), COALESCE(error_code, ''), COALESCE(error_message, '')`
@@ -51,8 +52,17 @@ type rowScanner interface{ Scan(dest ...any) error }
 
 func scanChat(r rowScanner) (ChatRow, error) {
 	var c ChatRow
+	var options string
 	err := r.Scan(&c.ID, &c.Title, &c.TitleSource, &c.Model, &c.Profile, &c.CreatedAt, &c.UpdatedAt, &c.ActiveRun,
-		&c.ActiveState, &c.LastSeq)
+		&c.ActiveState, &c.LastSeq, &options)
+	// '' is a chat that never had options; a column that does not decode must not fail a read.
+	c.Options = event.DefaultChatOptions()
+	if options != "" {
+		var o event.ChatOptions
+		if json.Unmarshal([]byte(options), &o) == nil {
+			c.Options = o
+		}
+	}
 	return c, err
 }
 
@@ -399,6 +409,13 @@ func applyChatEvent(tx *sql.Tx, chatID string, e event.Event) error {
 			return derr
 		}
 		_, err = tx.Exec(`UPDATE chats SET model = ? WHERE id = ?`, p.Model, chatID)
+	case "chat.options":
+		p, derr := decode[event.ChatOptions](e)
+		if derr != nil {
+			return derr
+		}
+		b, _ := json.Marshal(p)
+		_, err = tx.Exec(`UPDATE chats SET options = ? WHERE id = ?`, string(b), chatID)
 	case "chat.titled":
 		p, derr := decode[event.ChatTitled](e)
 		if derr != nil {

@@ -163,6 +163,17 @@
           "model": {
             "type": "string"
           },
+          "options": {
+            "description": "getChat and updateChat only",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "snippet": {
             "description": "search only: the best matching message",
             "items": {
@@ -241,6 +252,74 @@
           "type": {
             "enum": [
               "chat.model"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ChatOptions": {
+        "properties": {
+          "effort": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "instructions": {
+            "description": "this chat's instructions, at most 4,000 characters once trimmed",
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "default",
+              "precise",
+              "creative"
+            ],
+            "type": "string"
+          },
+          "thinking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "thinking",
+          "effort",
+          "preset",
+          "instructions"
+        ],
+        "type": "object"
+      },
+      "ChatOptionsEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatOptions"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chat.options"
             ],
             "type": "string"
           },
@@ -698,6 +777,9 @@
             "$ref": "#/components/schemas/ChatModelEvent"
           },
           {
+            "$ref": "#/components/schemas/ChatOptionsEvent"
+          },
+          {
             "$ref": "#/components/schemas/TurnRetractedEvent"
           },
           {
@@ -1023,6 +1105,35 @@
           "fit",
           "installed",
           "diskShortBytes"
+        ],
+        "type": "object"
+      },
+      "LastOptions": {
+        "properties": {
+          "effort": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "default",
+              "precise",
+              "creative"
+            ],
+            "type": "string"
+          },
+          "thinking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "thinking",
+          "effort",
+          "preset"
         ],
         "type": "object"
       },
@@ -2139,15 +2250,32 @@
       },
       "Settings": {
         "properties": {
+          "instructions": {
+            "description": "added to every chat's system prompt, at most 4,000 characters",
+            "type": "string"
+          },
           "lastModel": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "lastOptions": {
+            "description": "what a new chat's options start from; null = the defaults",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "lastModel"
+          "lastModel",
+          "instructions",
+          "lastOptions"
         ],
         "type": "object"
       },
@@ -2199,6 +2327,17 @@
           "model": {
             "description": "omit for the chat's model, or for a new chat the last one named",
             "type": "string"
+          },
+          "options": {
+            "description": "a new chat's answer options; ignored with chatId",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "quotes": {
             "description": "what the user quoted, each with an optional reply; text may be blank when a quote has a reply",
@@ -2706,6 +2845,17 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "options": {
+                    "description": "the full set; the same set again writes nothing",
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ChatOptions"
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "title": {

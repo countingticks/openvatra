@@ -16,13 +16,14 @@ import (
 )
 
 type StartRun struct {
-	RequestID   string        `json:"requestId" doc:"the client's id for this send; the same id again answers the same run"`
-	ChatID      string        `json:"chatId,omitempty" doc:"omit to start a new chat"`
-	Model       string        `json:"model,omitempty" doc:"omit for the chat's model, or for a new chat the last one named"`
-	Text        string        `json:"text,omitempty"`
-	Replace     string        `json:"replace,omitempty" enum:"last" doc:"last: retract the chat's last turn and send it again (with text: edited)"`
-	ReplaceFrom string        `json:"replaceFrom,omitempty" doc:"a run id: retract that run and every later one, then send text as a new run"`
-	Quotes      []event.Quote `json:"quotes,omitempty" doc:"what the user quoted, each with an optional reply; text may be blank when a quote has a reply"`
+	RequestID   string             `json:"requestId" doc:"the client's id for this send; the same id again answers the same run"`
+	ChatID      string             `json:"chatId,omitempty" doc:"omit to start a new chat"`
+	Model       string             `json:"model,omitempty" doc:"omit for the chat's model, or for a new chat the last one named"`
+	Text        string             `json:"text,omitempty"`
+	Replace     string             `json:"replace,omitempty" enum:"last" doc:"last: retract the chat's last turn and send it again (with text: edited)"`
+	ReplaceFrom string             `json:"replaceFrom,omitempty" doc:"a run id: retract that run and every later one, then send text as a new run"`
+	Quotes      []event.Quote      `json:"quotes,omitempty" doc:"what the user quoted, each with an optional reply; text may be blank when a quote has a reply"`
+	Options     *event.ChatOptions `json:"options,omitempty" doc:"a new chat's answer options; ignored with chatId"`
 }
 
 type RewindChat struct {
@@ -75,13 +76,14 @@ type SnippetPart struct {
 }
 
 type ChatItem struct {
-	ID          string        `json:"id"`
-	Title       string        `json:"title"`
-	TitleSource string        `json:"titleSource" enum:"auto,user"`
-	Model       string        `json:"model"`
-	UpdatedAt   int64         `json:"updatedAt" doc:"Unix ms"`
-	ActiveRun   *ActiveRun    `json:"activeRun,omitempty"`
-	Snippet     []SnippetPart `json:"snippet,omitempty" doc:"search only: the best matching message"`
+	ID          string             `json:"id"`
+	Title       string             `json:"title"`
+	TitleSource string             `json:"titleSource" enum:"auto,user"`
+	Model       string             `json:"model"`
+	UpdatedAt   int64              `json:"updatedAt" doc:"Unix ms"`
+	ActiveRun   *ActiveRun         `json:"activeRun,omitempty"`
+	Snippet     []SnippetPart      `json:"snippet,omitempty" doc:"search only: the best matching message"`
+	Options     *event.ChatOptions `json:"options,omitempty" doc:"getChat and updateChat only"`
 }
 
 type ChatList struct {
@@ -130,9 +132,10 @@ type Transcript struct {
 }
 
 type UpdateChat struct {
-	ID    string  `path:"id"`
-	Title *string `json:"title,omitempty"`
-	Model *string `json:"model,omitempty"`
+	ID      string             `path:"id"`
+	Title   *string            `json:"title,omitempty"`
+	Model   *string            `json:"model,omitempty"`
+	Options *event.ChatOptions `json:"options,omitempty" doc:"the full set; the same set again writes nothing"`
 }
 
 // runRoutes are the run and chat endpoints. Without a database each one answers 503, instead of not existing.
@@ -151,7 +154,7 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 					return RunRef{}, err
 				}
 				ref, err := svc.Send(ctx, chats.SendInput{RequestID: in.RequestID, ChatID: in.ChatID, Model: in.Model,
-					Text: in.Text, Replace: in.Replace == "last", ReplaceFrom: in.ReplaceFrom, Quotes: in.Quotes})
+					Text: in.Text, Replace: in.Replace == "last", ReplaceFrom: in.ReplaceFrom, Quotes: in.Quotes, Options: in.Options})
 				return RunRef{RunID: ref.RunID, ChatID: ref.ChatID, Seq: ref.Seq}, err
 			}).
 			WithStatus(http.StatusAccepted).
@@ -220,7 +223,7 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 					return ChatBody{}, err
 				}
 				c, seq, err := svc.Get(ctx, in.ID)
-				return ChatBody{Seq: seq, Chat: chatItem(c)}, err
+				return chatBody(seq, c), err
 			}).
 			WithErrors("chat_not_found", "chat_unavailable"),
 		Raw(http.MethodGet, "/api/chats/{id}/export", UI, "exportChat", "A chat as Markdown",
@@ -268,8 +271,8 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 				if err := ready(); err != nil {
 					return ChatBody{}, err
 				}
-				c, seq, err := svc.Update(ctx, in.ID, in.Title, in.Model)
-				return ChatBody{Seq: seq, Chat: chatItem(c)}, err
+				c, seq, err := svc.Update(ctx, in.ID, chats.ChatChange{Title: in.Title, Model: in.Model, Options: in.Options})
+				return chatBody(seq, c), err
 			}).
 			WithErrors("invalid_request", "bad_request", "chat_not_found", "model_not_found", "chat_unavailable"),
 		JSON(http.MethodDelete, "/api/chats/{id}", UI, "deleteChat", "Delete a chat, stopping its answer first",
@@ -305,6 +308,13 @@ func searchChats(ctx context.Context, svc *chats.Service, q string) (ChatList, e
 		items = append(items, item)
 	}
 	return ChatList{Seq: seq, Chats: items}, nil
+}
+
+// chatBody is the one-chat answer; unlike list items it carries the chat's options.
+func chatBody(seq int64, c store.ChatRow) ChatBody {
+	item := chatItem(c)
+	item.Options = &c.Options
+	return ChatBody{Seq: seq, Chat: item}
 }
 
 func chatItem(c store.ChatRow) ChatItem {

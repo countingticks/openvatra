@@ -31,15 +31,16 @@ type Views interface {
 
 // Config is what an Engine needs.
 type Config struct {
-	Log      event.Log
-	Views    Views
-	Chat     provider.Chat
-	Model    func(ctx context.Context, id string) (provider.Model, error) // context size; ErrUnknownModel
-	Sched    sched.Scheduler
-	Profiles *profile.Registry
-	Counter  provider.Counter // nil = estimate the fixed part
-	Now      func() time.Time // nil = time.Now
-	Logger   *slog.Logger     // nil = discard
+	Log          event.Log
+	Views        Views
+	Chat         provider.Chat
+	Model        func(ctx context.Context, id string) (provider.Model, error) // context size; ErrUnknownModel
+	Sched        sched.Scheduler
+	Profiles     *profile.Registry
+	Counter      provider.Counter // nil = estimate the fixed part
+	Instructions func() string    // the user's global instructions; nil = none
+	Now          func() time.Time // nil = time.Now
+	Logger       *slog.Logger     // nil = discard
 }
 
 // Spec is one send from the user.
@@ -57,6 +58,8 @@ type Spec struct {
 	// ReplaceFrom (a run id): retract that run and every later one, then send Text as a new run. Needs Text and
 	// ChatID; not with Replace.
 	ReplaceFrom string
+	// Options are a new chat's answer options; nil or the defaults append nothing.
+	Options *event.ChatOptions
 }
 
 // Ref names the run a send went to; Seq is the log position a client reads the run from.
@@ -110,6 +113,12 @@ type worker struct {
 	// The fixed part's exact size, counted the first time the run asks the model and kept for the rest of it.
 	fixedTokens int
 	counted     bool
+
+	// The chat's answer options, read the first time the run asks the model and kept for the rest of it, so an
+	// option changed mid-run takes effect from the next run.
+	optionsRead  bool
+	instructions string // the user's global instructions, read with the options
+	options      event.ChatOptions
 }
 
 // live is a run's answer so far. mu is held while a delta is added and published, and while Partials reads, so a
@@ -191,8 +200,11 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	chatID, model := s.ChatID, s.Model
 	if chatID == "" {
 		chatID = store.NewID()
-		if _, err := e.c.Log.Append(ctx, "chat:"+chatID,
-			event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}); err != nil {
+		created := []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
+		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
+			created = append(created, *s.Options)
+		}
+		if _, err := e.c.Log.Append(ctx, "chat:"+chatID, created...); err != nil {
 			return Ref{}, err
 		}
 	} else {
@@ -685,7 +697,17 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	if contextSize == 0 {
 		contextSize = defaultContextSize
 	}
-	system := p.SystemPrompt(e.now())
+	if !w.optionsRead {
+		chat, _, err := e.c.Views.Chat(w.ctx, st.ChatID)
+		if err != nil {
+			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		}
+		w.options, w.optionsRead = chat.Options, true
+		if e.c.Instructions != nil {
+			w.instructions = e.c.Instructions()
+		}
+	}
+	system := fixedPrompt(p.SystemPrompt(e.now()), w.instructions, w.options.Instructions)
 	e.countFixed(w, lease, st, system)
 	in, err := e.input(w.ctx, st, system)
 	if err != nil {
@@ -729,6 +751,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 			return st, stepOutcome{end: true, err: errContextExceeded}
 		}
 
+		applyOptions(&plan.Request, w.options, model.Thinking)
 		started = time.Now()
 		res, err = e.c.Chat.Complete(lease.Context(), plan.Request, w.live.add(e.c.Log, e.now))
 		if !errors.Is(err, provider.ErrContextExceeded) || w.live.hasText() || w.ctx.Err() != nil {
@@ -771,6 +794,45 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		next.WantTitle = false
 	}
 	return next, stepOutcome{}
+}
+
+// fixedPrompt is the profile's system prompt followed, when there are any, by the user's global and this chat's
+// instructions (global first).
+func fixedPrompt(system, global, chat string) string {
+	var given []string
+	for _, s := range []string{global, chat} {
+		if s = strings.TrimSpace(s); s != "" {
+			given = append(given, s)
+		}
+	}
+	if len(given) == 0 {
+		return system
+	}
+	return system + "\n\n# Instructions from the user\n" + strings.Join(given, "\n\n")
+}
+
+// presetSampling is the sampling a preset stands for; the default (and any unknown value) leaves it to the model.
+func presetSampling(preset string) provider.Sampling {
+	temp := func(v float64) *float64 { return &v }
+	switch preset {
+	case "precise":
+		return provider.Sampling{Temperature: temp(0.3)}
+	case "creative":
+		return provider.Sampling{Temperature: temp(1.0), TopP: temp(0.95)}
+	}
+	return provider.Sampling{}
+}
+
+// applyOptions sets what the chat's options decide on an answer request: whether the model thinks (only a model that
+// can switch it off is asked to), how hard (only a model that takes an effort, and only while it thinks) and how it
+// samples.
+func applyOptions(req *provider.Request, o event.ChatOptions, t provider.Thinking) {
+	req.NoThinking = !o.Thinking && t.Mode == provider.ThinkingToggle
+	req.Effort = ""
+	if t.Effort && !req.NoThinking {
+		req.Effort = o.Effort
+	}
+	req.Sampling = presetSampling(o.Preset)
 }
 
 // decideTitle sets st.WantTitle once, when the worker starts: a run titles its chat when its profile asks for

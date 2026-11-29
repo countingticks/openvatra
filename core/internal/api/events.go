@@ -41,6 +41,7 @@ var eventDocs = []eventDoc{
 	{event.ChatCreated{}.EventType(), reflect.TypeFor[event.ChatCreated]()},
 	{event.ChatTitled{}.EventType(), reflect.TypeFor[event.ChatTitled]()},
 	{event.ChatModel{}.EventType(), reflect.TypeFor[event.ChatModel]()},
+	{event.ChatOptions{}.EventType(), reflect.TypeFor[event.ChatOptions]()},
 	{event.TurnRetracted{}.EventType(), reflect.TypeFor[event.TurnRetracted]()},
 	{event.ChatDeleted{}.EventType(), reflect.TypeFor[event.ChatDeleted]()},
 	{event.RunQueued{}.EventType(), reflect.TypeFor[event.RunQueued]()},

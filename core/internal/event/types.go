@@ -52,6 +52,21 @@ type ChatModel struct {
 
 func (ChatModel) EventType() Type { return Type{Name: "chat.model", V: 1, Class: Durable} }
 
+// ChatOptions is how a chat's runs answer; always the full set.
+type ChatOptions struct {
+	Thinking     bool   `json:"thinking"`
+	Effort       string `json:"effort" enum:"low,medium,high"`
+	Preset       string `json:"preset" enum:"default,precise,creative"`
+	Instructions string `json:"instructions" doc:"this chat's instructions, at most 4,000 characters once trimmed"`
+}
+
+func (ChatOptions) EventType() Type { return Type{Name: "chat.options", V: 1, Class: Durable} }
+
+// DefaultChatOptions is what a chat answers with until its options are set.
+func DefaultChatOptions() ChatOptions {
+	return ChatOptions{Thinking: true, Effort: "medium", Preset: "default"}
+}
+
 // TurnRetracted hides a run's messages from the transcript and the context; the log stays append-only.
 type TurnRetracted struct {
 	RunID string `json:"runId"`
@@ -256,7 +271,7 @@ func (SchedState) EventType() Type { return Type{Name: "sched.state", V: 1, Clas
 // Types lists every payload type. A new type is added here and to api's eventDocs (a test checks both).
 var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
-	ChatCreated{}, ChatTitled{}, ChatModel{}, TurnRetracted{}, ChatDeleted{},
+	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, TurnRetracted{}, ChatDeleted{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
 	SchedState{},
