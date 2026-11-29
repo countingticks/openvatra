@@ -92,23 +92,24 @@ func (c *counter) calls() int {
 }
 
 type fixture struct {
-	t         *testing.T
-	store     *store.Store
-	bus       *event.Bus
-	model     *gated
-	sched     *sched.FIFO
-	modelErrs map[string]error
-	size      int // the context size the model reports, read at each call
-	counter   *counter
-	reqN      int // request ids say has used
-	eng       *Engine
-	events    <-chan event.Event
-	seen      []event.Event // every event waitFor has read, in order
-	step      time.Duration // when set, each call of the engine's clock moves it forward by this much
-	clockMu   sync.Mutex
-	ticks     time.Duration
-	profiles  *profile.Registry // the engine's profiles: noTitles unless a test wants titles
-	thinking  provider.Thinking // what the model reports about thinking; the zero value is none
+	t            *testing.T
+	store        *store.Store
+	bus          *event.Bus
+	model        *gated
+	sched        *sched.FIFO
+	modelErrs    map[string]error
+	size         int // the context size the model reports, read at each call
+	counter      *counter
+	reqN         int // request ids say has used
+	eng          *Engine
+	events       <-chan event.Event
+	seen         []event.Event // every event waitFor has read, in order
+	step         time.Duration // when set, each call of the engine's clock moves it forward by this much
+	clockMu      sync.Mutex
+	ticks        time.Duration
+	profiles     *profile.Registry // the engine's profiles: noTitles unless a test wants titles
+	thinking     provider.Thinking // what the model reports about thinking; the zero value is none
+	instructions string            // the user's global instructions; read at each run's first answer
 }
 
 // newFixture is an engine over a real store in a temporary folder, answering with turns.
@@ -145,9 +146,10 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 			}
 			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking}, nil
 		},
-		Sched:    f.sched,
-		Profiles: f.profiles,
-		Counter:  f.counter,
+		Sched:        f.sched,
+		Profiles:     f.profiles,
+		Counter:      f.counter,
+		Instructions: func() string { return f.instructions },
 		Now: func() time.Time {
 			f.clockMu.Lock()
 			defer f.clockMu.Unlock()
@@ -2030,4 +2032,69 @@ func TestOptionsChangedMidRunApplyFromTheNextRun(t *testing.T) {
 	if got := reqs[2].Sampling; got.Temperature == nil || *got.Temperature != 1.0 {
 		t.Errorf("the next run's sampling = %+v, want Temperature 1.0", got)
 	}
+}
+
+func TestInstructionsGoIntoTheSystemPrompt(t *testing.T) {
+	const heading = "\n\n# Instructions from the user\n"
+	system := func(f *fixture, i int) string { return f.model.Requests()[i].Messages[0].Parts[0].Text }
+	profilePrompt := func() string {
+		p, _ := profile.Builtin().Get("chat")
+		return p.SystemPrompt(clock)
+	}
+	withChat := func(text string) *event.ChatOptions {
+		o := event.DefaultChatOptions()
+		o.Instructions = text
+		return &o
+	}
+
+	t.Run("global and chat instructions, counted once", func(t *testing.T) {
+		f := newFixture(t, answer("a"))
+		f.instructions = "  Use metric units.  "
+		ref := f.start(Spec{Model: "m1", Text: "hi", RequestID: "r1", Options: withChat("Be brief.")})
+		f.finished(ref.RunID)
+		got := system(f, 0)
+		if !strings.HasSuffix(got, heading+"Use metric units.\n\nBe brief.") {
+			t.Errorf("system prompt = %q", got)
+		}
+		if len(f.counter.texts) != 1 || f.counter.texts[0] != got {
+			t.Errorf("counted %q, want the system prompt once", f.counter.texts)
+		}
+	})
+
+	t.Run("only chat instructions", func(t *testing.T) {
+		f := newFixture(t, answer("a"))
+		ref := f.start(Spec{Model: "m1", Text: "hi", RequestID: "r1", Options: withChat("Be brief.")})
+		f.finished(ref.RunID)
+		if got := system(f, 0); !strings.HasSuffix(got, heading+"Be brief.") || strings.Contains(got, "\n\n\n") {
+			t.Errorf("system prompt = %q", got)
+		}
+	})
+
+	t.Run("none", func(t *testing.T) {
+		f := newFixture(t, answer("a"))
+		f.instructions = " \n "
+		ref := f.start(Spec{Model: "m1", Text: "hi", RequestID: "r1"})
+		f.finished(ref.RunID)
+		if got := system(f, 0); got != profilePrompt() {
+			t.Errorf("system prompt = %q, want the profile's", got)
+		}
+	})
+
+	t.Run("a change mid-run waits for the next run", func(t *testing.T) {
+		f := newFixture(t, answer("one"), answer("two"), answer("three"))
+		f.instructions = "Old."
+		release := f.model.holdCall(1)
+		ref := f.start(Spec{Model: "m1", Text: "one", RequestID: "r1"})
+		f.entered()
+		f.instructions = "New." // read by the engine from another goroutine only at a run's first answer
+		f.start(Spec{ChatID: ref.ChatID, Text: "two", RequestID: "r2"})
+		release()
+		f.finished(ref.RunID)
+		f.say(ref.ChatID, "three")
+		for i, want := range []string{"Old.", "Old.", "New."} {
+			if got := system(f, i); !strings.HasSuffix(got, heading+want) {
+				t.Errorf("request %d system prompt ends %q, want %q", i, got[len(got)-12:], want)
+			}
+		}
+	})
 }

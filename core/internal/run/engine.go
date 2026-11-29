@@ -31,15 +31,16 @@ type Views interface {
 
 // Config is what an Engine needs.
 type Config struct {
-	Log      event.Log
-	Views    Views
-	Chat     provider.Chat
-	Model    func(ctx context.Context, id string) (provider.Model, error) // context size; ErrUnknownModel
-	Sched    sched.Scheduler
-	Profiles *profile.Registry
-	Counter  provider.Counter // nil = estimate the fixed part
-	Now      func() time.Time // nil = time.Now
-	Logger   *slog.Logger     // nil = discard
+	Log          event.Log
+	Views        Views
+	Chat         provider.Chat
+	Model        func(ctx context.Context, id string) (provider.Model, error) // context size; ErrUnknownModel
+	Sched        sched.Scheduler
+	Profiles     *profile.Registry
+	Counter      provider.Counter // nil = estimate the fixed part
+	Instructions func() string    // the user's global instructions; nil = none
+	Now          func() time.Time // nil = time.Now
+	Logger       *slog.Logger     // nil = discard
 }
 
 // Spec is one send from the user.
@@ -115,8 +116,9 @@ type worker struct {
 
 	// The chat's answer options, read the first time the run asks the model and kept for the rest of it, so an
 	// option changed mid-run takes effect from the next run.
-	optionsRead bool
-	options     event.ChatOptions
+	optionsRead  bool
+	instructions string // the user's global instructions, read with the options
+	options      event.ChatOptions
 }
 
 // live is a run's answer so far. mu is held while a delta is added and published, and while Partials reads, so a
@@ -701,8 +703,11 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 			return st, stepOutcome{end: true, err: w.ctxErr(err)}
 		}
 		w.options, w.optionsRead = chat.Options, true
+		if e.c.Instructions != nil {
+			w.instructions = e.c.Instructions()
+		}
 	}
-	system := p.SystemPrompt(e.now())
+	system := fixedPrompt(p.SystemPrompt(e.now()), w.instructions, w.options.Instructions)
 	e.countFixed(w, lease, st, system)
 	in, err := e.input(w.ctx, st, system)
 	if err != nil {
@@ -789,6 +794,21 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		next.WantTitle = false
 	}
 	return next, stepOutcome{}
+}
+
+// fixedPrompt is the profile's system prompt followed, when there are any, by the user's global and this chat's
+// instructions (global first).
+func fixedPrompt(system, global, chat string) string {
+	var given []string
+	for _, s := range []string{global, chat} {
+		if s = strings.TrimSpace(s); s != "" {
+			given = append(given, s)
+		}
+	}
+	if len(given) == 0 {
+		return system
+	}
+	return system + "\n\n# Instructions from the user\n" + strings.Join(given, "\n\n")
 }
 
 // presetSampling is the sampling a preset stands for; the default (and any unknown value) leaves it to the model.

@@ -391,7 +391,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fifo := sched.NewFIFO(func(st sched.State) { eventLog.Publish("system", schedState(st)) })
 		engine = runengine.New(runengine.Config{Log: eventLog, Views: chatStore, Chat: lc, Sched: fifo,
 			Model:    runModelFunc(lc.Model, func() ([]models.Model, error) { return models.Discover(resolve().ModelsDir) }),
-			Profiles: profile.Builtin(), Counter: lc, Logger: logger})
+			Profiles: profile.Builtin(), Counter: lc, Logger: logger,
+			Instructions: func() string { return config.Get[chats.Settings](cfg, chats.ID).Instructions }})
 		chatService = chats.New(chats.Config{Store: chatStore, Engine: engine, Config: cfg, Models: lc.Models,
 			Logger: logger})
 		scheduler = fifo
