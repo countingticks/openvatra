@@ -79,8 +79,15 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	if req.MaxOut > 0 {
 		body["max_tokens"] = req.MaxOut
 	}
+	kwargs := map[string]any{}
 	if req.NoThinking {
-		body["chat_template_kwargs"] = map[string]bool{"enable_thinking": false}
+		kwargs["enable_thinking"] = false
+	}
+	if req.Effort != "" {
+		kwargs["reasoning_effort"] = req.Effort
+	}
+	if len(kwargs) > 0 {
+		body["chat_template_kwargs"] = kwargs
 	}
 	if req.Sampling.Temperature != nil {
 		body["temperature"] = *req.Sampling.Temperature

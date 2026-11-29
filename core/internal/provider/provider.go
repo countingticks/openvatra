@@ -91,6 +91,7 @@ type Request struct {
 	MaxOut     int    // 0 = the provider's default
 	CacheKey   string // ignored by llamacpp in this step
 	NoThinking bool   // true: ask the model not to think first (compaction, titles)
+	Effort     string // "low" | "medium" | "high"; "" = not sent
 }
 
 type Message struct {
