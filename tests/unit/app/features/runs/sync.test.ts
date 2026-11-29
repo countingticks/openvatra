@@ -168,6 +168,24 @@ describe('registerRuns', () => {
     expect(chat()).toMatchObject({ seq: 5, chat: { activeRun: null } })
   })
 
+  it('patches a cached getChat with chat.options and moves its seq', async () => {
+    const { store, http, push, flush } = await connect()
+    http.answer('/api/chats/c1', {
+      seq: 2,
+      chat: { id: 'c1', model: 'tiny', title: 'Hello', titleSource: 'auto', updatedAt: 0, activeRun: null }
+    } satisfies ChatBody)
+    await store.dispatch(coreApi.endpoints.getChat.initiate({ id: 'c1' }))
+
+    const options = { thinking: false, effort: 'high', preset: 'precise', instructions: 'Be brief' }
+    push(event('chat.options', 3, options, 'chat:c1'))
+    await flush()
+
+    expect(coreApi.endpoints.getChat.select({ id: 'c1' })(store.getState()).data).toMatchObject({
+      seq: 3,
+      chat: { options }
+    })
+  })
+
   it('patches a cached getChat with chat.titled, but never an auto title over a user one', async () => {
     const { store, http, push, flush } = await connect()
     const body: ChatBody = {

@@ -12,6 +12,7 @@ import {
 } from '@app/core/generated'
 import { ModelButton, WelcomeCard } from '@app/features/models'
 import { answerState, Transcript, useLiveAnswer, useRunView, type RunView } from '@app/features/runs'
+import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
@@ -25,6 +26,7 @@ import { ContextPopover } from './ContextPopover'
 import { withLive } from './contextRows'
 import { useAnnouncer } from './useAnnouncer'
 import { useChatModel } from './useChatModel'
+import { newChatOptionsKey, parseChatOptions } from './chatOptions'
 import { useFollowEnd } from './useFollowEnd'
 
 // Text fades in under the title row and out above the composer, where Ember sits.
@@ -97,6 +99,7 @@ function ChatView(): React.JSX.Element {
   const [resumeRun] = useResumeRunMutation()
   const [rewindChat] = useRewindChatMutation()
   const composer = useRef<ComposerHandle>(null)
+  const { storage } = usePlatform()
   const { showLatest, jumpToLatest } = useFollowEnd(scroller, chatId)
 
   // A saved route to a chat that is gone (deleted elsewhere): open a new chat in its place.
@@ -105,15 +108,19 @@ function ChatView(): React.JSX.Element {
   }, [status, dispatch])
 
   async function send(text: string, requestId: string, quotes: Quote[]): Promise<void> {
+    // A new chat carries the options it was given; a saved chat's are core's.
+    const options = chatId ? null : parseChatOptions(storage.get(newChatOptionsKey))
     const ref = await startRun({
       // A new chat names the model it shows, so what is shown is what answers.
       startRun: {
         requestId,
         text,
         ...(chatId ? { chatId } : model ? { model } : {}),
+        ...(options ? { options } : {}),
         ...(quotes.length > 0 ? { quotes } : {})
       }
     }).unwrap()
+    if (!chatId) storage.set(newChatOptionsKey, null)
     if (chatId === undefined) dispatch(routeReplaced({ tab: 'chat', chatId: ref.chatId }))
   }
 
