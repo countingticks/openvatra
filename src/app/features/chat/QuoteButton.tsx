@@ -102,13 +102,14 @@ export function QuoteButton({
     document.addEventListener('keydown', onKey)
     document.addEventListener('pointerup', onPointerUp)
     scroller?.addEventListener('pointerdown', onPointerDown)
-    scroller?.addEventListener('scroll', hide)
+    // Capture: a scroll inside the conversation (a collapsed code block, a wide one) moves the selection too.
+    scroller?.addEventListener('scroll', hide, true)
     return () => {
       document.removeEventListener('selectionchange', onSelectionChange)
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerup', onPointerUp)
       scroller?.removeEventListener('pointerdown', onPointerDown)
-      scroller?.removeEventListener('scroll', hide)
+      scroller?.removeEventListener('scroll', hide, true)
     }
   }, [container])
 

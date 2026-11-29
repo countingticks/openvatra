@@ -30,7 +30,11 @@ function CodeBlock({ children }: ComponentProps<'pre'>): React.JSX.Element {
   const pre = useRef<HTMLPreElement>(null)
   const collapsible = useContext(CollapsibleBlocks)
   const code = (
-    <pre ref={pre} className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
+    <pre
+      ref={pre}
+      // Collapsed, the box scrolls both ways: the pre takes its content's width so its own x-scroll stays unused.
+      className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed in-data-[state=collapsed]:w-max in-data-[state=collapsed]:min-w-full"
+    >
       {children}
     </pre>
   )

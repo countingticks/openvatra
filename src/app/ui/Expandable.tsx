@@ -5,8 +5,8 @@ import { collapseTarget, measureLines, scrollParent } from '@app/ui/expandableMe
 import { cn } from '@app/lib/utils'
 
 /**
- * Clips content longer than `collapseOver` lines to a box of `showLines` lines that scrolls on its own, behind an
- * Expand button. The fade is sticky so it stays at the box's bottom while it scrolls. The caller sets
+ * Clips content longer than `collapseOver` lines to a box of `showLines` lines that scrolls on its own (both ways), behind an
+ * Expand button. The fade is sticky so it stays at the bottom of the visible part while the box scrolls. The caller sets
  * the font size and line height on `className`: the line counts are in that unit. A remount starts collapsed.
  */
 export function Expandable({
@@ -85,7 +85,7 @@ export function Expandable({
         className={cn(
           className,
           collapsed &&
-            "max-h-[calc(var(--lines)*1lh)] overflow-y-auto after:pointer-events-none after:sticky after:bottom-0 after:block after:h-[2lh] after:bg-gradient-to-b after:from-transparent after:to-(--fade) after:content-['']"
+            "max-h-[calc(var(--lines)*1lh)] overflow-auto after:pointer-events-none after:sticky after:bottom-0 after:left-0 after:block after:h-[2lh] after:bg-gradient-to-b after:from-transparent after:to-(--fade) after:content-['']"
         )}
       >
         <div ref={content}>{children}</div>
