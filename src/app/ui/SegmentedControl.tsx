@@ -63,10 +63,13 @@ export function SegmentedControl<T extends string>({
           aria-hidden
           data-pill=""
           data-slide={pill.slide ? '' : undefined}
-          style={{ width: pill.width, transform: `translateX(${pill.left}px)` }}
+          // Moved with `left`, not `transform`: Chromium runs a transform transition on the compositor and a width
+          // transition on the main thread, so a busy main thread (a settings save, a theme switch) froze the width
+          // while the pill moved on, and it resized only after arriving. Both on the main thread stay in step.
+          style={{ width: pill.width, left: pill.left }}
           className={cn(
-            'absolute top-[3px] bottom-[3px] left-0 rounded-md bg-popover shadow-sm dark:bg-accent',
-            pill.slide && 'transition-[transform,width] duration-200 ease-out'
+            'absolute top-[3px] bottom-[3px] rounded-md bg-popover shadow-sm dark:bg-accent',
+            pill.slide && 'transition-[left,width] duration-200 ease-out'
           )}
         />
       )}
