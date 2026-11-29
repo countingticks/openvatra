@@ -123,4 +123,10 @@ test('hovering Copy answer shows its styled hint', async () => {
   const hint = mainWindow.locator('[data-hint]')
   await expect(hint).toBeVisible()
   await expect(hint).toHaveText('Copy')
+
+  // Onto the hint itself: it is not hoverable, so it closes once the pointer leaves the button.
+  const hintBox = await hint.boundingBox()
+  if (hintBox)
+    await mainWindow.mouse.move(hintBox.x + hintBox.width / 2, hintBox.y + hintBox.height / 2, { steps: 4 })
+  await expect(mainWindow.locator('[data-hint][data-open]')).toHaveCount(0)
 })

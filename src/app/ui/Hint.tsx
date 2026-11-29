@@ -39,7 +39,9 @@ export function Hint({
   children: React.ReactElement
 }): React.JSX.Element {
   return (
-    <Tooltip disabled={label === null}>
+    // Not hoverable: a hint sits over the text above its button, so it closes as soon as the pointer leaves the
+    // button, and the shared delay's instant phase ends with it.
+    <Tooltip disabled={label === null} disableHoverablePopup>
       <TooltipTrigger
         render={children}
         closeOnClick={!stayOnClick}
