@@ -16,7 +16,9 @@ import { appArgs, createUserDataDir, removeUserDataDir, seedCoreModels } from '.
 
 const run = promisify(execFile)
 
-const source = Array.from({ length: 30 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n')
+// Line 1 is wider than the card, so the collapsed box scrolls sideways too.
+const wide = `const line1 = '${'x'.repeat(300)}'`
+const source = [wide, ...Array.from({ length: 29 }, (_, i) => `const line${i + 2} = ${i + 2}`)].join('\n')
 const reply = `Here is the code.\n\n\`\`\`ts\n${source}\n\`\`\`\n`
 
 let app: ElectronApplication
@@ -66,6 +68,7 @@ test('a long code block collapses behind Expand, on an opaque card', async () =>
   await message.press('Enter')
 
   const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  await expect(conversation.getByText('Show code', { exact: true })).toBeVisible()
   await expect(conversation.getByRole('button', { name: 'Copy answer' })).toBeVisible({
     timeout: 20_000
   })
@@ -78,12 +81,14 @@ test('a long code block collapses behind Expand, on an opaque card', async () =>
   const before = await height(region)
   // Clipped, not removed: all 30 lines are in the DOM but the region shows about 12.
   expect(await height(code)).toBeGreaterThan(before)
-  // The collapsed box scrolls on its own.
+  // The collapsed box scrolls both ways.
   const scrolled = await region.evaluate((el) => {
     el.scrollTop = el.scrollHeight
-    return el.scrollTop
+    el.scrollLeft = el.scrollWidth
+    return { top: el.scrollTop, left: el.scrollLeft }
   })
-  expect(scrolled).toBeGreaterThan(0)
+  expect(scrolled.top).toBeGreaterThan(0)
+  expect(scrolled.left).toBeGreaterThan(0)
   await expand.click()
 
   await expect(conversation.getByRole('button', { name: 'Collapse' })).toHaveAttribute(

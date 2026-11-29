@@ -1017,6 +1017,16 @@ describe('ChatScreen', () => {
       expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull()
     })
 
+    it('a scroll inside the conversation, such as a collapsed code block, hides Quote', async () => {
+      show({ open: { transcript: answered('Some answer words') } })
+      const words = await screen.findByText('Some answer words')
+
+      select(textOf(words), 0, 4)
+      expect(await screen.findByRole('button', { name: 'Quote' })).toBeInTheDocument()
+      fireEvent.scroll(words)
+      expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull()
+    })
+
     it('a mouse selection shows Quote only once the button is released', async () => {
       show({ open: { transcript: answered('Some answer words') } })
       const words = await screen.findByText('Some answer words')
