@@ -1,10 +1,10 @@
 import { useId, useState } from 'react'
 import { Button } from '@app/ui/button'
-import { failureReason, modelDetail, stateDot } from './modelText'
+import { failureReason, pickerDetail, stateDot } from './modelText'
 import { cn } from '@app/lib/utils'
 import type { ModelInfo } from '@app/core/types'
 
-/** One model as an option: the dot, its name, and a second line with its details, or what went wrong. */
+/** One model as an option: the dot, its name, and a second line with its context, or what went wrong. */
 function PickerOption({
   model,
   selected,
@@ -27,6 +27,8 @@ function PickerOption({
   }
 
   const problem = pickFailure ?? (model.state === 'error' ? model.error : undefined)
+  const detail = pickerDetail(model)
+  const hasSecondLine = Boolean(problem ?? detail)
 
   return (
     <button
@@ -34,7 +36,7 @@ function PickerOption({
       role="option"
       aria-selected={selected}
       aria-labelledby={`${id}-name`}
-      aria-describedby={`${id}-detail`}
+      aria-describedby={hasSecondLine ? `${id}-detail` : undefined}
       onClick={() => void pick()}
       className={cn(
         'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
@@ -54,11 +56,11 @@ function PickerOption({
           >
             {problem}
           </span>
-        ) : (
+        ) : detail ? (
           <span id={`${id}-detail`} className="text-xs text-muted-foreground">
-            {modelDetail(model)}
+            {detail}
           </span>
-        )}
+        ) : null}
       </span>
     </button>
   )

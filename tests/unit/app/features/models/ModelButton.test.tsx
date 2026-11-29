@@ -127,7 +127,7 @@ describe('model button', () => {
     await waitFor(() => expect(popover).toHaveTextContent('Problem: boom'))
   })
 
-  it("shows core's error in the option of a model that failed, and only the details that are known", async () => {
+  it("shows core's error in a failed model's option, and only the context otherwise", async () => {
     renderWithStore(
       <Shell />,
       {},
@@ -151,10 +151,10 @@ describe('model button', () => {
     expect(await within(popover).findByRole('option', { name: 'Qwen3-8B' })).toHaveAccessibleDescription(
       'not enough memory'
     )
-    expect(within(popover).getByRole('option', { name: 'Full' })).toHaveAccessibleDescription(
-      'Q4_K_M · 5.0 GB · 32k context'
-    )
-    expect(within(popover).getByRole('option', { name: 'Bare' })).toHaveAccessibleDescription('5.0 GB')
+    expect(within(popover).getByRole('option', { name: 'Full' })).toHaveAccessibleDescription('32k context')
+    const bare = within(popover).getByRole('option', { name: 'Bare' })
+    expect(bare).not.toHaveAttribute('aria-describedby')
+    expect(bare).toHaveAccessibleDescription('')
   })
 
   it('has no service buttons: Restart, Open log, Model settings or Get more models', async () => {

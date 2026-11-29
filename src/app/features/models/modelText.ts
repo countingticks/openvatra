@@ -135,13 +135,9 @@ export function shortContext(tokens: number): string {
   return tokens % 1024 === 0 ? `${tokens / 1024}k` : tokens.toLocaleString('en-US')
 }
 
-/** "Q4_K_M · 8.1 GB · 32k context"; unknown parts (no quant, no context choice) are left out. */
-export function modelDetail(model: ModelInfo): string {
-  const parts: string[] = []
-  if (model.quant) parts.push(model.quant)
-  parts.push(formatSize(model.sizeBytes))
-  if (model.context) parts.push(`${shortContext(model.context.context)} context`)
-  return parts.join(' · ')
+/** "32k context"; undefined without a context choice. */
+export function pickerDetail(model: ModelInfo): string | undefined {
+  return model.context ? `${shortContext(model.context.context)} context` : undefined
 }
 
 /**

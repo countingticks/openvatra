@@ -5,7 +5,7 @@ import {
   failureReason,
   fitFacts,
   formatContext,
-  modelDetail,
+  pickerDetail,
   shortContext,
   stateDot
 } from '@app/features/models/modelText'
@@ -208,7 +208,7 @@ describe('fitFacts', () => {
   })
 })
 
-describe('modelDetail', () => {
+describe('pickerDetail', () => {
   const base: ModelInfo = {
     id: 'm',
     name: 'M',
@@ -224,11 +224,11 @@ describe('modelDetail', () => {
   }
 
   it.each([
-    ['everything known', base, 'Q4_K_M · 5.0 GB · 32k context'],
-    ['no quant', { ...base, quant: null }, '5.0 GB · 32k context'],
-    ['no context choice', { ...base, context: null }, 'Q4_K_M · 5.0 GB']
+    ['a context', { ...base, quant: null }, '32k context'],
+    ['a quant and a context: no quant, no size', base, '32k context'],
+    ['no context choice', { ...base, context: null }, undefined]
   ])('%s', (_case, model, expected) => {
-    expect(modelDetail(model)).toBe(expected)
+    expect(pickerDetail(model)).toBe(expected)
   })
 })
 
