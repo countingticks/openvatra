@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunSnapshot, Transcript as Wire, TranscriptItem } from '@app/core/generated'
@@ -304,6 +304,56 @@ describe('JumpRail', () => {
       act(() => vi.advanceTimersToNextFrame())
       // 500 + (150 - 100) - 56
       expect(scrollTo).toHaveBeenCalledWith({ top: 494, behavior: 'smooth' })
+    })
+  })
+
+  describe('the list', () => {
+    const nav = (): HTMLElement => screen.getByRole('navigation', { name: 'Messages' })
+    const panel = (): HTMLElement | null => nav().querySelector<HTMLElement>('[aria-hidden]:not(span)')
+
+    it('opens on hover with every label, the current one bold, and closes when the pointer leaves', () => {
+      renderWithStore(<Harness wires={[three, three]} />)
+      expect(panel()).toBeNull()
+
+      fireEvent.pointerEnter(nav())
+
+      expect(within(panel()!).getByText('First')).toHaveClass('font-semibold')
+      expect(within(panel()!).getByText('Second')).not.toHaveClass('font-semibold')
+      expect(within(panel()!).getByText('Third')).toBeInTheDocument()
+
+      fireEvent.pointerLeave(nav())
+      expect(panel()).toBeNull()
+    })
+
+    it('opens on focus, closes on Escape, and closes when focus moves away', () => {
+      renderWithStore(<Harness wires={[three, three]} />)
+
+      act(() => marks()[1].focus())
+      expect(panel()).not.toBeNull()
+      // The pointer leaving does not close it while a mark has focus.
+      fireEvent.pointerLeave(nav())
+      expect(panel()).not.toBeNull()
+
+      fireEvent.keyDown(marks()[1], { key: 'Escape' })
+      expect(panel()).toBeNull()
+
+      act(() => marks()[1].blur())
+      act(() => marks()[2].focus())
+      expect(panel()).not.toBeNull()
+      act(() => marks()[2].blur())
+      expect(panel()).toBeNull()
+    })
+
+    it('jumps to a clicked line and closes', () => {
+      renderWithStore(<Harness wires={[three, three]} />)
+      const scrollTo = scrollable()
+      tops['seq:5'] = 700
+      fireEvent.pointerEnter(nav())
+
+      fireEvent.click(within(panel()!).getByText('Third'))
+
+      expect(scrollTo).toHaveBeenCalledWith({ top: 1044, behavior: 'smooth' })
+      expect(panel()).toBeNull()
     })
   })
 })
