@@ -20,6 +20,7 @@ import { Ember } from '@app/ui/Ember'
 import { Hint } from '@app/ui/Hint'
 import { OverlayScroll } from '@app/ui/OverlayScroll'
 import { PixelBackdrop } from '@app/ui/PixelBackdrop'
+import { AnswerOptions } from './AnswerOptions'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
 import { ContextPopover } from './ContextPopover'
@@ -248,6 +249,7 @@ function ChatView(): React.JSX.Element {
               onStop={stop}
               footer={
                 <div className="flex items-center justify-end gap-1 px-1.5">
+                  <AnswerOptions chatId={chatId} model={model} answering={answering} />
                   <ModelButton model={model} onPick={pick} />
                   <LiveContextPopover context={context} activeRun={activeRun} />
                 </div>
