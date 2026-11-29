@@ -219,4 +219,28 @@ describe('model button', () => {
     core.emitState({ status: 'problem', reason: 'boom' })
     await waitFor(() => expect(popover).not.toHaveTextContent('No chat models found.'))
   })
+
+  it('renders extra options under the list', async () => {
+    renderWithStore(
+      <ModelButton model="Qwen3-8B" onPick={async () => {}} options={<p>Extra row</p>} />,
+      {},
+      { coreState: ready, models: [qwen] }
+    )
+    const popover = await openPopover()
+
+    const list = within(popover).getByRole('listbox', { name: 'Models' })
+    const extra = within(popover).getByText('Extra row')
+    expect(list.compareDocumentPosition(extra) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button()).toHaveAccessibleName('Model: Qwen3-8B, not loaded. Change model')
+  })
+
+  it('says in its name when the options changed', () => {
+    renderWithStore(
+      <ModelButton model="Qwen3-8B" onPick={async () => {}} options={<p>Extra row</p>} optionsChanged />,
+      {},
+      { coreState: ready, models: [qwen] }
+    )
+
+    expect(button()).toHaveAccessibleName('Model: Qwen3-8B, starting, answer options changed. Change model')
+  })
 })

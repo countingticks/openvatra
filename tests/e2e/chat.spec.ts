@@ -193,7 +193,7 @@ test('Quote with a reply puts a card in the box, and sends it on its own', async
   await expect(copies).toHaveCount(2, { timeout: 20_000 })
 })
 
-test('Thinking off in Answer options reaches the model server with the next message', async () => {
+test('Thinking off in the model menu reaches the model server with the next message', async () => {
   interface Body {
     max_tokens?: number
     messages: { role: string; content: unknown }[]
@@ -228,14 +228,12 @@ test('Thinking off in Answer options reaches the model server with the next mess
     { timeout: 20_000 }
   )
 
-  await mainWindow.getByRole('button', { name: /^Answer options/ }).click()
-  await mainWindow
-    .getByRole('dialog', { name: 'Answer options' })
-    .getByRole('switch', { name: 'Thinking' })
-    .click()
-  await expect(mainWindow.getByRole('button', { name: 'Answer options (changed)' })).toBeVisible()
+  await mainWindow.getByRole('button', { name: /^Model:/ }).click()
+  const menu = mainWindow.getByRole('dialog', { name: 'Models service' })
+  await menu.getByRole('switch', { name: 'Thinking' }).click()
+  await expect(mainWindow.getByRole('button', { name: /answer options changed/ })).toBeVisible()
   await mainWindow.keyboard.press('Escape')
-  await expect(mainWindow.getByRole('dialog', { name: 'Answer options' })).toHaveCount(0)
+  await expect(menu).toHaveCount(0)
 
   await box.fill('second')
   await box.press('Enter')

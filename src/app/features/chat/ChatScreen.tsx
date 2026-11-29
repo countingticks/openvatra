@@ -21,6 +21,7 @@ import { Hint } from '@app/ui/Hint'
 import { OverlayScroll } from '@app/ui/OverlayScroll'
 import { PixelBackdrop } from '@app/ui/PixelBackdrop'
 import { AnswerOptions } from './AnswerOptions'
+import { useAnswerOptionsChanged } from './useChatOptions'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
 import { ContextPopover } from './ContextPopover'
@@ -101,6 +102,7 @@ function ChatView(): React.JSX.Element {
   const [rewindChat] = useRewindChatMutation()
   const composer = useRef<ComposerHandle>(null)
   const { storage } = usePlatform()
+  const optionsChanged = useAnswerOptionsChanged(chatId)
   const { showLatest, jumpToLatest } = useFollowEnd(scroller, chatId)
 
   // A saved route to a chat that is gone (deleted elsewhere): open a new chat in its place.
@@ -249,8 +251,12 @@ function ChatView(): React.JSX.Element {
               onStop={stop}
               footer={
                 <div className="flex items-center justify-end gap-1 px-1.5">
-                  <AnswerOptions chatId={chatId} model={model} answering={answering} />
-                  <ModelButton model={model} onPick={pick} />
+                  <ModelButton
+                    model={model}
+                    onPick={pick}
+                    options={<AnswerOptions chatId={chatId} model={model} answering={answering} />}
+                    optionsChanged={optionsChanged}
+                  />
                   <LiveContextPopover context={context} activeRun={activeRun} />
                 </div>
               }

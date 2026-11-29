@@ -10,6 +10,11 @@ import {
   sameOptions
 } from './chatOptions'
 
+/** Whether this chat's answer options differ from the defaults. */
+export function useAnswerOptionsChanged(chatId: string | undefined): boolean {
+  return !sameOptions(useChatOptions(chatId).options, defaultChatOptions)
+}
+
 /**
  * A chat's answer options and the way to change them. A saved chat's are core's (`chat.options`); a new chat's wait
  * in storage until the first send, and start from what the last chat used.

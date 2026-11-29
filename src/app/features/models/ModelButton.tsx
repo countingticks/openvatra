@@ -45,10 +45,16 @@ function describe(
  */
 export function ModelButton({
   model,
-  onPick
+  onPick,
+  options,
+  optionsChanged = false
 }: {
   model: string | null
   onPick(id: string): Promise<void>
+  /** Extra rows under "Manage models…", whatever core's state. */
+  options?: React.ReactNode
+  /** Puts a dot on the button: something in `options` differs from the defaults. */
+  optionsChanged?: boolean
 }): React.JSX.Element {
   const state = useCoreState()
   const dispatch = useAppDispatch()
@@ -62,13 +68,16 @@ export function ModelButton({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        aria-label={`Model: ${name ?? 'no model'}, ${status}. Change model`}
-        className="flex h-7 items-center gap-2 rounded-sm px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+        aria-label={`Model: ${name ?? 'no model'}, ${status}${optionsChanged ? ', answer options changed' : ''}. Change model`}
+        className="relative flex h-7 items-center gap-2 rounded-sm px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
       >
         <span aria-hidden className={cn('size-[7px] rounded-full', dot)} />
         <span className="max-w-[120px] truncate" title={model ?? undefined}>
           {name ?? 'No model'}
         </span>
+        {optionsChanged && (
+          <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-brand" />
+        )}
       </PopoverTrigger>
       <PopoverContent side="top" align="end" aria-label="Models service" className="w-[290px]">
         {detail && <p>{detail}</p>}
@@ -85,6 +94,12 @@ export function ModelButton({
               dispatch(settingsOpened({ section: 'models', tab: 'installed' }))
             }}
           />
+        )}
+        {options && (
+          <>
+            {state?.status === 'ready' && <div role="separator" className="h-px bg-border" />}
+            {options}
+          </>
         )}
       </PopoverContent>
     </Popover>
