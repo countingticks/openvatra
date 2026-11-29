@@ -31,3 +31,13 @@ export function batchStart(entries: TranscriptEntry[], end: number): number {
   }
   return 0
 }
+
+/**
+ * The window's start once entry `at` has to be shown: `start` when it already is, else the start of the whole
+ * batch that holds it, walking back batch by batch as scrolling up would.
+ */
+export function revealStart(entries: TranscriptEntry[], start: number, at: number): number {
+  let s = start
+  while (s > 0 && at < s) s = batchStart(entries, s)
+  return s
+}
