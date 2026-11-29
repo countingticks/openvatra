@@ -5,13 +5,16 @@ import { useFollowEnd } from '@app/features/chat/useFollowEnd'
 
 function Conversation({ chatId }: { chatId: string | undefined }): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
-  const { following, showLatest, jumpToLatest } = useFollowEnd(scroller, chatId)
+  const { following, showLatest, jumpToLatest, leave } = useFollowEnd(scroller, chatId)
   return (
     <>
       <div ref={scroller} role="log" aria-label="Conversation">
         <div>messages</div>
       </div>
       <span role="status">{following ? 'following' : 'reading'}</span>
+      <button type="button" onClick={leave}>
+        Leave
+      </button>
       {showLatest && (
         <button type="button" onClick={jumpToLatest}>
           Scroll to latest
@@ -99,6 +102,25 @@ describe('useFollowEnd', () => {
     grew()
 
     expect(screen.getByRole('button', { name: 'Scroll to latest' })).toBeInTheDocument()
+  })
+
+  it('stops following when the reader leaves, until a scroll lands at the end again', () => {
+    render(<Conversation chatId="c1" />)
+    layout(1000)
+    scrollTo(800)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }))
+    layout(1500)
+    grew()
+
+    expect(screen.getByRole('status')).toHaveTextContent('reading')
+    expect(log().scrollTop).toBe(800)
+
+    scrollTo(1300)
+    expect(screen.getByRole('status')).toHaveTextContent('following')
+    layout(1800)
+    grew()
+    expect(log().scrollTop).toBe(1800)
   })
 
   it('jumps to the end of another chat', () => {

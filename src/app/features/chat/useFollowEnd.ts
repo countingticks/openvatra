@@ -23,7 +23,7 @@ function scrollToEnd(el: HTMLElement, behavior?: 'smooth'): void {
 export function useFollowEnd(
   scroller: React.RefObject<HTMLElement | null>,
   chatId: string | undefined
-): { following: boolean; showLatest: boolean; jumpToLatest(): void } {
+): { following: boolean; showLatest: boolean; jumpToLatest(): void; leave(): void } {
   const [following, setFollowing] = useState(true)
   const [showLatest, setShowLatest] = useState(false)
   // Refs as well as state: the observers read the latest values without being set up again on every scroll.
@@ -94,5 +94,12 @@ export function useFollowEnd(
     setShowLatest(false)
   }
 
-  return { following, showLatest, jumpToLatest }
+  /** The reader jumped elsewhere: stop following until a scroll lands at the end again. */
+  function leave(): void {
+    const el = scroller.current
+    follow(false)
+    if (el) setShowLatest(farAway(el))
+  }
+
+  return { following, showLatest, jumpToLatest, leave }
 }

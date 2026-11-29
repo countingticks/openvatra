@@ -15,7 +15,8 @@ import { MessageTime } from './MessageTime'
 import { QuoteBlock } from './QuoteBlock'
 import { RewindButton } from './RewindButton'
 import { firstInputs, messagesAfter, type RunView, type TranscriptEntry } from './runView'
-import { batchStart } from './transcriptWindow'
+import { JumpRail } from './JumpRail'
+import { batchStart, revealStart } from './transcriptWindow'
 
 // Failures the model settings can fix (decision 20).
 const settingsFixes = new Set(['model_not_found', 'model_load_failed', 'context_too_small'])
@@ -38,6 +39,8 @@ interface TranscriptProps {
   onRewind(runId: string): Promise<void>
   /** The element the transcript scrolls in: earlier entries mount as it nears the top, keeping the reader's place. */
   scroller?: React.RefObject<HTMLElement | null>
+  /** The reader jumped to a message: stop following the end. */
+  onJump?(): void
 }
 
 /** How far above the view the first rendered entry may be before the batch before it mounts. */
@@ -59,10 +62,11 @@ export function Transcript({
   onRegenerate,
   onEdit,
   onRewind,
-  scroller
+  scroller,
+  onJump
 }: TranscriptProps): React.JSX.Element {
   const [editing, setEditing] = useState<string | null>(null)
-  const { start, sentinel } = useWindow(view.entries, scroller)
+  const { start, sentinel, reveal } = useWindow(view.entries, scroller)
   // Only the last turn can be regenerated, and nothing is redone while a run is at work.
   const last = view.entries.at(-1)
   const idle = view.activeRun === null
@@ -194,20 +198,41 @@ export function Transcript({
     }
   }
 
+  const hasRail = scroller !== undefined && view.entries.filter((entry) => entry.kind === 'input').length >= 3
+
   return (
-    <>
+    <div className="@container">
       {start > 0 && <div ref={sentinel} aria-hidden />}
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
         {view.entries.slice(start).map((entry) => (
           // Off-screen turns skip layout and paint: the sidebar's slide and window resizes change the column's
           // width every frame, which would otherwise re-wrap and repaint the whole chat. `auto` keeps each turn's
           // last measured height, so the scroll height stays put.
-          <div key={entry.key} className="[contain-intrinsic-size:auto_400px] [content-visibility:auto]">
+          <div
+            key={entry.key}
+            className={cn(
+              '[contain-intrinsic-size:auto_400px] [content-visibility:auto]',
+              entry.kind === 'input' && 'outline-none'
+            )}
+            {...(entry.kind === 'input' ? { 'data-message': entry.key, tabIndex: -1 } : {})}
+          >
             {render(entry)}
           </div>
         ))}
       </div>
-    </>
+      {hasRail && (
+        // Stays in the conversation's vertical centre while the transcript scrolls under it.
+        <div className="pointer-events-none sticky bottom-1/2 mx-auto h-0 w-full max-w-[720px]">
+          <JumpRail
+            entries={view.entries}
+            start={start}
+            scroller={scroller}
+            reveal={reveal}
+            onJump={onJump}
+          />
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -224,7 +249,7 @@ function keepFromEnd(el: HTMLElement, distance: number): void {
 function useWindow(
   entries: TranscriptEntry[],
   scroller: React.RefObject<HTMLElement | null> | undefined
-): { start: number; sentinel: React.RefObject<HTMLDivElement | null> } {
+): { start: number; sentinel: React.RefObject<HTMLDivElement | null>; reveal(at: number): boolean } {
   const windowed = typeof IntersectionObserver !== 'undefined'
   const [firstKey, setFirstKey] = useState<string | null>(null)
   const found = firstKey === null ? -1 : entries.findIndex((entry) => entry.key === firstKey)
@@ -260,5 +285,16 @@ function useWindow(
     return () => observer.disconnect()
   }, [entries, start, scroller, windowed])
 
-  return { start, sentinel }
+  /** Widens the window so entry `at` is rendered, keeping the reader's place; false when it already is. */
+  function reveal(at: number): boolean {
+    if (!windowed) return false
+    const next = revealStart(entries, start, at)
+    if (next >= start) return false
+    const el = scroller?.current
+    if (el) fromEnd.current = el.scrollHeight - el.scrollTop
+    setFirstKey(entries[next].key)
+    return true
+  }
+
+  return { start, sentinel, reveal }
 }

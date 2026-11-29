@@ -97,7 +97,7 @@ function ChatView(): React.JSX.Element {
   const [resumeRun] = useResumeRunMutation()
   const [rewindChat] = useRewindChatMutation()
   const composer = useRef<ComposerHandle>(null)
-  const { showLatest, jumpToLatest } = useFollowEnd(scroller, chatId)
+  const { showLatest, jumpToLatest, leave } = useFollowEnd(scroller, chatId)
 
   // A saved route to a chat that is gone (deleted elsewhere): open a new chat in its place.
   useEffect(() => {
@@ -223,6 +223,7 @@ function ChatView(): React.JSX.Element {
                 onRegenerate={regenerate}
                 onEdit={edit}
                 onRewind={rewind}
+                onJump={leave}
               />
             )}
           </div>

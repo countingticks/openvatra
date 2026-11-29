@@ -1104,8 +1104,13 @@ describe('ChatScreen with a long chat', () => {
     vi.stubGlobal(
       'IntersectionObserver',
       class {
-        constructor(private readonly callback: IntersectionObserverCallback) {}
+        constructor(
+          private readonly callback: IntersectionObserverCallback,
+          private readonly options?: IntersectionObserverInit
+        ) {}
         observe(): void {
+          // Only the window's own observer; the jump rail's must not take over.
+          if (this.options?.rootMargin !== '1200px 0px 0px 0px') return
           nearTop = () =>
             act(() => this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as never))
         }
