@@ -45,7 +45,6 @@ export function JumpRail({
   const gap = markGap(marks.length, height)
   const reduced = useReducedMotion()
 
-  // Ends the pending correction of the last jump: its frame, its scrollend and the reader-takes-over listeners.
   const [open, setOpen] = useState(false)
   const nav = useRef<HTMLElement>(null)
   // Keyboard focus keeps the list open when the pointer leaves.
@@ -57,6 +56,7 @@ export function JumpRail({
     }
   }, [open])
 
+  // Ends the pending correction of the last jump: its frame, its scrollend and the reader-takes-over listeners.
   const pending = useRef<(() => void) | null>(null)
   useEffect(() => () => pending.current?.(), [])
 
