@@ -44,6 +44,9 @@ export function registerRuns(startListening: AppStartListening): void {
             case 'chat.model':
               draft.chat.model = event.data.model
               return
+            case 'chat.options':
+              draft.chat.options = event.data
+              return
             case 'chat.titled':
               // A model-made title never replaces one the user chose.
               if (event.data.source === 'auto' && draft.chat.titleSource === 'user') return

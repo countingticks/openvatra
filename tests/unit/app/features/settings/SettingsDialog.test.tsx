@@ -103,6 +103,21 @@ describe('Settings dialog', () => {
     })
   })
 
+  it('lists Chat after Models and opens a section headed Chat', async () => {
+    renderWithStore(<Shell />)
+    const open = await openSettings()
+    const sections = within(open).getByRole('navigation', { name: 'Settings sections' })
+
+    const names = within(sections)
+      .getAllByRole('button')
+      .map((button) => button.textContent)
+    expect(names.indexOf('Chat')).toBe(names.indexOf('Models') + 1)
+
+    fireEvent.click(within(sections).getByRole('button', { name: 'Chat' }))
+
+    expect(within(open).getByRole('heading', { level: 2, name: 'Chat' })).toBeInTheDocument()
+  })
+
   describe('Theme', () => {
     it('offers System, Light and Dark, showing the saved one', async () => {
       renderWithStore(<Shell />, { theme: 'light' })

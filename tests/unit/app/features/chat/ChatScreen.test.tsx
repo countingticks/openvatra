@@ -176,6 +176,33 @@ describe('ChatScreen', () => {
     )
   })
 
+  it('sends the stored options of a new chat with its first message and forgets them', async () => {
+    const options = { thinking: false, effort: 'high', preset: 'precise', instructions: 'Be brief' }
+    const { coreHttp, platform } = show({ storage: { 'chat.options:new': JSON.stringify(options) } })
+    await screen.findByRole('button', { name: /^Model: tiny,/ })
+
+    await type('hi')
+    enter()
+
+    await waitFor(() =>
+      expect(runPosts(coreHttp)).toEqual([
+        { requestId: expect.any(String), text: 'hi', model: 'tiny', options }
+      ])
+    )
+    await waitFor(() => expect(platform.storage.values.has('chat.options:new')).toBe(false))
+  })
+
+  it('sends no options for a new chat that has none stored', async () => {
+    const { coreHttp } = show()
+    await screen.findByRole('button', { name: /^Model: tiny,/ })
+
+    await type('hi')
+    enter()
+
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+    expect(runPosts(coreHttp)[0]).not.toHaveProperty('options')
+  })
+
   it('starts a new chat with the first chat model, then shows it in place', async () => {
     const { coreHttp, store, push } = show()
     await screen.findByRole('button', { name: /^Model: tiny,/ })

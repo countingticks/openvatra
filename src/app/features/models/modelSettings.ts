@@ -4,6 +4,7 @@
 import { failureReason } from './modelText'
 import type { AppDispatch, RootState } from '@app/store/store'
 import { coreApi } from '@app/core/coreApi'
+import { enqueueConfigWrite, type ConfigEntry, type ConfigSectionWriter } from '@app/core/configWrite'
 import type {
   GetConfigEngineLlamaserverApiResponse,
   GetConfigProviderLlamacppApiResponse,
@@ -22,21 +23,7 @@ export const defaultLlamacppSettings: Readonly<LlamaCppSettings> = {
   options: {}
 }
 
-interface Entry<V> {
-  rev: number
-  value: V
-}
-
-/** How one section is read, cached and written; the endpoints differ, the rules don't. */
-interface Section<V extends object, E extends Entry<V>> {
-  name: string
-  cached(getState: () => RootState): E | undefined
-  read(dispatch: AppDispatch): Promise<E>
-  remember(dispatch: AppDispatch, entry: E): Promise<void>
-  put(dispatch: AppDispatch, body: Entry<V>): Promise<E>
-}
-
-const engineSection: Section<LlamaServerSettings, GetConfigEngineLlamaserverApiResponse> = {
+const engineSection: ConfigSectionWriter<LlamaServerSettings, GetConfigEngineLlamaserverApiResponse> = {
   name: 'engine.llamaserver',
   cached: (getState) => coreApi.endpoints.getConfigEngineLlamaserver.select()(getState()).data,
   read: (dispatch) =>
@@ -48,7 +35,7 @@ const engineSection: Section<LlamaServerSettings, GetConfigEngineLlamaserverApiR
     dispatch(coreApi.endpoints.putConfigEngineLlamaserver.initiate({ body }, { track: false })).unwrap()
 }
 
-const llamacppSection: Section<LlamaCppSettings, GetConfigProviderLlamacppApiResponse> = {
+const llamacppSection: ConfigSectionWriter<LlamaCppSettings, GetConfigProviderLlamacppApiResponse> = {
   name: 'provider.llamacpp',
   cached: (getState) => coreApi.endpoints.getConfigProviderLlamacpp.select()(getState()).data,
   read: (dispatch) =>
@@ -58,85 +45,6 @@ const llamacppSection: Section<LlamaCppSettings, GetConfigProviderLlamacppApiRes
   },
   put: (dispatch, body) =>
     dispatch(coreApi.endpoints.putConfigProviderLlamacpp.initiate({ body }, { track: false })).unwrap()
-}
-
-interface Conflict<E> {
-  status: 409
-  data: { error: 'config_conflict'; current: E }
-}
-
-function isConflict<E>(error: unknown): error is Conflict<E> {
-  if (typeof error !== 'object' || error === null) return false
-  const { status, data } = error as { status?: unknown; data?: { error?: unknown; current?: unknown } }
-  return status === 409 && data?.error === 'config_conflict' && typeof data.current === 'object'
-}
-
-/** Keys set to undefined are left out; the rest replace what core has. */
-function merge<V extends object>(value: V, change: Partial<V>): V {
-  const next = { ...value } as Record<string, unknown>
-  for (const [key, changed] of Object.entries(change)) {
-    if (changed !== undefined) next[key] = changed
-  }
-  return next as V
-}
-
-async function put<V extends object, E extends Entry<V>>(
-  section: Section<V, E>,
-  dispatch: AppDispatch,
-  entry: E,
-  change: Partial<V>
-): Promise<void> {
-  const answer = await section.put(dispatch, { rev: entry.rev, value: merge(entry.value, change) })
-  await section.remember(dispatch, answer)
-}
-
-async function write<V extends object, E extends Entry<V>>(
-  section: Section<V, E>,
-  change: Partial<V>,
-  dispatch: AppDispatch,
-  getState: () => RootState
-): Promise<void> {
-  const entry = section.cached(getState) ?? (await section.read(dispatch))
-  try {
-    await put(section, dispatch, entry, change)
-  } catch (error) {
-    if (!isConflict<E>(error)) throw error
-    // Someone else wrote in between: apply this change on top of theirs, once.
-    await section.remember(dispatch, error.data.current)
-    try {
-      await put(section, dispatch, error.data.current, change)
-    } catch (again) {
-      if (isConflict<E>(again)) await section.remember(dispatch, again.data.current)
-      throw again
-    }
-  }
-}
-
-// One promise chain per store and section, so a change is PUT with the rev the previous one got back.
-const queues = new WeakMap<AppDispatch, Map<string, Promise<void>>>()
-
-function enqueue<V extends object, E extends Entry<V>>(
-  section: Section<V, E>,
-  change: Partial<V>,
-  dispatch: AppDispatch,
-  getState: () => RootState,
-  after: Promise<unknown> = Promise.resolve()
-): Promise<void> {
-  let perSection = queues.get(dispatch)
-  if (!perSection) {
-    perSection = new Map()
-    queues.set(dispatch, perSection)
-  }
-  const previous = perSection.get(section.name) ?? Promise.resolve()
-  const run = Promise.all([previous, after.catch(() => undefined)]).then(() =>
-    write(section, change, dispatch, getState)
-  )
-  // A failed write must not block the next one.
-  perSection.set(
-    section.name,
-    run.catch(() => undefined)
-  )
-  return run
 }
 
 /** What the window may change in engine.llamaserver: `path` only back to null (decision 2). */
@@ -161,13 +69,13 @@ export interface SectionSettings<V, E, C> {
 type Thunk = (dispatch: AppDispatch, getState: () => RootState) => Promise<void>
 
 /** Queues the change on the section; rejects with an Error whose message is failureReason's text. */
-function updateSection<V extends object, E extends Entry<V>>(
-  section: Section<V, E>,
+function updateSection<V extends object, E extends ConfigEntry<V>>(
+  section: ConfigSectionWriter<V, E>,
   change: Partial<V>
 ): Thunk {
   return async (dispatch, getState) => {
     try {
-      await enqueue(section, change, dispatch, getState)
+      await enqueueConfigWrite(section, change, dispatch, getState)
     } catch (error) {
       throw new Error(failureReason(error), { cause: error })
     }

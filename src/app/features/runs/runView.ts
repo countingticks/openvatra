@@ -295,6 +295,7 @@ export function chatIdOf(event: Event): string | null {
     case 'chat.created':
     case 'chat.titled':
     case 'chat.model':
+    case 'chat.options':
     case 'turn.retracted':
       return event.stream.startsWith('chat:') ? event.stream.slice('chat:'.length) : null
     default:

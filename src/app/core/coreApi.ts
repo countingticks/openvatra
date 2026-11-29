@@ -14,7 +14,8 @@ export const coreApi = generatedApi.enhanceEndpoints({
     removeModel: { invalidatesTags: ['models', 'catalog'] },
     // The answer already is the new entry, and the write queue puts it in the cache.
     putConfigEngineLlamaserver: { invalidatesTags: [] },
-    putConfigProviderLlamacpp: { invalidatesTags: [] }
+    putConfigProviderLlamacpp: { invalidatesTags: [] },
+    putConfigChat: { invalidatesTags: [] }
   }
 })
 

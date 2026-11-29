@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -44,6 +45,7 @@ func main() {
 	reply := flag.String("reply", envOr("FAKE_SERVER_REPLY", "Hello from the fake model."), "the answer to a chat")
 	replyFile := flag.String("reply-file", os.Getenv("FAKE_SERVER_REPLY_FILE"), "read the answer from this file (wins over --reply)")
 	reasoning := flag.String("reasoning", os.Getenv("FAKE_SERVER_REASONING"), "thinking sent before the answer")
+	requestLog := flag.String("request-log", os.Getenv("FAKE_SERVER_REQUEST_LOG"), "append each chat request body to this file, one JSON line each")
 	delayText := flag.String("token-delay", envOr("FAKE_SERVER_TOKEN_DELAY", "0"), "wait before every chunk (a Go duration)")
 	burnDefault, burnErr := burnEnv()
 	burnCPU := flag.Int("burn-cpu", burnDefault, "spin this many cores while a chat streams (-1 = every logical CPU, 0 = off)")
@@ -80,6 +82,7 @@ func main() {
 	}
 
 	started := time.Now()
+	var logMu sync.Mutex
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if time.Since(started) < *loadTime {
@@ -99,6 +102,19 @@ func main() {
 		if err != nil || !json.Valid(body) {
 			http.Error(w, `{"error":{"message":"body is not JSON"}}`, http.StatusBadRequest)
 			return
+		}
+		if *requestLog != "" {
+			var line bytes.Buffer
+			if err := json.Compact(&line, body); err == nil {
+				line.WriteByte('\n')
+				logMu.Lock()
+				f, err := os.OpenFile(*requestLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+				if err == nil {
+					f.Write(line.Bytes())
+					f.Close()
+				}
+				logMu.Unlock()
+			}
 		}
 		burn.enter()
 		defer burn.leave()
