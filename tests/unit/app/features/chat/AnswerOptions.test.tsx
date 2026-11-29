@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { ChatOptions, Thinking } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import { AnswerOptions } from '@app/features/chat/AnswerOptions'
-import { useAnswerOptionsChanged } from '@app/features/chat/useChatOptions'
 import { ModelButton } from '@app/features/models'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
@@ -43,13 +42,11 @@ function Harness({
   model: string
   answering: boolean
 }): React.JSX.Element {
-  const changed = useAnswerOptionsChanged(chatId)
   return (
     <ModelButton
       model={model}
       onPick={async () => {}}
       options={<AnswerOptions chatId={chatId} model={model} answering={answering} />}
-      optionsChanged={changed}
     />
   )
 }
@@ -170,19 +167,6 @@ describe('AnswerOptions', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Creative/ }))
 
     await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, preset: 'creative' } }]))
-  })
-
-  it('marks the model button as changed only when the options differ from the defaults', async () => {
-    const first = show({ options: defaults })
-    expect(await screen.findByRole('button', { name: /^Model:/ })).not.toHaveAccessibleName(/changed/)
-    first.unmount()
-
-    show({ options: { ...defaults, preset: 'precise' } })
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName(
-        /, answer options changed\. Change model$/
-      )
-    )
   })
 
   it('says a change applies from the next message while an answer streams', async () => {

@@ -25,7 +25,9 @@ const presets = [
   { value: 'creative', label: 'Creative', hint: 'Looser, more varied answers' }
 ] as const
 
-const row = 'flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-[13px]'
+const row = 'flex h-7 w-full items-center justify-between gap-3 rounded-sm px-2.5 text-[13px]'
+// Geist's glyphs sit high in their line box: trimming to cap height and baseline centres them optically.
+const trim = '[text-box:trim-both_cap_alphabetic]'
 
 /** One row that opens a submenu of radio choices: "Effort  Medium ›". */
 function ChoiceRow<T extends string>({
@@ -46,9 +48,9 @@ function ChoiceRow<T extends string>({
         aria-label={`${label}: ${shown}`}
         className={`${row} outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent`}
       >
-        <span>{label}</span>
+        <span className={trim}>{label}</span>
         <span className="flex items-center gap-1 text-muted-foreground">
-          {shown}
+          <span className={trim}>{shown}</span>
           <ChevronRight aria-hidden className="size-3.5" />
         </span>
       </DropdownMenuTrigger>
@@ -104,7 +106,7 @@ export function AnswerOptions({
     <>
       {thinking.mode === 'toggle' && (
         <div className={row}>
-          <Label htmlFor={thinkingId} className="text-[13px] font-normal">
+          <Label htmlFor={thinkingId} className={`block text-[13px] font-normal ${trim}`}>
             Thinking
           </Label>
           <Switch
@@ -116,8 +118,8 @@ export function AnswerOptions({
       )}
       {thinking.mode === 'always' && (
         <div className={row}>
-          <span>Thinking</span>
-          <span className="text-muted-foreground">Always</span>
+          <span className={trim}>Thinking</span>
+          <span className={`text-muted-foreground ${trim}`}>Always</span>
         </div>
       )}
       {showEffort && (

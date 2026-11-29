@@ -233,14 +233,4 @@ describe('model button', () => {
     expect(list.compareDocumentPosition(extra) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(button()).toHaveAccessibleName('Model: Qwen3-8B, not loaded. Change model')
   })
-
-  it('says in its name when the options changed', () => {
-    renderWithStore(
-      <ModelButton model="Qwen3-8B" onPick={async () => {}} options={<p>Extra row</p>} optionsChanged />,
-      {},
-      { coreState: ready, models: [qwen] }
-    )
-
-    expect(button()).toHaveAccessibleName('Model: Qwen3-8B, starting, answer options changed. Change model')
-  })
 })

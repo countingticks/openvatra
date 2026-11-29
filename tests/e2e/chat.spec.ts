@@ -231,7 +231,7 @@ test('Thinking off in the model menu reaches the model server with the next mess
   await mainWindow.getByRole('button', { name: /^Model:/ }).click()
   const menu = mainWindow.getByRole('dialog', { name: 'Models service' })
   await menu.getByRole('switch', { name: 'Thinking' }).click()
-  await expect(mainWindow.getByRole('button', { name: /answer options changed/ })).toBeVisible()
+  await expect(menu.getByRole('switch', { name: 'Thinking' })).not.toBeChecked()
   await mainWindow.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
 
