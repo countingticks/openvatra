@@ -1,8 +1,17 @@
-import { memo, useRef, type ComponentProps, type ReactElement, type ReactNode } from 'react'
+import {
+  createContext,
+  memo,
+  useContext,
+  useRef,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode
+} from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 import { CopyButton } from '@app/ui/CopyButton'
+import { Expandable } from '@app/ui/Expandable'
 import { endsInOpenFence, splitLive } from '@app/ui/splitLive'
 
 // Only http(s) leaves the app (main enforces the same); anything else is shown as plain text.
@@ -14,18 +23,36 @@ function languageOf(children: ReactNode): string {
   return /language-([\w-]+)/.exec(code?.props?.className ?? '')?.[1] ?? 'text'
 }
 
+// False while an answer streams: a growing block is shown whole and collapses once the answer is finished.
+const CollapsibleBlocks = createContext(true)
+
 function CodeBlock({ children }: ComponentProps<'pre'>): React.JSX.Element {
   const pre = useRef<HTMLPreElement>(null)
+  const collapsible = useContext(CollapsibleBlocks)
+  const code = (
+    <pre ref={pre} className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
+      {children}
+    </pre>
+  )
   return (
-    <div className="my-3 overflow-hidden rounded-lg border bg-muted/50">
+    <div className="my-3 overflow-hidden rounded-lg border bg-code-block">
       <div className="flex items-center justify-between border-b px-3 py-1 font-sans text-xs text-muted-foreground">
         <span>{languageOf(children)}</span>
         {/* Read the text from the DOM: the highlighted code is many nested spans, the DOM already joins them. */}
         <CopyButton text={() => pre.current?.textContent ?? ''} label="Copy code" />
       </div>
-      <pre ref={pre} className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
-        {children}
-      </pre>
+      {collapsible ? (
+        <Expandable
+          collapseOver={15}
+          showLines={12}
+          fade="var(--code-block)"
+          className="font-mono text-[13px] leading-relaxed"
+        >
+          {code}
+        </Expandable>
+      ) : (
+        code
+      )}
     </div>
   )
 }
@@ -148,9 +175,11 @@ export const Markdown = memo(function Markdown({
   const last = chunks.length - 1
   return (
     <div className="break-words">
-      {chunks.map((chunk, i) => (
-        <Chunk key={i} text={chunk} highlight={!(i === last && endsInOpenFence(chunk))} />
-      ))}
+      <CollapsibleBlocks.Provider value={false}>
+        {chunks.map((chunk, i) => (
+          <Chunk key={i} text={chunk} highlight={!(i === last && endsInOpenFence(chunk))} />
+        ))}
+      </CollapsibleBlocks.Provider>
     </div>
   )
 })

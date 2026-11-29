@@ -16,6 +16,8 @@
 :root {
   --panel-ease: cubic-bezier(0.2, 0, 0, 1);
   --radius: 0.625rem;
+  /* An opaque stand-in for the old muted/50 card, so the backdrop never shows through a code block. */
+  --code-block: color-mix(in oklch, var(--muted) 50%, var(--background));
   --background: oklch(1 0 0); /* #FFFFFF */
   --foreground: oklch(0.21 0.006 285.9); /* #18181B */
   --card: oklch(0.967 0.001 286.4); /* #F4F4F5 */
@@ -131,6 +133,7 @@
   --color-backdrop-3: var(--backdrop-3);
   --color-backdrop-4: var(--backdrop-4);
   --color-background: var(--background);
+  --color-code-block: var(--code-block);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
