@@ -30,6 +30,11 @@ import { useFollowEnd } from './useFollowEnd'
 const fade =
   'linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 65px), rgba(0,0,0,.35) calc(100% - 42px), rgba(0,0,0,.08) calc(100% - 22px), transparent calc(100% - 10px))'
 
+// A solid layer under the text column with soft 32 px edges, so the backdrop never shows behind text.
+const columnEdgeX = 'linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent)'
+const columnEdgeY = 'linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent)'
+const transcriptLayerMask = `${columnEdgeX}, ${columnEdgeY}`
+
 /** The polite status region: one sentence when an answer finishes or fails, never word by word. */
 function Announcer({ view }: { view: RunView | null }): React.JSX.Element {
   return (
@@ -206,7 +211,20 @@ function ChatView(): React.JSX.Element {
           }
         >
           {/* Always there: useFollowEnd watches this one element grow. */}
-          <div>
+          <div className="relative isolate">
+            {view !== null && view.entries.length > 0 && (
+              <div
+                aria-hidden
+                data-column-layer
+                className="pointer-events-none absolute inset-y-[-32px] left-1/2 -z-10 w-[min(784px,calc(100%+56px))] -translate-x-1/2 bg-background"
+                style={{
+                  maskImage: transcriptLayerMask,
+                  WebkitMaskImage: transcriptLayerMask,
+                  maskComposite: 'intersect',
+                  WebkitMaskComposite: 'source-in'
+                }}
+              />
+            )}
             {view !== null && (
               // Keyed by chat: another chat opens at its latest messages again.
               <Transcript
@@ -226,7 +244,13 @@ function ChatView(): React.JSX.Element {
         </OverlayScroll>
         <Announcer key={chatId ?? 'new'} view={view} />
         <div className="px-7 pb-4">
-          <div className="relative mx-auto w-full max-w-[720px]">
+          <div className="relative isolate mx-auto w-full max-w-[720px]">
+            <div
+              aria-hidden
+              data-column-layer
+              className="pointer-events-none absolute -inset-x-8 inset-y-0 -z-10 bg-background"
+              style={{ maskImage: columnEdgeX, WebkitMaskImage: columnEdgeX }}
+            />
             <div className="absolute -top-[30px] left-[18px]">
               <LiveEmber activeRun={activeRun} hasLiveEntry={hasLiveEntry} />
             </div>
