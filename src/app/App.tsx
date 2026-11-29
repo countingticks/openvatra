@@ -10,7 +10,7 @@ export function App({ platform, store }: { platform: Platform; store: AppStore }
   return (
     <PlatformProvider platform={platform}>
       <Provider store={store}>
-        <TooltipProvider delay={500}>
+        <TooltipProvider delay={300}>
           <Shell />
         </TooltipProvider>
       </Provider>
