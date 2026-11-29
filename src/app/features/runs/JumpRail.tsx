@@ -105,7 +105,7 @@ export function JumpRail({
   return (
     <nav
       aria-label="Messages"
-      className="pointer-events-auto absolute top-0 right-full mr-4 hidden w-6 -translate-y-1/2 flex-col @min-[760px]:flex"
+      className="pointer-events-auto absolute top-0 right-full mr-3 hidden w-4 -translate-y-1/2 flex-col @min-[760px]:flex"
     >
       {marks.map((mark, index) => (
         <button
@@ -113,7 +113,7 @@ export function JumpRail({
           type="button"
           aria-label={mark.label === '' ? `Message ${index + 1}` : `Message ${index + 1}: ${mark.label}`}
           aria-current={mark.key === current ? 'true' : undefined}
-          className="flex w-6 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="flex w-4 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           style={{ height: gap + 2 }}
           onClick={() => jump(mark)}
         >
@@ -121,7 +121,7 @@ export function JumpRail({
             aria-hidden
             className={cn(
               'h-0.5 rounded-full transition-[width] duration-160',
-              mark.key === current ? 'w-5 bg-foreground' : 'w-3 bg-border-strong'
+              mark.key === current ? 'w-3.5 bg-foreground' : 'w-2 bg-border-strong'
             )}
           />
         </button>
