@@ -1,4 +1,4 @@
-interface Fence {
+export interface Fence {
   char: string
   length: number
 }
@@ -21,7 +21,7 @@ function closesFence(line: string, fence: Fence): boolean {
 }
 
 /** The fence state after a line: unchanged unless the line opens or closes one. */
-function step(line: string, fence: Fence | undefined): Fence | undefined {
+export function stepFence(line: string, fence: Fence | undefined): Fence | undefined {
   if (fence) return closesFence(line, fence) ? undefined : fence
   return opensFence(line)
 }
@@ -31,7 +31,7 @@ const withoutCr = (line: string): string => (line.endsWith('\r') ? line.slice(0,
 /** True when a fence opened in `text` has no closing fence after it. */
 export function endsInOpenFence(text: string): boolean {
   let fence: Fence | undefined
-  for (const raw of text.split('\n')) fence = step(withoutCr(raw), fence)
+  for (const raw of text.split('\n')) fence = stepFence(withoutCr(raw), fence)
   return fence !== undefined
 }
 
@@ -65,7 +65,7 @@ export function splitLive(text: string): string[] {
       chunks.push(text.slice(start, offset))
       start = offset
     }
-    fence = step(line, fence)
+    fence = stepFence(line, fence)
     previousBlank = blank
     offset += lines[i].length + 1
   }

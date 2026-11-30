@@ -1,3 +1,4 @@
+import katex from 'katex'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { quotableText } from '@app/features/chat/quoteSelection'
 
@@ -52,5 +53,46 @@ describe('quotableText', () => {
     expect(
       quotableText(select(outside.firstChild as Text, 0, outside.firstChild as Text, 5), container)
     ).toBeNull()
+  })
+
+  describe('with formulas', () => {
+    const inline = katex.renderToString('E = mc^2')
+    const display = katex.renderToString('\\int_0^1 x\\,dx', { displayMode: true })
+    let message: HTMLElement
+
+    beforeEach(() => {
+      message = document.createElement('p')
+      message.setAttribute('data-quote', '')
+      container.append(message)
+    })
+
+    const glyph = (): Node => message.querySelector('.katex-html')?.firstChild as Node
+
+    it('quotes an inline formula the selection ends in as its TeX', () => {
+      message.innerHTML = `Energy ${inline} done`
+
+      expect(quotableText(select(message.firstChild as Text, 0, glyph(), 0), container)).toBe(
+        'Energy $E = mc^2$'
+      )
+    })
+
+    it('quotes the whole formula when the selection starts inside its glyphs', () => {
+      message.innerHTML = `Energy ${inline} done`
+
+      expect(quotableText(select(glyph(), 0, message.lastChild as Text, 5), container)).toBe(
+        '$E = mc^2$ done'
+      )
+    })
+
+    it('quotes a display formula as $$ TeX $$', () => {
+      message.innerHTML = display
+      const range = document.createRange()
+      range.selectNodeContents(message)
+      const selection = document.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+
+      expect(quotableText(selection, container)).toBe('$$\\int_0^1 x\\,dx$$')
+    })
   })
 })

@@ -281,3 +281,17 @@
 :root[data-theme-switching] *::after {
   transition: none !important;
 }
+
+/*
+ * Outside any layer: katex.min.css is unlayered and would beat a layered rule. It also loads after this file, so
+ * `:root` lifts the wrap rule above its `.katex-display > .katex { white-space: nowrap }`. A wide formula wraps after
+ * its operators and relations (KaTeX's inline line breaking); a part too wide to break, such as a long fraction,
+ * scrolls in its block, not the chat.
+ */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+:root .katex-display > .katex {
+  white-space: normal;
+}
