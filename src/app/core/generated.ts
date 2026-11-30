@@ -922,6 +922,20 @@ export type ReasoningDeltaEvent = {
   type: 'reasoning.delta'
   v: number
 }
+export type PromptProgress = {
+  chatId: string
+  processed: number
+  total: number
+}
+export type PromptProgressEvent = {
+  data: PromptProgress
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'prompt.progress'
+  v: number
+}
 export type MessagePartial = {
   n: number
   reasoning: string
@@ -1003,6 +1017,7 @@ export type Event =
   | RunFinishedEvent
   | MessageDeltaEvent
   | ReasoningDeltaEvent
+  | PromptProgressEvent
   | MessagePartialEvent
   | MessageCompletedEvent
   | CompactionCompletedEvent

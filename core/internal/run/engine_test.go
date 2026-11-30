@@ -267,6 +267,17 @@ func (f *fixture) storedOf(typ string) []event.Event {
 	return out
 }
 
+// seenOf is the events of type typ that waitFor has read on runID's stream.
+func (f *fixture) seenOf(typ, runID string) []event.Event {
+	var out []event.Event
+	for _, e := range f.seen {
+		if e.Type == typ && e.Stream == "run:"+runID {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (f *fixture) runState(runID string) string {
 	f.t.Helper()
 	row, _, err := f.store.Run(bg, runID)
@@ -2100,6 +2111,75 @@ func TestInstructionsGoIntoTheSystemPrompt(t *testing.T) {
 			if got := system(f, i); !strings.HasSuffix(got, heading+want) {
 				t.Errorf("request %d system prompt ends %q, want %q", i, got[len(got)-12:], want)
 			}
+		}
+	})
+}
+
+func TestPromptProgress(t *testing.T) {
+	t.Run("a long prompt publishes its progress without cached tokens", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Progress: []provider.Progress{{Processed: 1000, Total: 3000, Cached: 1000}}, Text: []string{"x"}})
+		f.step = time.Second
+		ref := f.send("hi", "req-1")
+		f.finished(ref.RunID)
+		got := f.seenOf("prompt.progress", ref.RunID)
+		if len(got) == 0 {
+			t.Fatal("no prompt.progress")
+		}
+		if p := decodeAs[event.PromptProgress](t, got[0]); p != (event.PromptProgress{ChatID: ref.ChatID, Processed: 0, Total: 2000}) {
+			t.Fatalf("progress %+v", p)
+		}
+	})
+
+	t.Run("short prompts publish nothing", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Progress: []provider.Progress{{Processed: 0, Total: 2000, Cached: 1000}}, Text: []string{"x"}})
+		f.step = time.Second
+		ref := f.send("hi", "req-1")
+		f.finished(ref.RunID)
+		if got := f.seenOf("prompt.progress", ref.RunID); len(got) != 0 {
+			t.Fatalf("%d events", len(got))
+		}
+	})
+
+	t.Run("at most one per 200 ms", func(t *testing.T) {
+		var steps []provider.Progress
+		for i := 0; i < 10; i++ {
+			steps = append(steps, provider.Progress{Processed: i * 1000, Total: 10000})
+		}
+		f := newFixture(t, providertest.Turn{Progress: steps, Text: []string{"x"}})
+		f.step = 50 * time.Millisecond
+		ref := f.send("hi", "req-1")
+		f.finished(ref.RunID)
+		got := f.seenOf("prompt.progress", ref.RunID)
+		if len(got) < 2 || len(got) > 4 {
+			t.Fatalf("%d events, want 2 to 4", len(got))
+		}
+		last := -1
+		for _, e := range got {
+			p := decodeAs[event.PromptProgress](t, e)
+			if p.Processed <= last {
+				t.Fatalf("processed %d after %d", p.Processed, last)
+			}
+			last = p.Processed
+		}
+	})
+
+	t.Run("nothing is stored", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Progress: []provider.Progress{{Total: 3000}}, Text: []string{"x"}})
+		f.step = time.Second
+		f.finished(f.send("hi", "req-1").RunID)
+		if got := f.storedOf("prompt.progress"); len(got) != 0 {
+			t.Fatalf("%d stored", len(got))
+		}
+	})
+
+	t.Run("progress does not count as a delta", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Progress: []provider.Progress{{Total: 3000}}, Text: []string{"x"}})
+		f.step = time.Second
+		ref := f.send("hi", "req-1")
+		f.finished(ref.RunID)
+		got := f.seenOf("message.delta", ref.RunID)
+		if len(got) != 1 || decodeAs[event.MessageDelta](t, got[0]).N != 1 {
+			t.Fatalf("deltas %+v", got)
 		}
 	})
 }
