@@ -246,11 +246,6 @@
  * loses to utilities, so a width set here would be overridden by w-56.
  */
 @layer components {
-  /* A wide formula scrolls in its block, not the chat. */
-  .katex-display {
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
   .sidebar-panel {
     transition:
       width 240ms var(--panel-ease),
@@ -285,4 +280,17 @@
 :root[data-theme-switching] *::before,
 :root[data-theme-switching] *::after {
   transition: none !important;
+}
+
+/*
+ * Outside any layer: katex.min.css is unlayered and would beat a layered rule. A wide formula wraps after its
+ * operators and relations (KaTeX's inline line breaking, which display mode turns off with nowrap); a part too wide
+ * to break, such as a long fraction, scrolls in its block, not the chat.
+ */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.katex-display > .katex {
+  white-space: normal;
 }
