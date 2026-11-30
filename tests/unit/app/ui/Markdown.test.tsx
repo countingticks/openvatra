@@ -94,6 +94,47 @@ describe('Markdown', () => {
     expect(screen.getByText('x')).toBeInTheDocument()
   })
 
+  it('renders inline math with its TeX annotation', () => {
+    render(<Markdown text="Energy: $E = mc^2$" />)
+
+    const math = screen.getByRole('math')
+    // jest-dom's matchers only accept HTML and SVG elements, so MathML is read by property.
+    expect(math.textContent).toContain('E = mc^2')
+    expect(math.getAttribute('display')).not.toBe('block')
+  })
+
+  it('renders a formula alone on its lines as a block', () => {
+    render(<Markdown text={'\\[ \\int_0^1 x\\,dx \\]'} />)
+
+    expect(screen.getByRole('math').getAttribute('display')).toBe('block')
+  })
+
+  it('keeps prices as text', () => {
+    render(<Markdown text="between $5 and $10" />)
+
+    expect(screen.queryByRole('math')).toBeNull()
+    expect(screen.getByText('between $5 and $10')).toBeInTheDocument()
+  })
+
+  it('does not read math inside inline code', () => {
+    render(<Markdown text="`$x$`" />)
+
+    expect(screen.queryByRole('math')).toBeNull()
+    expect(screen.getByText('$x$')).toBeInTheDocument()
+  })
+
+  it('shows invalid TeX in place and keeps rendering the rest', () => {
+    render(<Markdown text={'$\\frac{1$ and the rest'} />)
+
+    expect(screen.getByText(/and the rest/)).toBeInTheDocument()
+  })
+
+  it('makes no link from TeX', () => {
+    render(<Markdown text={'$\\href{https://example.com}{x}$'} />)
+
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
   it('shows an image as a link to it, never an img', () => {
     const { container } = render(<Markdown text="![cat](https://example.com/c.png)" />)
 

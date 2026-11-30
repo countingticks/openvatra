@@ -246,6 +246,11 @@
  * loses to utilities, so a width set here would be overridden by w-56.
  */
 @layer components {
+  /* A wide formula scrolls in its block, not the chat. */
+  .katex-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
   .sidebar-panel {
     transition:
       width 240ms var(--panel-ease),

@@ -39,6 +39,15 @@ describe('Markdown live', () => {
     expect(seen.children).toEqual(['Reopened answer'])
   })
 
+  it('shows a live math block as text until its closing $$ arrives', () => {
+    const { rerender } = render(<Markdown live text={'$$\nx = 1'} />)
+    expect(screen.queryByRole('math')).toBeNull()
+
+    rerender(<Markdown live text={'$$\nx = 1\n$$\n'} />)
+
+    expect(screen.getAllByRole('math')).toHaveLength(1)
+  })
+
   it('shows a live answer closed code block whole', () => {
     render(<Markdown live text={'```ts\nconst a = 1\n```\n\nmore'} />)
 

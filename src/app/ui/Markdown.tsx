@@ -9,9 +9,13 @@ import {
 } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
+import rehypeKatex, { type Options as RehypeKatexOptions } from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import 'katex/dist/katex.min.css'
 import { CopyButton } from '@app/ui/CopyButton'
 import { Expandable } from '@app/ui/Expandable'
+import { normalizeMath } from '@app/ui/normalizeMath'
 import { endsInOpenFence, splitLive } from '@app/ui/splitLive'
 
 // Only http(s) leaves the app (main enforces the same); anything else is shown as plain text.
@@ -114,11 +118,22 @@ const components: Components = {
 }
 
 // Module-level so the arrays aren't new objects on every streamed word.
-const remarkPlugins = [remarkGfm]
+// normalizeMath leaves only `$$…$$` as math, so remark-math's single-dollar form stays off (prices are text).
+const remarkPlugins: NonNullable<Options['remarkPlugins']> = [
+  remarkGfm,
+  [remarkMath, { singleDollarTextMath: false }]
+]
+// rehype-katex never throws on bad TeX (its own default). trust: false keeps \href, \url and \includegraphics from making links or images out of model text.
+const katexOptions: RehypeKatexOptions = {
+  strict: 'ignore',
+  trust: false,
+  maxExpand: 1000
+}
 // Raw HTML is deliberately not enabled (no rehype-raw): react-markdown then shows `<script>` as plain text.
-const rehypePlugins = [rehypeHighlight]
+// KaTeX goes first, so highlight never sees `language-math` code.
+const rehypePlugins: NonNullable<Options['rehypePlugins']> = [[rehypeKatex, katexOptions], rehypeHighlight]
 // Stable identity so a memoized chunk with an open fence still skips re-renders.
-const noPlugins: NonNullable<Options['rehypePlugins']> = []
+const mathOnly: NonNullable<Options['rehypePlugins']> = [[rehypeKatex, katexOptions]]
 
 // The parsed output of recent finished answers. Parsing a long answer takes hundreds of milliseconds; the output is
 // a pure function of the text (plugins and components never change), so reopening a chat reuses it.
@@ -134,7 +149,7 @@ function parsedAnswer(text: string): ReactElement {
     return hit
   }
   // react-markdown's sync Markdown is a plain function (no hooks), so its element tree can be kept and reused.
-  const element = ReactMarkdown({ children: text, remarkPlugins, rehypePlugins, components })
+  const element = ReactMarkdown({ children: normalizeMath(text), remarkPlugins, rehypePlugins, components })
   parsed.set(text, element)
   if (parsed.size > parsedLimit) parsed.delete(parsed.keys().next().value as string)
   return element
@@ -151,10 +166,10 @@ const Chunk = memo(function Chunk({
   return (
     <ReactMarkdown
       remarkPlugins={remarkPlugins}
-      rehypePlugins={highlight ? rehypePlugins : noPlugins}
+      rehypePlugins={highlight ? rehypePlugins : mathOnly}
       components={components}
     >
-      {text}
+      {normalizeMath(text)}
     </ReactMarkdown>
   )
 })
