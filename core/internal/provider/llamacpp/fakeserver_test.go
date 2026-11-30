@@ -121,6 +121,22 @@ func TestFakeServerStreamsAnswers(t *testing.T) {
 		}
 	})
 
+	t.Run("return_progress sends progress before the reply", func(t *testing.T) {
+		base := startFake(t, "--reply", "a b")
+		var got []provider.Delta
+		_, err := readFakeBody(context.Background(), t, base, `{"messages":[],"return_progress":true}`, func(d provider.Delta) { got = append(got, d) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 4 || got[0].Progress == nil || got[1].Progress == nil || got[2].Progress != nil || got[3].Progress != nil {
+			t.Fatalf("deltas = %+v", got)
+		}
+		if got[0].Progress.Processed != 0 || got[1].Progress.Processed != got[1].Progress.Total || got[1].Progress.Total <= 0 ||
+			got[2].Kind != provider.PartText {
+			t.Fatalf("progress = %+v, %+v", got[0].Progress, got[1].Progress)
+		}
+	})
+
 	t.Run("reasoning comes before the reply", func(t *testing.T) {
 		base := startFake(t, "--reasoning", "x y", "--reply", "z")
 		var kinds []provider.PartKind

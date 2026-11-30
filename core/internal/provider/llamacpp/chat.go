@@ -50,6 +50,11 @@ type chunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	PromptProgress *struct {
+		Total     int `json:"total"`
+		Cache     int `json:"cache"`
+		Processed int `json:"processed"`
+	} `json:"prompt_progress"`
 	Usage   *wireUsage   `json:"usage"`
 	Timings *wireTimings `json:"timings"`
 	Error   *struct {
@@ -74,7 +79,7 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 
 	body := map[string]any{
 		"model": req.Model, "messages": msgs, "stream": true,
-		"stream_options": map[string]bool{"include_usage": true},
+		"stream_options": map[string]bool{"include_usage": true}, "return_progress": true,
 	}
 	if req.MaxOut > 0 {
 		body["max_tokens"] = req.MaxOut
@@ -206,6 +211,10 @@ func (s *stream) read(client *http.Client, req *http.Request) error {
 		}
 		if c.Timings != nil {
 			s.tps = c.Timings.PredictedPerSecond
+		}
+		if pp := c.PromptProgress; pp != nil {
+			// Not s.send: a report is neither the first token nor a part of the answer.
+			s.emit(provider.Delta{Progress: &provider.Progress{Processed: pp.Processed, Total: pp.Total, Cached: pp.Cache}})
 		}
 		for _, ch := range c.Choices {
 			if r := ch.Delta.Reasoning; r != "" {

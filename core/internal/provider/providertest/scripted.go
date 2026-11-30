@@ -10,11 +10,12 @@ import (
 
 // Turn is one scripted answer: its deltas, then how it ends.
 type Turn struct {
-	Reasoning []string       // reasoning deltas, sent first
-	Text      []string       // text deltas, sent after
-	Usage     provider.Usage // returned in Result.Usage
-	Err       error          // returned after the deltas; nil = a normal end
-	Hang      bool           // after the deltas, block until ctx is done, then return Stop = StopCancelled
+	Progress  []provider.Progress // progress deltas, sent before the reasoning
+	Reasoning []string            // reasoning deltas, sent first
+	Text      []string            // text deltas, sent after
+	Usage     provider.Usage      // returned in Result.Usage
+	Err       error               // returned after the deltas; nil = a normal end
+	Hang      bool                // after the deltas, block until ctx is done, then return Stop = StopCancelled
 }
 
 // Scripted is a provider.Chat that plays its turns in order, one per Complete call. It is safe for concurrent use.
@@ -55,6 +56,12 @@ func (s *Scripted) Complete(ctx context.Context, req provider.Request, emit func
 			emit(d)
 		}
 		return true
+	}
+	for _, pr := range turn.Progress {
+		if ctx.Err() != nil {
+			return provider.Result{Parts: parts, Stop: provider.StopCancelled}, nil
+		}
+		emit(provider.Delta{Progress: &pr})
 	}
 	// A cancelled ctx ends the call with the parts so far and no error, as llamacpp.Complete does.
 	if !send(provider.PartReasoning, turn.Reasoning) || !send(provider.PartText, turn.Text) {
