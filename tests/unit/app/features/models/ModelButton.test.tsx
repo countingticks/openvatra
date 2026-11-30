@@ -227,7 +227,8 @@ describe('model button', () => {
     )
     const popover = await openPopover()
 
-    const list = within(popover).getByRole('listbox', { name: 'Models' })
+    // The models arrive after the menu opens.
+    const list = await within(popover).findByRole('listbox', { name: 'Models' })
     const extra = within(popover).getByText('Extra row')
     expect(list.compareDocumentPosition(extra) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(button()).toHaveAccessibleName('Model: Qwen3-8B, not loaded. Change model')
