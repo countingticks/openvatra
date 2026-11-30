@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { ChatOptions, Thinking } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import { AnswerOptions } from '@app/features/chat/AnswerOptions'
+import { ModelButton } from '@app/features/models'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
-import { showHint } from '../../../showHint'
 
 const model = (id: string, thinking?: Thinking): ModelInfo => ({
   id,
@@ -29,14 +29,23 @@ interface Setup {
   options?: ChatOptions
   chatId?: string | undefined
   model?: string | null
-  answering?: boolean
   storage?: Record<string, string>
+}
+
+function Harness({ chatId, model }: { chatId: string | undefined; model: string }): React.JSX.Element {
+  return (
+    <ModelButton
+      model={model}
+      onPick={async () => {}}
+      options={<AnswerOptions chatId={chatId} model={model} />}
+    />
+  )
 }
 
 function show(setup: Setup = {}): ReturnType<typeof renderWithStore> {
   const chatId = 'chatId' in setup ? setup.chatId : 'c1'
   const rendered = renderWithStore(
-    <AnswerOptions chatId={chatId} model={setup.model ?? 'm'} answering={setup.answering ?? false} />,
+    <Harness chatId={chatId} model={setup.model ?? 'm'} />,
     {},
     { models: [model('m', setup.thinking)], storage: setup.storage }
   )
@@ -61,21 +70,21 @@ const patches = (http: ReturnType<typeof renderWithStore>['coreHttp']): unknown[
     .map((write) => write.body)
 
 async function open(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole('button', { name: /^Answer options/ }))
-  return screen.findByRole('dialog', { name: 'Answer options' })
+  fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }))
+  return screen.findByRole('dialog', { name: 'Models service' })
 }
 
+/** Opens a submenu row and picks one of its radio items. */
+async function pick(dialog: HTMLElement, row: string, item: RegExp | string): Promise<void> {
+  fireEvent.click(await within(dialog).findByRole('button', { name: row }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: item }))
+}
+
+const lmh = ['low', 'medium', 'high']
+
 describe('AnswerOptions', () => {
-  it('hints its button as Answer options', async () => {
-    show()
-
-    expect(await showHint(await screen.findByRole('button', { name: 'Answer options' }))).toHaveTextContent(
-      'Answer options'
-    )
-  })
-
   it('turns Thinking off for a toggle model with the full set', async () => {
-    const { coreHttp } = show({ thinking: { mode: 'toggle', effort: false }, options: defaults })
+    const { coreHttp } = show({ thinking: { mode: 'toggle', efforts: [] }, options: defaults })
     const dialog = await open()
 
     const toggle = await within(dialog).findByRole('switch', { name: 'Thinking' })
@@ -85,77 +94,87 @@ describe('AnswerOptions', () => {
     await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, thinking: false } }]))
   })
 
-  it('says an always-thinking model always thinks, without a switch', async () => {
-    show({ thinking: { mode: 'always', effort: false } })
+  it('shows an always-thinking model as Always, without a switch', async () => {
+    show({ thinking: { mode: 'always', efforts: [] } })
     const dialog = await open()
 
-    expect(await within(dialog).findByText('This model always thinks first')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Always')).toBeInTheDocument()
     expect(within(dialog).queryByRole('switch')).not.toBeInTheDocument()
   })
 
   it.each([
-    ['a model without thinking', { thinking: { mode: 'none', effort: false } as Thinking }],
+    ['a model without thinking', { thinking: { mode: 'none', efforts: [] } as Thinking }],
     ['an unknown model', { model: 'gone' }]
   ])('shows no Thinking row and no Effort for %s', async (_name, setup: Setup) => {
     show(setup)
     const dialog = await open()
 
-    expect(within(dialog).getByText('Response style')).toBeInTheDocument()
+    expect(await within(dialog).findByRole('button', { name: 'Style: Default' })).toBeInTheDocument()
     expect(within(dialog).queryByText('Thinking')).not.toBeInTheDocument()
-    expect(within(dialog).queryByText('Effort')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /^Effort/ })).not.toBeInTheDocument()
   })
 
-  it('shows Effort for a model that has it, hides it while Thinking is off, and patches a pick', async () => {
-    const { coreHttp } = show({ thinking: { mode: 'toggle', effort: true }, options: defaults })
+  it('has no instructions field', async () => {
+    show({ options: defaults })
     const dialog = await open()
 
-    expect(await within(dialog).findByRole('radio', { name: 'Medium' })).toBeChecked()
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'High' }))
-    await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, effort: 'high' } }]))
+    await within(dialog).findByRole('button', { name: 'Style: Default' })
+    expect(within(dialog).queryByText('Instructions for this chat')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('shows Effort for a model that has it and patches a pick, keeping the instructions', async () => {
+    const options = { ...defaults, instructions: 'Be brief' }
+    const { coreHttp } = show({ thinking: { mode: 'toggle', efforts: lmh }, options })
+    const dialog = await open()
+
+    expect(await within(dialog).findByRole('button', { name: 'Effort: Medium' })).toBeInTheDocument()
+    await pick(dialog, 'Effort: Medium', 'High')
+
+    await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...options, effort: 'high' } }]))
+  })
+
+  it('shows the picked effort on its row', async () => {
+    show({ thinking: { mode: 'toggle', efforts: lmh }, options: { ...defaults, effort: 'high' } })
+    const dialog = await open()
+
+    expect(await within(dialog).findByRole('button', { name: 'Effort: High' })).toHaveTextContent('High')
+  })
+
+  it("lists only the model's levels and shows the one it answers with", async () => {
+    const { coreHttp } = show({
+      thinking: { mode: 'always', efforts: ['low', 'medium', 'xhigh'] },
+      options: { ...defaults, effort: 'high' }
+    })
+    const dialog = await open()
+
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Effort: Extra high' }))
+    const levels = await screen.findAllByRole('menuitemradio')
+    expect(levels.map((level) => level.textContent)).toEqual(['Low', 'Medium', 'Extra high'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Medium' }))
+
+    await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, effort: 'medium' } }]))
   })
 
   it('hides Effort while Thinking is off', async () => {
     show({
-      thinking: { mode: 'toggle', effort: true },
+      thinking: { mode: 'toggle', efforts: lmh },
       options: { ...defaults, thinking: false }
     })
     const dialog = await open()
 
     await waitFor(() => expect(within(dialog).getByRole('switch', { name: 'Thinking' })).not.toBeChecked())
-    expect(within(dialog).queryByText('Effort')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /^Effort/ })).not.toBeInTheDocument()
   })
 
-  it('patches the Response style and shows its hint', async () => {
+  it('patches the Style, and each choice has its hint', async () => {
     const { coreHttp } = show({ options: defaults })
     const dialog = await open()
-    expect(within(dialog).getByText("The model's own settings")).toBeInTheDocument()
-
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'Creative' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Style: Default' }))
+    expect(await screen.findByText('Looser, more varied answers')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Creative/ }))
 
     await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, preset: 'creative' } }]))
-  })
-
-  it('shows the Creative hint for a chat already set to it', async () => {
-    show({ options: { ...defaults, preset: 'creative' } })
-    const dialog = await open()
-
-    expect(await within(dialog).findByText('Looser, more varied answers')).toBeInTheDocument()
-  })
-
-  it('marks the button as changed only when the options differ from the defaults', async () => {
-    const first = show({ options: defaults })
-    expect(await screen.findByRole('button', { name: 'Answer options' })).toBeInTheDocument()
-    first.unmount()
-
-    show({ options: { ...defaults, preset: 'precise' } })
-    expect(await screen.findByRole('button', { name: 'Answer options (changed)' })).toBeInTheDocument()
-  })
-
-  it('says a change applies from the next message while an answer streams', async () => {
-    show({ answering: true })
-    const dialog = await open()
-
-    expect(within(dialog).getByText('Applies from your next message')).toBeInTheDocument()
   })
 
   it('shows a message when core refuses the change', async () => {
@@ -166,7 +185,7 @@ describe('AnswerOptions', () => {
     }))
     const dialog = await open()
 
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'Precise' }))
+    await pick(dialog, 'Style: Default', /Precise/)
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
   })
@@ -175,7 +194,7 @@ describe('AnswerOptions', () => {
     const { coreHttp, platform } = show({ chatId: undefined })
     const dialog = await open()
 
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'Precise' }))
+    await pick(dialog, 'Style: Default', /Precise/)
 
     await waitFor(() =>
       expect(JSON.parse(platform.storage.values.get('chat.options:new') ?? 'null')).toEqual({

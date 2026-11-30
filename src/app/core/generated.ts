@@ -469,7 +469,7 @@ export type ActiveRun = {
   state: 'queued' | 'running' | 'interrupted'
 }
 export type ChatOptions = {
-  effort: 'low' | 'medium' | 'high'
+  effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   /** this chat's instructions, at most 4,000 characters once trimmed */
   instructions: string
   preset: 'default' | 'precise' | 'creative'
@@ -594,7 +594,7 @@ export type ConfigAll = {
   }
 }
 export type LastOptions = {
-  effort: 'low' | 'medium' | 'high'
+  effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   preset: 'default' | 'precise' | 'creative'
   thinking: boolean
 }
@@ -698,7 +698,8 @@ export type Memory = {
   vramBytes: number
 }
 export type Thinking = {
-  effort: boolean
+  /** the reasoning efforts the template takes, lowest first, from low, medium, high, xhigh and max; empty when it takes none */
+  efforts: string[]
   mode: 'none' | 'always' | 'toggle'
 }
 export type Model = {
@@ -718,7 +719,7 @@ export type Model = {
   state: 'stopped' | 'loading' | 'ready' | 'error'
   /** Code, Vision, MoE, Embeddings, in that order */
   tags: string[]
-  /** chat models only: whether the chat template thinks first and takes a reasoning effort */
+  /** chat models only: whether the chat template thinks first and the reasoning efforts it takes */
   thinking?: Thinking | null
 }
 export type StateBody = {

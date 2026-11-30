@@ -572,7 +572,7 @@ func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, ne
 			out = append(out, provider.Model{
 				ID: m.ID, Kind: provider.ModelChat, Vision: m.MMProj != "" && c.UseMMProj(m.ID),
 				Context:  chosen(c, m, r, needs).Context,
-				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Effort: m.Thinking.Effort},
+				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Efforts: m.Thinking.Efforts},
 			})
 		case models.KindEmbedding:
 			out = append(out, provider.Model{ID: m.ID, Kind: provider.ModelEmbedding})

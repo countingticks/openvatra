@@ -11,7 +11,9 @@ export const defaultChatOptions: Readonly<ChatOptions> = {
 /** A new chat keeps its choices here until the first send. */
 export const newChatOptionsKey = 'chat.options:new'
 
-const efforts: readonly string[] = ['low', 'medium', 'high']
+/** Every effort a chat can ask for, lowest first; a model takes some of them (its thinking.efforts). */
+export const effortLevels: readonly ChatOptions['effort'][] = ['low', 'medium', 'high', 'xhigh', 'max']
+const efforts: readonly string[] = effortLevels
 const presets: readonly string[] = ['default', 'precise', 'creative']
 
 /** The four keys, or null for anything else: storage can hold what an older or hand-edited build wrote. */
@@ -36,6 +38,25 @@ export function parseChatOptions(raw: string | null): ChatOptions | null {
     return null
   }
   return { thinking, effort, preset, instructions } as ChatOptions
+}
+
+/**
+ * The effort a model with these efforts answers with when the chat asks for want: want when the model takes it, else
+ * the nearest level it takes, a tie going to the higher one (core's provider.Thinking.EffortFor does the same).
+ */
+export function effortFor(
+  modelEfforts: readonly string[],
+  want: ChatOptions['effort']
+): ChatOptions['effort'] | null {
+  if (modelEfforts.length === 0) return null
+  if (modelEfforts.includes(want)) return want
+  const at = effortLevels.indexOf(want)
+  for (let step = 1; step < effortLevels.length; step++) {
+    for (const level of [effortLevels[at + step], effortLevels[at - step]]) {
+      if (level !== undefined && modelEfforts.includes(level)) return level
+    }
+  }
+  return null
 }
 
 export function sameOptions(a: ChatOptions, b: ChatOptions): boolean {

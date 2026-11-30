@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { defaultChatOptions, fromLastOptions, parseChatOptions } from '@app/features/chat/chatOptions'
+import {
+  defaultChatOptions,
+  effortFor,
+  fromLastOptions,
+  parseChatOptions
+} from '@app/features/chat/chatOptions'
 
 const valid = { thinking: false, effort: 'high', preset: 'creative', instructions: 'Be brief' }
 
@@ -31,5 +36,17 @@ describe('fromLastOptions', () => {
       preset: 'creative',
       instructions: ''
     })
+  })
+})
+
+describe('effortFor', () => {
+  it.each([
+    ['a level the model takes', ['low', 'medium', 'high'], 'high', 'high'],
+    ['the nearest, up on a tie', ['low', 'medium', 'xhigh'], 'high', 'xhigh'],
+    ['the top level for a higher ask', ['low', 'medium', 'high'], 'max', 'high'],
+    ['the bottom level for a lower ask', ['high', 'max'], 'low', 'high'],
+    ['none for a model without efforts', [], 'medium', null]
+  ] as const)('gives %s', (_name, efforts, want, expected) => {
+    expect(effortFor(efforts, want)).toBe(expected)
   })
 })

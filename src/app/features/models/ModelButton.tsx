@@ -45,10 +45,13 @@ function describe(
  */
 export function ModelButton({
   model,
-  onPick
+  onPick,
+  options
 }: {
   model: string | null
   onPick(id: string): Promise<void>
+  /** Extra rows under "Manage models…", whatever core's state. */
+  options?: React.ReactNode
 }): React.JSX.Element {
   const state = useCoreState()
   const dispatch = useAppDispatch()
@@ -70,21 +73,25 @@ export function ModelButton({
           {name ?? 'No model'}
         </span>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" aria-label="Models service" className="w-[290px]">
+      <PopoverContent side="top" align="end" aria-label="Models service" className="w-[290px] gap-1 p-1.5">
         {detail && <p>{detail}</p>}
         {state?.status === 'ready' && (
           <ModelPicker
             models={models}
             selected={model}
-            onPick={async (id) => {
-              await onPick(id)
-              setOpen(false)
-            }}
+            // The menu stays open after a pick, so the answer options under the list can be changed too.
+            onPick={onPick}
             onManage={() => {
               setOpen(false)
               dispatch(settingsOpened({ section: 'models', tab: 'installed' }))
             }}
           />
+        )}
+        {options && (
+          <>
+            {state?.status === 'ready' && <div role="separator" className="h-px bg-border" />}
+            {options}
+          </>
         )}
       </PopoverContent>
     </Popover>

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/countingticks/openvatra/core/internal/engine"
 	"github.com/countingticks/openvatra/core/internal/seam"
@@ -40,10 +41,34 @@ const (
 	ThinkingToggle = "toggle"
 )
 
-// Thinking says whether a model thinks before it answers and whether it takes a reasoning effort.
+// Thinking says whether a model thinks before it answers and which reasoning efforts it takes.
 type Thinking struct {
-	Mode   string
-	Effort bool
+	Mode    string
+	Efforts []string // lowest first, from models.EffortLevels; empty when the model takes none
+}
+
+// effortLevels is models.EffortLevels; provider must not import models.
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// EffortFor is the effort to send for a chat that asks for want: want when the model takes it, else the nearest level
+// it takes, a tie going to the higher one; "" when the model takes none. A template that checks the value raises on
+// any other, so nothing outside Efforts is ever sent.
+func (t Thinking) EffortFor(want string) string {
+	switch {
+	case len(t.Efforts) == 0:
+		return ""
+	case slices.Contains(t.Efforts, want):
+		return want
+	}
+	at := slices.Index(effortLevels, want)
+	for step := 1; step < len(effortLevels); step++ {
+		for _, i := range []int{at + step, at - step} {
+			if i >= 0 && i < len(effortLevels) && slices.Contains(t.Efforts, effortLevels[i]) {
+				return effortLevels[i]
+			}
+		}
+	}
+	return t.Efforts[0]
 }
 
 // Chat is a provider that completes chats.

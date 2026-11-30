@@ -249,8 +249,11 @@ function ChatView(): React.JSX.Element {
               onStop={stop}
               footer={
                 <div className="flex items-center justify-end gap-1 px-1.5">
-                  <AnswerOptions chatId={chatId} model={model} answering={answering} />
-                  <ModelButton model={model} onPick={pick} />
+                  <ModelButton
+                    model={model}
+                    onPick={pick}
+                    options={<AnswerOptions chatId={chatId} model={model} />}
+                  />
                   <LiveContextPopover context={context} activeRun={activeRun} />
                 </div>
               }

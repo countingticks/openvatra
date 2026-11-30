@@ -487,7 +487,7 @@ func TestDescribe(t *testing.T) {
 func TestModels(t *testing.T) {
 	want := []provider.Model{{ID: "qwen", Kind: provider.ModelChat, Vision: true}, {ID: "embed", Kind: provider.ModelEmbedding}}
 	got, err := New(Config{List: func() ([]provider.Model, error) { return want, nil }}).Models(context.Background())
-	if err != nil || !slices.Equal(got, want) {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Models = %v, %v; want %v", got, err, want)
 	}
 

@@ -55,7 +55,7 @@ func (ChatModel) EventType() Type { return Type{Name: "chat.model", V: 1, Class:
 // ChatOptions is how a chat's runs answer; always the full set.
 type ChatOptions struct {
 	Thinking     bool   `json:"thinking"`
-	Effort       string `json:"effort" enum:"low,medium,high"`
+	Effort       string `json:"effort" enum:"low,medium,high,xhigh,max"`
 	Preset       string `json:"preset" enum:"default,precise,creative"`
 	Instructions string `json:"instructions" doc:"this chat's instructions, at most 4,000 characters once trimmed"`
 }

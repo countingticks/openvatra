@@ -610,7 +610,7 @@ describe('ChatScreen', () => {
     expect(parsed.texts).not.toContain('Earlier answer')
   })
 
-  it('picks the model of a new chat, and the first send uses it', async () => {
+  it('picks the model of a new chat and stays open, and the first send uses it', async () => {
     const { coreHttp } = show({ models: [model('tiny'), model('m2')] })
     await screen.findByRole('button', { name: /^Model: tiny,/ })
 
@@ -619,9 +619,11 @@ describe('ChatScreen', () => {
     fireEvent.click(within(popover).getByRole('option', { name: 'm2' }))
 
     await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Models service' })).not.toBeInTheDocument()
+      expect(within(popover).getByRole('option', { name: 'm2' })).toHaveAttribute('aria-selected', 'true')
     )
+    expect(screen.getByRole('dialog', { name: 'Models service' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Model: m2, not loaded. Change model' })).toBeInTheDocument()
+    fireEvent.keyDown(popover, { key: 'Escape' })
     await type('hi')
     enter()
     await waitFor(() =>

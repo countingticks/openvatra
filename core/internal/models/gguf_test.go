@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -563,16 +564,19 @@ func TestCheckHeader(t *testing.T) {
 }
 
 func TestThinkingFromChatTemplate(t *testing.T) {
+	none := []string{}
 	tests := []struct {
 		name string
 		tpl  *string
 		want Thinking
 	}{
-		{"qwen3 toggles", ptr("{%- if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>{%- endif %}"), Thinking{ThinkingToggle, false}},
-		{"deepseek r1 always thinks", ptr("{{ bos }}<｜Assistant｜><think>\n"), Thinking{ThinkingAlways, false}},
-		{"gpt-oss has an effort", ptr("Reasoning: {{ reasoning_effort }}<|channel|>analysis"), Thinking{ThinkingAlways, true}},
-		{"plain template", ptr("{% for message in messages %}{{ message.content }}{% endfor %}"), Thinking{ThinkingNone, false}},
-		{"no template key", nil, Thinking{ThinkingNone, false}},
+		{"qwen3 toggles", ptr("{%- if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>{%- endif %}"), Thinking{ThinkingToggle, none}},
+		{"deepseek r1 always thinks", ptr("{{ bos }}<｜Assistant｜><think>\n"), Thinking{ThinkingAlways, none}},
+		{"gpt-oss passes its effort through", ptr(`{%- if not reasoning_effort is defined %}{%- set reasoning_effort = "medium" %}{%- endif %}Reasoning: {{ reasoning_effort }}`), Thinking{ThinkingAlways, []string{"low", "medium", "high"}}},
+		{"bonsai lists the efforts it takes", ptr(`{%- set e = reasoning_effort|default('xhigh') %}{%- if e not in ('xhigh', 'medium', 'low') %}{{- raise_exception('Unexpected reasoning effort') }}{%- endif %}`), Thinking{ThinkingAlways, []string{"low", "medium", "xhigh"}}},
+		{"toggle with listed efforts", ptr(`{%- if enable_thinking %}{%- if reasoning_effort in ["high", "max"] %}{%- endif %}{%- endif %}`), Thinking{ThinkingToggle, []string{"high", "max"}}},
+		{"plain template", ptr("{% for message in messages %}{{ message.content }}{% endfor %}"), Thinking{ThinkingNone, none}},
+		{"no template key", nil, Thinking{ThinkingNone, none}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -580,7 +584,7 @@ func TestThinkingFromChatTemplate(t *testing.T) {
 			if tc.tpl != nil {
 				keys = append(keys, strKV("tokenizer.chat_template", *tc.tpl))
 			}
-			if got := discoverOne(t, buildHeader(3, keys...)).Thinking; got != tc.want {
+			if got := discoverOne(t, buildHeader(3, keys...)).Thinking; !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Thinking = %+v, want %+v", got, tc.want)
 			}
 		})

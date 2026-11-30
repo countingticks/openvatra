@@ -1,53 +1,105 @@
 import { useId, useState } from 'react'
-import { Settings2 } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type { ChatOptions } from '@app/core/generated'
 import { useModels } from '@app/features/models'
-import { Hint } from '@app/ui/Hint'
-import { InstructionsField } from '@app/ui/InstructionsField'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger
+} from '@app/ui/dropdown-menu'
 import { Label } from '@app/ui/label'
-import { Popover, PopoverContent, PopoverTrigger } from '@app/ui/popover'
-import { SegmentedControl } from '@app/ui/SegmentedControl'
 import { Switch } from '@app/ui/switch'
-import { defaultChatOptions, sameOptions } from './chatOptions'
+import { effortFor, effortLevels } from './chatOptions'
 import { useChatOptions } from './useChatOptions'
 
-const efforts = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' }
-] as const
-
-const presets = [
-  { value: 'default', label: 'Default' },
-  { value: 'precise', label: 'Precise' },
-  { value: 'creative', label: 'Creative' }
-] as const
-
-const presetHints: Record<ChatOptions['preset'], string> = {
-  default: "The model's own settings",
-  precise: 'Steadier, more literal answers',
-  creative: 'Looser, more varied answers'
+const effortLabels: Record<ChatOptions['effort'], string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max'
 }
 
-/** The button left of the model button: how this chat answers (thinking, effort, style, instructions). */
+const presets = [
+  { value: 'default', label: 'Default', hint: "The model's own settings" },
+  { value: 'precise', label: 'Precise', hint: 'Steadier, more literal answers' },
+  { value: 'creative', label: 'Creative', hint: 'Looser, more varied answers' }
+] as const
+
+const row = 'flex h-7 w-full items-center justify-between gap-3 rounded-sm px-2.5 text-[13px]'
+// Geist's glyphs sit high in their line box: trimming to cap height and baseline centres them optically.
+const trim = '[text-box:trim-both_cap_alphabetic]'
+
+/** One row that opens a submenu of radio choices: "Effort  Medium ›". */
+function ChoiceRow<T extends string>({
+  label,
+  value,
+  choices,
+  onChange
+}: {
+  label: string
+  value: T
+  choices: readonly { value: T; label: string; hint?: string }[]
+  onChange(value: T): void
+}): React.JSX.Element {
+  const shown = choices.find((choice) => choice.value === value)?.label ?? ''
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`${label}: ${shown}`}
+        className={`${row} outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent`}
+      >
+        <span className={trim}>{label}</span>
+        <span className="flex items-center gap-1 text-muted-foreground">
+          <span className={trim}>{shown}</span>
+          <ChevronRight aria-hidden className="size-3.5" />
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="right" align="start" className="w-52">
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) => {
+            const choice = choices.find((candidate) => candidate.value === next)
+            if (choice) onChange(choice.value)
+          }}
+        >
+          {choices.map((choice) => (
+            <DropdownMenuRadioItem key={choice.value} value={choice.value}>
+              <span className="flex flex-col">
+                <span className="text-[13px]">{choice.label}</span>
+                {choice.hint && <span className="text-xs text-muted-foreground">{choice.hint}</span>}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** How this chat answers (thinking, effort, style): the rows under the model list in the model button's menu. */
 export function AnswerOptions({
   chatId,
-  model,
-  answering
+  model
 }: {
   chatId: string | undefined
   model: string | null
-  answering: boolean
 }): React.JSX.Element {
-  const ids = { thinking: useId(), effort: useId(), preset: useId(), presetHint: useId(), text: useId() }
+  const thinkingId = useId()
   const { options, set } = useChatOptions(chatId)
   const [failed, setFailed] = useState(false)
   const thinking = useModels().find((entry) => entry.id === model)?.thinking ?? {
     mode: 'none',
-    effort: false
+    efforts: []
   }
-  const changed = !sameOptions(options, defaultChatOptions)
-  const showEffort = thinking.effort && (thinking.mode === 'always' || options.thinking)
+  // The levels this model takes; the row shows the one it answers with, which may differ from the chat's choice.
+  const efforts = effortLevels
+    .filter((level) => thinking.efforts.includes(level))
+    .map((level) => ({ value: level, label: effortLabels[level] }))
+  const effort = effortFor(thinking.efforts, options.effort)
+  const thinks = thinking.mode === 'always' || options.thinking
 
   function change(next: ChatOptions): void {
     set(next).then(
@@ -57,77 +109,44 @@ export function AnswerOptions({
   }
 
   return (
-    <Popover>
-      <Hint label="Answer options">
-        <PopoverTrigger
-          aria-label={changed ? 'Answer options (changed)' : 'Answer options'}
-          aria-haspopup="dialog"
-          className="relative flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
-        >
-          <Settings2 aria-hidden className="size-4" />
-          {changed && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-brand" />}
-        </PopoverTrigger>
-      </Hint>
-      <PopoverContent side="top" align="end" aria-label="Answer options" className="w-[300px] gap-3">
-        {thinking.mode === 'toggle' && (
-          <div className="flex items-center justify-between gap-3">
-            <Label htmlFor={ids.thinking} className="text-[13px]">
-              Thinking
-            </Label>
-            <Switch
-              id={ids.thinking}
-              checked={options.thinking}
-              onCheckedChange={(checked) => change({ ...options, thinking: checked })}
-            />
-          </div>
-        )}
-        {thinking.mode === 'always' && (
-          <p className="text-[12.5px] text-muted-foreground">This model always thinks first</p>
-        )}
-        {showEffort && (
-          <div className="flex items-center justify-between gap-3">
-            <span id={ids.effort} className="text-[13px] font-medium">
-              Effort
-            </span>
-            <SegmentedControl
-              labelledBy={ids.effort}
-              value={options.effort}
-              options={efforts}
-              onChange={(effort) => change({ ...options, effort })}
-            />
-          </div>
-        )}
-        <div className="flex flex-col gap-1.5">
-          <span id={ids.preset} className="text-[13px] font-medium">
-            Response style
-          </span>
-          <SegmentedControl
-            labelledBy={ids.preset}
-            value={options.preset}
-            options={presets}
-            onChange={(preset) => change({ ...options, preset })}
-          />
-          <p id={ids.presetHint} className="text-xs text-muted-foreground">
-            {presetHints[options.preset]}
-          </p>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={ids.text} className="text-[13px]">
-            Instructions for this chat
+    <>
+      {thinking.mode === 'toggle' && (
+        <div className={row}>
+          <Label htmlFor={thinkingId} className={`block text-[13px] font-normal ${trim}`}>
+            Thinking
           </Label>
-          <InstructionsField
-            id={ids.text}
-            value={options.instructions}
-            onCommit={(instructions) => change({ ...options, instructions })}
+          <Switch
+            id={thinkingId}
+            checked={options.thinking}
+            onCheckedChange={(checked) => change({ ...options, thinking: checked })}
           />
         </div>
-        {failed && (
-          <p role="alert" className="text-xs text-destructive">
-            {"Couldn't save. Try again."}
-          </p>
-        )}
-        {answering && <p className="text-xs text-muted-foreground">Applies from your next message</p>}
-      </PopoverContent>
-    </Popover>
+      )}
+      {thinking.mode === 'always' && (
+        <div className={row}>
+          <span className={trim}>Thinking</span>
+          <span className={`text-muted-foreground ${trim}`}>Always</span>
+        </div>
+      )}
+      {thinks && effort !== null && (
+        <ChoiceRow
+          label="Effort"
+          value={effort}
+          choices={efforts}
+          onChange={(next) => change({ ...options, effort: next })}
+        />
+      )}
+      <ChoiceRow
+        label="Style"
+        value={options.preset}
+        choices={presets}
+        onChange={(preset) => change({ ...options, preset })}
+      />
+      {failed && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {"Couldn't save. Try again."}
+        </p>
+      )}
+    </>
   )
 }

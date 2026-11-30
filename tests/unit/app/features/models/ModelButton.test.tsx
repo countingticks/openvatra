@@ -165,7 +165,7 @@ describe('model button', () => {
       expect(within(popover).queryByRole('button', { name })).toBeNull()
   })
 
-  it("sets a saved chat's model through core and closes, or shows why it could not", async () => {
+  it("sets a saved chat's model through core and stays open, or shows why it could not", async () => {
     function Saved(): React.JSX.Element {
       const [update] = useUpdateChatMutation()
       return (
@@ -194,9 +194,8 @@ describe('model button', () => {
     }))
     fireEvent.click(within(popover).getByRole('option', { name: 'Gemma' }))
 
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Models service' })).not.toBeInTheDocument()
-    )
+    await waitFor(() => expect(within(popover).queryByRole('alert')).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'Models service' })).toBeInTheDocument()
     expect(coreWrites(coreHttp)).toContainEqual({
       method: 'PATCH',
       path: '/api/chats/c1',
@@ -218,5 +217,19 @@ describe('model button', () => {
 
     core.emitState({ status: 'problem', reason: 'boom' })
     await waitFor(() => expect(popover).not.toHaveTextContent('No chat models found.'))
+  })
+
+  it('renders extra options under the list', async () => {
+    renderWithStore(
+      <ModelButton model="Qwen3-8B" onPick={async () => {}} options={<p>Extra row</p>} />,
+      {},
+      { coreState: ready, models: [qwen] }
+    )
+    const popover = await openPopover()
+
+    const list = within(popover).getByRole('listbox', { name: 'Models' })
+    const extra = within(popover).getByText('Extra row')
+    expect(list.compareDocumentPosition(extra) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button()).toHaveAccessibleName('Model: Qwen3-8B, not loaded. Change model')
   })
 })
