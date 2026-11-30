@@ -699,7 +699,7 @@ func TestUpdateWithBadOptionsAppendsNothing(t *testing.T) {
 	good := event.DefaultChatOptions()
 	for name, mutate := range map[string]func(*event.ChatOptions){
 		"instructions too long": func(o *event.ChatOptions) { o.Instructions = strings.Repeat("x", 4001) },
-		"effort max":            func(o *event.ChatOptions) { o.Effort = "max" },
+		"effort extreme":        func(o *event.ChatOptions) { o.Effort = "extreme" },
 		"preset wild":           func(o *event.ChatOptions) { o.Preset = "wild" },
 	} {
 		o := good
@@ -741,7 +741,7 @@ func TestNewChatSentWithOptionsStartsWithThemAndRemembersThem(t *testing.T) {
 		t.Errorf("lastOptions = %+v", last)
 	}
 
-	bad := event.ChatOptions{Effort: "max", Preset: "default"}
+	bad := event.ChatOptions{Effort: "extreme", Preset: "default"}
 	before := f.logLen()
 	if _, err := f.svc.Send(bg, SendInput{RequestID: "r2", Text: "x", Options: &bad}); !errors.Is(err, ErrBadOptions) {
 		t.Errorf("Send(bad options) = %v, want ErrBadOptions", err)

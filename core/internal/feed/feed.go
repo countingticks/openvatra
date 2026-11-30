@@ -44,7 +44,7 @@ type Model struct {
 	Tags  []string `json:"tags" doc:"Code, Vision, MoE, Embeddings, in that order"`
 	// Memory is what the loaded model takes.
 	Memory   *Memory          `json:"memory" doc:"null unless the model is ready; measured, else the fit estimate"`
-	Thinking *models.Thinking `json:"thinking,omitempty" doc:"chat models only: whether the chat template thinks first and takes a reasoning effort"`
+	Thinking *models.Thinking `json:"thinking,omitempty" doc:"chat models only: whether the chat template thinks first and the reasoning efforts it takes"`
 }
 
 // Memory is the video and system memory a loaded model takes.
@@ -120,6 +120,9 @@ func State(res provider.Resident, list func() ([]models.Model, error), choose fu
 			t := m.Thinking
 			if t.Mode == "" {
 				t.Mode = models.ThinkingNone // hand-built models; Discover always sets a mode
+			}
+			if t.Efforts == nil {
+				t.Efforts = []string{} // [] rather than null
 			}
 			thinking = &t
 		}

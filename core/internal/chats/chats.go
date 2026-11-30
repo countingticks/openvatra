@@ -33,7 +33,7 @@ type Settings struct {
 // LastOptions is the part of a chat's options a new chat starts from; instructions stay with their chat.
 type LastOptions struct {
 	Thinking bool   `json:"thinking"`
-	Effort   string `json:"effort" enum:"low,medium,high"`
+	Effort   string `json:"effort" enum:"low,medium,high,xhigh,max"`
 	Preset   string `json:"preset" enum:"default,precise,creative"`
 }
 
@@ -45,13 +45,13 @@ func (s Settings) Validate() error {
 		return errors.New("instructions must be at most 4,000 characters")
 	}
 	if l := s.LastOptions; l != nil && !validEffortPreset(l.Effort, l.Preset) {
-		return errors.New("lastOptions: effort must be low, medium or high; preset default, precise or creative")
+		return errors.New("lastOptions: effort must be low, medium, high, xhigh or max; preset default, precise or creative")
 	}
 	return nil
 }
 
 func validEffortPreset(effort, preset string) bool {
-	return slices.Contains([]string{"low", "medium", "high"}, effort) &&
+	return slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort) &&
 		slices.Contains([]string{"default", "precise", "creative"}, preset)
 }
 

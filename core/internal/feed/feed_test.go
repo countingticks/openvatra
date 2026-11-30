@@ -103,7 +103,7 @@ func TestStateMergesRouterWithDiscoveredModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := json.Marshal(body)
-	want := `{"models":[{"id":"a","state":"stopped","busy":false,"sizeBytes":10,"kind":"embedding","context":null,"moe":false,"name":"","quant":null,"tags":[],"memory":null},{"id":"b","state":"ready","busy":true,"sizeBytes":20,"projector":"mmproj-b.gguf","kind":"chat","context":null,"moe":false,"name":"","quant":null,"tags":[],"memory":null,"thinking":{"mode":"toggle","effort":false}},{"id":"c","state":"stopped","busy":false,"sizeBytes":5,"kind":"unreadable","error":"not a GGUF file","context":null,"moe":false,"name":"","quant":null,"tags":[],"memory":null}]}`
+	want := `{"models":[{"id":"a","state":"stopped","busy":false,"sizeBytes":10,"kind":"embedding","context":null,"moe":false,"name":"","quant":null,"tags":[],"memory":null},{"id":"b","state":"ready","busy":true,"sizeBytes":20,"projector":"mmproj-b.gguf","kind":"chat","context":null,"moe":false,"name":"","quant":null,"tags":[],"memory":null,"thinking":{"mode":"toggle","efforts":[]}},{"id":"c","state":"stopped","busy":false,"sizeBytes":5,"kind":"unreadable","error":"not a GGUF file","context":null,"moe":false,"name":"","quant":null,"tags":[],"memory":null}]}`
 	if strings.TrimSpace(string(got)) != want {
 		t.Fatalf("body = %s\nwant   %s", got, want)
 	}

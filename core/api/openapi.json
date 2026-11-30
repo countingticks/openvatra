@@ -274,7 +274,9 @@
             "enum": [
               "low",
               "medium",
-              "high"
+              "high",
+              "xhigh",
+              "max"
             ],
             "type": "string"
           },
@@ -1114,7 +1116,9 @@
             "enum": [
               "low",
               "medium",
-              "high"
+              "high",
+              "xhigh",
+              "max"
             ],
             "type": "string"
           },
@@ -1573,7 +1577,7 @@
             "type": "array"
           },
           "thinking": {
-            "description": "chat models only: whether the chat template thinks first and takes a reasoning effort",
+            "description": "chat models only: whether the chat template thinks first and the reasoning efforts it takes",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Thinking"
@@ -2397,8 +2401,12 @@
       },
       "Thinking": {
         "properties": {
-          "effort": {
-            "type": "boolean"
+          "efforts": {
+            "description": "the reasoning efforts the template takes, lowest first, from low, medium, high, xhigh and max; empty when it takes none",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "mode": {
             "enum": [
@@ -2411,7 +2419,7 @@
         },
         "required": [
           "mode",
-          "effort"
+          "efforts"
         ],
         "type": "object"
       },

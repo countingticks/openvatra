@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -107,7 +108,7 @@ func TestModelsReportsListContextsAndStartsNothing(t *testing.T) {
 func TestModelLooksUpWithoutLoading(t *testing.T) {
 	p, _, ev := newFleet(t, map[string]int{"qwen": 8192})
 	m, err := p.Model(context.Background(), "qwen")
-	if err != nil || m != (provider.Model{ID: "qwen", Kind: provider.ModelChat, Context: 8192}) {
+	if err != nil || !reflect.DeepEqual(m, provider.Model{ID: "qwen", Kind: provider.ModelChat, Context: 8192}) {
 		t.Fatalf("Model = %+v, %v", m, err)
 	}
 	if _, err := p.Model(context.Background(), "missing"); !errors.Is(err, provider.ErrUnknownModel) {

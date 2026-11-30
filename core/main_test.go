@@ -922,14 +922,14 @@ func TestToProviderModels(t *testing.T) {
 	t.Run("a chat model with a projector has Vision", func(t *testing.T) {
 		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds))
 		// Nothing is known about the hardware, so the chat model loads at fit's default.
-		if len(got) != 2 || got[0] != (provider.Model{ID: "qwen", Kind: provider.ModelChat, Vision: true, Context: fit.DefaultContext}) {
+		if len(got) != 2 || !reflect.DeepEqual(got[0], provider.Model{ID: "qwen", Kind: provider.ModelChat, Vision: true, Context: fit.DefaultContext}) {
 			t.Fatalf("models = %+v", got)
 		}
 	})
 	t.Run("a chat model carries its thinking caps", func(t *testing.T) {
-		withThinking := []models.Model{{ID: "gpt", Kind: models.KindChat, Thinking: models.Thinking{Mode: models.ThinkingAlways, Effort: true}}}
+		withThinking := []models.Model{{ID: "gpt", Kind: models.KindChat, Thinking: models.Thinking{Mode: models.ThinkingAlways, Efforts: []string{"low", "medium", "xhigh"}}}}
 		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), withThinking, hw.Report{}, plain(unknownNeeds))
-		if len(got) != 1 || got[0].Thinking != (provider.Thinking{Mode: provider.ThinkingAlways, Effort: true}) {
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Thinking, provider.Thinking{Mode: provider.ThinkingAlways, Efforts: []string{"low", "medium", "xhigh"}}) {
 			t.Fatalf("models = %+v", got)
 		}
 	})
@@ -941,7 +941,7 @@ func TestToProviderModels(t *testing.T) {
 	})
 	t.Run("unreadable models are left out and embedding models have no Vision", func(t *testing.T) {
 		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds))
-		if len(got) != 2 || got[1] != (provider.Model{ID: "embed", Kind: provider.ModelEmbedding}) {
+		if len(got) != 2 || !reflect.DeepEqual(got[1], provider.Model{ID: "embed", Kind: provider.ModelEmbedding}) {
 			t.Fatalf("models = %+v", got)
 		}
 	})

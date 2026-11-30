@@ -1972,8 +1972,10 @@ func ptr(v float64) *float64 { return &v }
 
 func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 	toggle := provider.Thinking{Mode: provider.ThinkingToggle}
-	toggleEffort := provider.Thinking{Mode: provider.ThinkingToggle, Effort: true}
-	always := provider.Thinking{Mode: provider.ThinkingAlways, Effort: true}
+	lmh := []string{"low", "medium", "high"}
+	toggleEffort := provider.Thinking{Mode: provider.ThinkingToggle, Efforts: lmh}
+	always := provider.Thinking{Mode: provider.ThinkingAlways, Efforts: lmh}
+	bonsai := provider.Thinking{Mode: provider.ThinkingAlways, Efforts: []string{"low", "medium", "xhigh"}}
 	opts := func(thinking bool, effort, preset string) event.ChatOptions {
 		return event.ChatOptions{Thinking: thinking, Effort: effort, Preset: preset}
 	}
@@ -1988,6 +1990,9 @@ func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 		{"toggle with effort, thinking on", toggleEffort, opts(true, "high", "default"), provider.Request{Effort: "high"}},
 		{"toggle with effort, thinking off", toggleEffort, opts(false, "high", "default"), provider.Request{NoThinking: true}},
 		{"always, thinking off is ignored", always, opts(false, "low", "default"), provider.Request{Effort: "low"}},
+		{"an effort the model lacks goes to the nearest, up on a tie", bonsai, opts(true, "high", "default"),
+			provider.Request{Effort: "xhigh"}},
+		{"above the model's top level", always, opts(true, "max", "default"), provider.Request{Effort: "high"}},
 		{"no thinking, defaults", provider.Thinking{}, event.DefaultChatOptions(), provider.Request{}},
 		{"creative", provider.Thinking{}, opts(true, "medium", "creative"),
 			provider.Request{Sampling: provider.Sampling{Temperature: ptr(1.0), TopP: ptr(0.95)}}},

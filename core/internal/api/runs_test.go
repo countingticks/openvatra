@@ -652,7 +652,7 @@ func TestChatOptionsOverPatchAndStart(t *testing.T) {
 		t.Errorf("a list item has options: %v", raw.Chats[0])
 	}
 
-	wantErrorCode(t, f.call(http.MethodPatch, "/api/chats/"+ref.ChatID, `{"options":{"thinking":true,"effort":"max","preset":"default","instructions":""}}`),
+	wantErrorCode(t, f.call(http.MethodPatch, "/api/chats/"+ref.ChatID, `{"options":{"thinking":true,"effort":"extreme","preset":"default","instructions":""}}`),
 		400, "invalid_request") // the schema's enum answers before the service does
 	wantErrorCode(t, f.call(http.MethodPatch, "/api/chats/"+ref.ChatID,
 		`{"options":{"thinking":true,"effort":"low","preset":"default","instructions":"`+strings.Repeat("x", 4001)+`"}}`),

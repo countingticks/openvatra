@@ -357,7 +357,7 @@ func (g *ggufReader) readTable(count uint64, h *header) error {
 // general.architecture.
 func parseHeader(r io.Reader, requireArch bool) (header, error) {
 	g := &ggufReader{r: bufio.NewReaderSize(r, 1<<16)}
-	h := header{pooling: map[string]int64{}, ints: map[string]int64{}, thinking: Thinking{Mode: ThinkingNone}}
+	h := header{pooling: map[string]int64{}, ints: map[string]int64{}, thinking: Thinking{Mode: ThinkingNone, Efforts: []string{}}}
 
 	var magic [4]byte
 	if err := g.read(magic[:]); err != nil || string(magic[:]) != "GGUF" {
@@ -676,18 +676,41 @@ const (
 
 // Thinking is what a chat template says about reasoning.
 type Thinking struct {
-	Mode   string `json:"mode" enum:"none,always,toggle"`
-	Effort bool   `json:"effort"`
+	Mode string `json:"mode" enum:"none,always,toggle"`
+	// Efforts are the reasoning efforts the template takes, lowest first; empty when it takes none.
+	Efforts []string `json:"efforts" doc:"the reasoning efforts the template takes, lowest first, from low, medium, high, xhigh and max; empty when it takes none"`
 }
 
-// thinkingOf reads the two facts off a chat template with plain substring checks.
+// EffortLevels are the reasoning efforts a template may name, lowest first.
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// thinkingOf reads the facts off a chat template with plain substring checks.
 func thinkingOf(template string) Thinking {
-	t := Thinking{Mode: ThinkingNone, Effort: strings.Contains(template, "reasoning_effort")}
+	t := Thinking{Mode: ThinkingNone, Efforts: []string{}}
+	if strings.Contains(template, "reasoning_effort") {
+		t.Efforts = effortsOf(template)
+	}
 	switch {
 	case strings.Contains(template, "enable_thinking"):
 		t.Mode = ThinkingToggle
-	case strings.Contains(template, "<think>"), strings.Contains(template, "reasoning_content"), t.Effort:
+	case strings.Contains(template, "<think>"), strings.Contains(template, "reasoning_content"), len(t.Efforts) > 0:
 		t.Mode = ThinkingAlways
 	}
 	return t
+}
+
+// effortsOf is the levels a template that reads reasoning_effort names as quoted strings. A template that checks the
+// value lists the ones it accepts (and raises on any other); one that names fewer than two only passes the value
+// through, or sets a default, so it gets low, medium and high, the set gpt-oss was trained on.
+func effortsOf(template string) []string {
+	var named []string
+	for _, level := range EffortLevels {
+		if strings.Contains(template, "'"+level+"'") || strings.Contains(template, `"`+level+`"`) {
+			named = append(named, level)
+		}
+	}
+	if len(named) < 2 {
+		return []string{"low", "medium", "high"}
+	}
+	return named
 }

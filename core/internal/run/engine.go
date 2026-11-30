@@ -824,13 +824,13 @@ func presetSampling(preset string) provider.Sampling {
 }
 
 // applyOptions sets what the chat's options decide on an answer request: whether the model thinks (only a model that
-// can switch it off is asked to), how hard (only a model that takes an effort, and only while it thinks) and how it
-// samples.
+// can switch it off is asked to), how hard (only a model that takes an effort, only while it thinks, and at a level
+// the model takes) and how it samples.
 func applyOptions(req *provider.Request, o event.ChatOptions, t provider.Thinking) {
 	req.NoThinking = !o.Thinking && t.Mode == provider.ThinkingToggle
 	req.Effort = ""
-	if t.Effort && !req.NoThinking {
-		req.Effort = o.Effort
+	if !req.NoThinking {
+		req.Effort = t.EffortFor(o.Effort)
 	}
 	req.Sampling = presetSampling(o.Preset)
 }

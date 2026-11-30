@@ -75,7 +75,7 @@ var errorTable = []mapped{
 	{run.ErrChatBusy, http.StatusConflict, "chat_busy", "the chat is answering; stop it first"},
 	{run.ErrNotInterrupted, http.StatusConflict, "run_not_interrupted", "only a run a restart cut off can be resumed"},
 	{chats.ErrBadOptions, http.StatusBadRequest, "bad_request",
-		"options: effort low, medium or high; preset default, precise or creative; instructions at most 4,000 characters"},
+		"options: effort low, medium, high, xhigh or max; preset default, precise or creative; instructions at most 4,000 characters"},
 	{chats.ErrNoChatModel, http.StatusConflict, "no_chat_model", "no chat model is installed"},
 	{store.ErrReadOnly, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},
 	{event.ErrUnavailable, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},

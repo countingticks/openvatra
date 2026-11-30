@@ -80,9 +80,11 @@ async function pick(dialog: HTMLElement, row: string, item: RegExp | string): Pr
   fireEvent.click(await screen.findByRole('menuitemradio', { name: item }))
 }
 
+const lmh = ['low', 'medium', 'high']
+
 describe('AnswerOptions', () => {
   it('turns Thinking off for a toggle model with the full set', async () => {
-    const { coreHttp } = show({ thinking: { mode: 'toggle', effort: false }, options: defaults })
+    const { coreHttp } = show({ thinking: { mode: 'toggle', efforts: [] }, options: defaults })
     const dialog = await open()
 
     const toggle = await within(dialog).findByRole('switch', { name: 'Thinking' })
@@ -93,7 +95,7 @@ describe('AnswerOptions', () => {
   })
 
   it('shows an always-thinking model as Always, without a switch', async () => {
-    show({ thinking: { mode: 'always', effort: false } })
+    show({ thinking: { mode: 'always', efforts: [] } })
     const dialog = await open()
 
     expect(await within(dialog).findByText('Always')).toBeInTheDocument()
@@ -101,7 +103,7 @@ describe('AnswerOptions', () => {
   })
 
   it.each([
-    ['a model without thinking', { thinking: { mode: 'none', effort: false } as Thinking }],
+    ['a model without thinking', { thinking: { mode: 'none', efforts: [] } as Thinking }],
     ['an unknown model', { model: 'gone' }]
   ])('shows no Thinking row and no Effort for %s', async (_name, setup: Setup) => {
     show(setup)
@@ -123,7 +125,7 @@ describe('AnswerOptions', () => {
 
   it('shows Effort for a model that has it and patches a pick, keeping the instructions', async () => {
     const options = { ...defaults, instructions: 'Be brief' }
-    const { coreHttp } = show({ thinking: { mode: 'toggle', effort: true }, options })
+    const { coreHttp } = show({ thinking: { mode: 'toggle', efforts: lmh }, options })
     const dialog = await open()
 
     expect(await within(dialog).findByRole('button', { name: 'Effort: Medium' })).toBeInTheDocument()
@@ -133,15 +135,30 @@ describe('AnswerOptions', () => {
   })
 
   it('shows the picked effort on its row', async () => {
-    show({ thinking: { mode: 'toggle', effort: true }, options: { ...defaults, effort: 'high' } })
+    show({ thinking: { mode: 'toggle', efforts: lmh }, options: { ...defaults, effort: 'high' } })
     const dialog = await open()
 
     expect(await within(dialog).findByRole('button', { name: 'Effort: High' })).toHaveTextContent('High')
   })
 
+  it("lists only the model's levels and shows the one it answers with", async () => {
+    const { coreHttp } = show({
+      thinking: { mode: 'always', efforts: ['low', 'medium', 'xhigh'] },
+      options: { ...defaults, effort: 'high' }
+    })
+    const dialog = await open()
+
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Effort: Extra high' }))
+    const levels = await screen.findAllByRole('menuitemradio')
+    expect(levels.map((level) => level.textContent)).toEqual(['Low', 'Medium', 'Extra high'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Medium' }))
+
+    await waitFor(() => expect(patches(coreHttp)).toEqual([{ options: { ...defaults, effort: 'medium' } }]))
+  })
+
   it('hides Effort while Thinking is off', async () => {
     show({
-      thinking: { mode: 'toggle', effort: true },
+      thinking: { mode: 'toggle', efforts: lmh },
       options: { ...defaults, thinking: false }
     })
     const dialog = await open()

@@ -11,13 +11,16 @@ import {
 } from '@app/ui/dropdown-menu'
 import { Label } from '@app/ui/label'
 import { Switch } from '@app/ui/switch'
+import { effortFor, effortLevels } from './chatOptions'
 import { useChatOptions } from './useChatOptions'
 
-const efforts = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' }
-] as const
+const effortLabels: Record<ChatOptions['effort'], string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max'
+}
 
 const presets = [
   { value: 'default', label: 'Default', hint: "The model's own settings" },
@@ -89,9 +92,14 @@ export function AnswerOptions({
   const [failed, setFailed] = useState(false)
   const thinking = useModels().find((entry) => entry.id === model)?.thinking ?? {
     mode: 'none',
-    effort: false
+    efforts: []
   }
-  const showEffort = thinking.effort && (thinking.mode === 'always' || options.thinking)
+  // The levels this model takes; the row shows the one it answers with, which may differ from the chat's choice.
+  const efforts = effortLevels
+    .filter((level) => thinking.efforts.includes(level))
+    .map((level) => ({ value: level, label: effortLabels[level] }))
+  const effort = effortFor(thinking.efforts, options.effort)
+  const thinks = thinking.mode === 'always' || options.thinking
 
   function change(next: ChatOptions): void {
     set(next).then(
@@ -120,12 +128,12 @@ export function AnswerOptions({
           <span className={`text-muted-foreground ${trim}`}>Always</span>
         </div>
       )}
-      {showEffort && (
+      {thinks && effort !== null && (
         <ChoiceRow
           label="Effort"
-          value={options.effort}
+          value={effort}
           choices={efforts}
-          onChange={(effort) => change({ ...options, effort })}
+          onChange={(next) => change({ ...options, effort: next })}
         />
       )}
       <ChoiceRow
