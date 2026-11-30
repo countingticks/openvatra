@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { RunSnapshot } from '@app/core/generated'
 import { useAppSelector } from '@app/store/hooks'
 import { AnswerBlock } from './AnswerBlock'
+import { PromptProgress } from './PromptProgress'
 import { thoughtLabel } from './answerText'
 import { selectSched } from './liveSlice'
 import { waitingLine } from './runView'
@@ -30,7 +31,8 @@ export function LiveEntry({
 
   if (live === undefined || (live.text === '' && live.reasoning === '')) {
     const line = waitingLine({ activeRun, live, sched, model, modelLoading })
-    return line === null ? null : <p className="text-sm text-muted-foreground">{line}</p>
+    if (line !== null) return <p className="text-sm text-muted-foreground">{line}</p>
+    return live?.progress ? <PromptProgress progress={live.progress} /> : null
   }
   return (
     <AnswerBlock

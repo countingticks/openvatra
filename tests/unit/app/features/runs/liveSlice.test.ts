@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { coreEvent } from '@app/core/events'
 import type { Event } from '@app/core/generated'
 import { liveSlice, type LiveState } from '@app/features/runs/liveSlice'
@@ -28,6 +28,41 @@ describe('liveSlice', () => {
     ])
 
     expect(state.runs.r1).toMatchObject({ text: 'Hello!', reasoning: 'hmm', n: 6 })
+  })
+
+  it("prompt.progress sets the entry's progress and keeps its first time", () => {
+    const progress = (processed: number): Event =>
+      event('prompt.progress', { chatId: 'c1', processed, total: 2000 })
+    let state = liveSlice.getInitialState()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(1000)
+      state = liveSlice.reducer(state, coreEvent(progress(100)))
+      vi.setSystemTime(2500)
+      state = liveSlice.reducer(state, coreEvent(progress(900)))
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(state.runs.r1).toMatchObject({ n: 0, progress: { processed: 900, total: 2000, since: 1000 } })
+  })
+
+  it('a delta after progress still appends at n 1', () => {
+    const state = fold([
+      event('prompt.progress', { chatId: 'c1', processed: 1, total: 2000 }),
+      delta('Hi', 1)
+    ])
+
+    expect(state.runs.r1).toMatchObject({ text: 'Hi', n: 1 })
+  })
+
+  it('a partial drops the progress', () => {
+    const state = fold([
+      event('prompt.progress', { chatId: 'c1', processed: 1, total: 2000 }),
+      event('message.partial', { text: 'Hello', reasoning: '', n: 1 })
+    ])
+
+    expect(state.runs.r1.progress).toBeUndefined()
   })
 
   it('ignores a partial older than the entry', () => {

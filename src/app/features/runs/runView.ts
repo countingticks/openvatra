@@ -50,6 +50,8 @@ export interface LiveAnswer {
   reasoning: string
   n: number
   reasoningAt: number | null
+  /** Prompt reading, from prompt.progress; `since` is Date.now() at the run's first one. */
+  progress?: { processed: number; total: number; since: number }
 }
 
 export type AnswerState = 'idle' | 'thinking' | 'streaming'
