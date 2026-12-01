@@ -7,10 +7,13 @@ import { Markdown } from '@app/ui/Markdown'
 /** Where earlier messages were summarised, with what it saved; opens to the summary the model reads instead. */
 export function SummaryLine({
   text,
+  focus,
   tokensBefore,
   tokensAfter
 }: {
   text: string
+  /** What the summary was asked to focus on. */
+  focus: string | null
   tokensBefore: number | null
   tokensAfter: number | null
 }): React.JSX.Element {
@@ -38,6 +41,7 @@ export function SummaryLine({
       </div>
       {open && (
         <div id={id} className="mt-3 border-l-2 pl-3 text-sm text-muted-foreground">
+          {focus !== null && <p className="mb-2 text-xs">{`Focus: ${focus}`}</p>}
           <Markdown text={text} />
         </div>
       )}

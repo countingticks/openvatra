@@ -447,6 +447,25 @@ describe('Transcript', () => {
     expect(screen.queryByText('gist')).toBeNull()
   })
 
+  it('shows the focus above the summary text when the line is opened', () => {
+    show(transcript([summary(1, { text: 'The **gist**', focus: 'dates' }), input(2, 'Hi')]))
+    expect(screen.queryByText('Focus: dates')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Earlier messages summarised/ }))
+
+    const focus = screen.getByText('Focus: dates')
+    expect(focus.compareDocumentPosition(screen.getByText('gist'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it('shows no focus line for a summary without a focus', () => {
+    show(transcript([summary(1, { text: 'The **gist**' }), input(2, 'Hi')]))
+
+    fireEvent.click(screen.getByRole('button', { name: /Earlier messages summarised/ }))
+
+    expect(screen.getByText('gist')).toBeInTheDocument()
+    expect(screen.queryByText(/Focus:/)).toBeNull()
+  })
+
   it('reads just "Earlier messages summarised" for a summary without token numbers', () => {
     show(transcript([summary(1), input(2, 'Hi')]))
 

@@ -169,7 +169,12 @@ export function Transcript({
         )
       case 'summary':
         return (
-          <SummaryLine text={entry.text} tokensBefore={entry.tokensBefore} tokensAfter={entry.tokensAfter} />
+          <SummaryLine
+            text={entry.text}
+            focus={entry.focus}
+            tokensBefore={entry.tokensBefore}
+            tokensAfter={entry.tokensAfter}
+          />
         )
       case 'summarising':
         return (
