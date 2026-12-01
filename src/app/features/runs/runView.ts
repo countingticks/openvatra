@@ -155,12 +155,16 @@ export function runView(transcript: Transcript): RunView {
     else byRun.set(item.runId, [item])
   }
   const runs = new Map(transcript.runs.map((run) => [run.id, run]))
-  // A compact run may have no item yet (still summarising) or ever (failed): it shows from its snapshot.
+  const groups = [...byRun]
+  // A compact run may have no item yet (still summarising) or ever (failed): it shows from its snapshot, in
+  // transcript order: before the first run whose items come after the run was queued.
   for (const run of transcript.runs) {
     const shows = run.id === activeRun?.id || run.state === 'failed'
-    if (run.action === 'compact' && shows && !byRun.has(run.id)) byRun.set(run.id, [])
+    if (run.action !== 'compact' || !shows || byRun.has(run.id)) continue
+    const at = groups.findIndex(([, items]) => Math.min(...items.map((item) => item.seq)) > run.seq)
+    groups.splice(at < 0 ? groups.length : at, 0, [run.id, []])
   }
-  const entries = [...byRun].flatMap(([runId, items]) => runEntries(runId, items, activeRun, runs.get(runId)))
+  const entries = groups.flatMap(([runId, items]) => runEntries(runId, items, activeRun, runs.get(runId)))
   return { seq: transcript.seq, entries, activeRun }
 }
 

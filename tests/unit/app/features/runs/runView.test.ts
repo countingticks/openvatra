@@ -585,6 +585,27 @@ describe('compact runs', () => {
     expect(runView(transcript).entries.at(-1)).toMatchObject({ kind: 'notice', notice: 'failed', compact })
   })
 
+  it('a failed compact run without items stays before the later ask run', () => {
+    const failed = run({
+      id: 'r1',
+      seq: 1,
+      state: 'failed',
+      action: 'compact',
+      error: { code: 'backend_failed', message: 'x' }
+    })
+    const ask = run({ id: 'r2', seq: 2, state: 'done' })
+    const transcript: Transcript = {
+      ...base(),
+      items: [
+        { kind: 'input', seq: 3, runId: 'r2', time: 0, text: 'again' },
+        { kind: 'answer', seq: 4, runId: 'r2', time: 0, parts: [{ kind: 'text', text: 'a' }] }
+      ],
+      runs: [failed, ask]
+    }
+
+    expect(shown(runView(transcript).entries)).toEqual(['failed backend_failed', 'input ag', 'answer a'])
+  })
+
   const inputs = (n: number, from = 1): Transcript['items'] =>
     Array.from({ length: n }, (_, i) => ({
       kind: 'input' as const,
