@@ -77,6 +77,7 @@ describe('findMatches', () => {
         runId: 'r1',
         seq: 3,
         text: 'zebra',
+        focus: null,
         tokensBefore: null,
         tokensAfter: null,
         firstKeptSeq: null

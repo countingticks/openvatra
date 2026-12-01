@@ -75,6 +75,13 @@ const summary = (seq: number, overrides: Partial<TranscriptItem> = {}): Transcri
   ...overrides
 })
 
+const request = (
+  seq: number,
+  compactState: 'pending' | 'done' | 'failed' | 'skipped',
+  runId = 'r1',
+  overrides: Partial<TranscriptItem> = {}
+): TranscriptItem => ({ kind: 'compact', seq, runId, time: 0, compactState, ...overrides })
+
 const frame = (type: string, data: object, stream = 'run:r1'): Event =>
   ({ type, stream, v: 1, time: 0, data }) as Event
 
@@ -440,6 +447,25 @@ describe('Transcript', () => {
     expect(screen.queryByText('gist')).toBeNull()
   })
 
+  it('shows the focus above the summary text when the line is opened', () => {
+    show(transcript([summary(1, { text: 'The **gist**', focus: 'dates' }), input(2, 'Hi')]))
+    expect(screen.queryByText('Focus: dates')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Earlier messages summarised/ }))
+
+    const focus = screen.getByText('Focus: dates')
+    expect(focus.compareDocumentPosition(screen.getByText('gist'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it('shows no focus line for a summary without a focus', () => {
+    show(transcript([summary(1, { text: 'The **gist**' }), input(2, 'Hi')]))
+
+    fireEvent.click(screen.getByRole('button', { name: /Earlier messages summarised/ }))
+
+    expect(screen.getByText('gist')).toBeInTheDocument()
+    expect(screen.queryByText(/Focus:/)).toBeNull()
+  })
+
   it('reads just "Earlier messages summarised" for a summary without token numbers', () => {
     show(transcript([summary(1), input(2, 'Hi')]))
 
@@ -447,8 +473,10 @@ describe('Transcript', () => {
   })
 
   it('says "Summarising earlier messages…" while a compact run has no summary', () => {
-    const compacting = run({ state: 'running', action: 'compact' })
-    show(transcript([input(1, 'Hi'), answer(2)], [run({ id: 'r0' }), compacting], compacting))
+    const compacting = run({ id: 'r2', state: 'running', action: 'compact' })
+    show(
+      transcript([input(1, 'Hi'), answer(2), request(3, 'pending', 'r2')], [run(), compacting], compacting)
+    )
 
     expect(screen.getByText('Summarising earlier messages…')).toBeInTheDocument()
   })
@@ -460,16 +488,12 @@ describe('Transcript', () => {
     expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument()
   })
 
-  it('shows a failed compact run without Retry, and the answer before it keeps Regenerate', () => {
-    const failed = run({
-      id: 'r2',
-      action: 'compact',
-      state: 'failed',
-      error: { code: 'backend_failed', message: 'The summary failed.' }
-    })
-    show(transcript([input(1, 'Hi'), answer(2)], [run(), failed]))
+  it('shows a failed compact request without Retry, and the answer before it keeps Regenerate', () => {
+    const error = { code: 'summary_failed', message: "The earlier messages couldn't be summarised." }
+    const failed = run({ id: 'r2', action: 'compact', state: 'failed', error })
+    show(transcript([input(1, 'Hi'), answer(2), request(3, 'failed', 'r2', { error })], [run(), failed]))
 
-    expect(screen.getByText('The summary failed.')).toBeInTheDocument()
+    expect(screen.getByText("The earlier messages couldn't be summarised.")).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument()
   })

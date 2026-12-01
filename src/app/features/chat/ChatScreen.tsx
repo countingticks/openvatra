@@ -36,7 +36,7 @@ import { AnswerOptions } from './AnswerOptions'
 import { BranchedFrom } from './BranchedFrom'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
-import { compactReason, compactState } from './compactState'
+import { compactDescription, compactReason, compactState } from './compactState'
 import { ContextPopover } from './ContextPopover'
 import { withLive } from './contextRows'
 import { useAnnouncer } from './useAnnouncer'
@@ -213,9 +213,9 @@ function ChatView(): React.JSX.Element {
     }
   }
 
-  function compact(): void {
+  function compact(focus: string): void {
     if (chatId === undefined) return
-    compactChat({ id: chatId, body: {} })
+    compactChat({ id: chatId, body: focus === '' ? {} : { focus } })
       .unwrap()
       .catch((error: unknown) => console.error('Could not compact the chat', error))
   }
@@ -242,7 +242,7 @@ function ChatView(): React.JSX.Element {
         group: 'actions',
         label: 'Compact now',
         disabled: compactReason(compactState(view)),
-        run: () => compact()
+        run: () => compact('')
       })
     }
   }
@@ -383,9 +383,12 @@ function ChatView(): React.JSX.Element {
                   ? [
                       {
                         name: 'compact',
-                        description: 'Summarise earlier messages to free context',
+                        description: compactDescription(compactState(view)),
+                        hint: '[focus]',
                         disabled: compactReason(compactState(view)),
-                        run: () => compact()
+                        checkArgs: (args) =>
+                          Array.from(args.trim()).length > 1000 ? 'Focus is too long' : null,
+                        run: (args) => compact(args)
                       }
                     ]
                   : undefined
