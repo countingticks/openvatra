@@ -231,11 +231,11 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 				if err := ready(); err != nil {
 					return RunRef{}, err
 				}
-				ref, err := engine.Compact(ctx, in.ID)
+				ref, err := engine.Compact(ctx, in.ID, "")
 				return RunRef{RunID: ref.RunID, ChatID: ref.ChatID, Seq: ref.Seq}, err
 			}).
 			WithStatus(http.StatusAccepted).
-			WithErrors("chat_not_found", "chat_busy", "nothing_to_compact", "chat_unavailable"),
+			WithErrors("chat_not_found", "compact_pending", "nothing_to_compact", "chat_unavailable"),
 		JSON(http.MethodPost, "/api/chats/{id}/branch", UI, "branchChat",
 			"Branch the chat from a finished answer: a new chat with the conversation up to it",
 			func(ctx context.Context, in BranchChat) (Branched, error) {

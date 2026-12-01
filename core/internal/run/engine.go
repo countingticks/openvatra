@@ -74,12 +74,15 @@ var (
 	ErrNotInterrupted   = errors.New("run is not interrupted")
 	ErrChatBusy         = errors.New("chat has an active run")
 	ErrNothingToCompact = errors.New("nothing to compact")
+	ErrCompactPending   = errors.New("compact already pending")
+	ErrBadFocus         = errors.New("bad focus")
 )
 
 const (
 	maxInputRunes      = 200_000
 	maxQuoteRunes      = 4_000
 	maxReplyRunes      = 4_000
+	maxFocusRunes      = 1_000
 	defaultContextSize = 16_384
 	readPage           = 1000
 	defaultProfile     = "chat"
@@ -238,16 +241,31 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	return Ref{RunID: runID, ChatID: chatID, Seq: events[1].Seq}, nil
 }
 
-// Compact starts a compact-only run on the chat: it summarises everything before the last two turns.
-func (e *Engine) Compact(ctx context.Context, chatID string) (Ref, error) {
+// Compact asks for the chat's earlier messages to be summarised, everything before the last two turns, with an
+// optional focus. A run that is queued or answering takes the request in its inbox, after the inputs before it; a
+// cut-off run is finished stopped first; otherwise a compact-only run starts.
+func (e *Engine) Compact(ctx context.Context, chatID, focus string) (Ref, error) {
+	focus = strings.TrimSpace(focus)
+	if utf8.RuneCountInString(focus) > maxFocusRunes {
+		return Ref{}, ErrBadFocus
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	chat, _, err := e.c.Views.Chat(ctx, chatID)
 	if err != nil {
 		return Ref{}, err
 	}
-	if chat.ActiveRun != "" {
-		return Ref{}, ErrChatBusy
+	busy := chat.ActiveRun != "" && (chat.ActiveState == string(Queued) || chat.ActiveState == string(Running))
+	if busy {
+		st, err := e.catchUp(ctx, State{}, chat.ActiveRun)
+		if err != nil {
+			return Ref{}, err
+		}
+		for _, it := range st.Inbox {
+			if it.Kind == CompactItem {
+				return Ref{}, ErrCompactPending
+			}
+		}
 	}
 	in, err := e.input(ctx, State{ChatID: chatID, Model: chat.Model}, "")
 	if err != nil {
@@ -256,10 +274,27 @@ func (e *Engine) Compact(ctx context.Context, chatID string) (Ref, error) {
 	if _, ok := budget.NowCut(in.Messages); !ok {
 		return Ref{}, ErrNothingToCompact
 	}
+	request := event.CompactRequested{ChatID: chatID, Focus: focus}
+	if busy {
+		// The run's worker reads the request after the answer it is writing (decision 47).
+		events, err := e.c.Log.Append(ctx, "run:"+chat.ActiveRun, request)
+		if err != nil {
+			return Ref{}, err
+		}
+		e.log.Info("compact requested", "run", chat.ActiveRun, "chat", chatID)
+		return Ref{RunID: chat.ActiveRun, ChatID: chatID, Seq: events[0].Seq}, nil
+	}
+	if chat.ActiveRun != "" && chat.ActiveState == string(Interrupted) {
+		// The cut-off answer keeps its text and is never answered again (decision 48).
+		if _, err := e.c.Log.Append(ctx, "run:"+chat.ActiveRun,
+			event.RunFinished{ChatID: chatID, State: string(Stopped)}); err != nil {
+			return Ref{}, err
+		}
+		e.log.Info("run finished", "run", chat.ActiveRun, "chat", chatID, "state", Stopped)
+	}
 	runID := store.NewID()
 	events, err := e.c.Log.Append(ctx, "run:"+runID, event.RunQueued{ChatID: chatID, Profile: chat.Profile,
-		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID},
-		event.CompactRequested{ChatID: chatID})
+		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID}, request)
 	if err != nil {
 		return Ref{}, err
 	}

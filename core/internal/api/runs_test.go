@@ -543,14 +543,23 @@ func TestCompactChatSummarisesAllButTheLastTwoTurns(t *testing.T) {
 }
 
 func TestCompactChatErrors(t *testing.T) {
-	f := newRunsFixture(t, chatModels, hiTurn, providertest.Turn{Text: []string{"so far"}, Hang: true})
+	f := newRunsFixture(t, chatModels, hiTurn, hiTurn, hiTurn, providertest.Turn{Text: []string{"so far"}, Hang: true})
 	first := f.say("", "one", "r1")
 	path := "/api/chats/" + first.ChatID + "/compact"
 	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "nothing_to_compact")
 	wantErrorCode(t, f.call(http.MethodPost, "/api/chats/missing/compact", ""), 404, "chat_not_found")
-	f.start(`{"requestId":"r2","chatId":"` + first.ChatID + `","text":"two"}`)
-	f.answering()
-	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "chat_busy")
+	f.say(first.ChatID, "two", "r2")
+	f.say(first.ChatID, "three", "r3")
+	answering := f.start(`{"requestId":"r4","chatId":"` + first.ChatID + `","text":"four"}`)
+	for range 4 { // Started has one value per call: the three answered turns', then the one being answered
+		f.answering()
+	}
+	rec := f.call(http.MethodPost, path, "")
+	var ref RunRef
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &ref) != nil || ref.RunID != answering.RunID {
+		t.Fatalf("compact while answering = %d %s, want 202 with run %s", rec.Code, rec.Body, answering.RunID)
+	}
+	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "compact_pending")
 }
 
 // branchable is a chat with two answered turns and the seqs of its first input and first answer.

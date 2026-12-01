@@ -1319,7 +1319,7 @@ func TestCompactNow(t *testing.T) {
 	}
 	compactNow := func(f *fixture, chatID string) Ref {
 		f.t.Helper()
-		ref, err := f.eng.Compact(bg, chatID)
+		ref, err := f.eng.Compact(bg, chatID, "")
 		if err != nil {
 			f.t.Fatalf("Compact: %v", err)
 		}
@@ -1387,7 +1387,7 @@ func TestCompactNow(t *testing.T) {
 		f.say(first.ChatID, "q2")
 		f.say(first.ChatID, "q3")
 		before := len(f.stored())
-		if _, err := f.eng.Compact(bg, first.ChatID); !errors.Is(err, ErrNothingToCompact) {
+		if _, err := f.eng.Compact(bg, first.ChatID, ""); !errors.Is(err, ErrNothingToCompact) {
 			t.Fatalf("err = %v, want ErrNothingToCompact", err)
 		}
 		if after := len(f.stored()); after != before {
@@ -1399,7 +1399,7 @@ func TestCompactNow(t *testing.T) {
 		f, chatID := fourTurns(t, answer("SUMMARY"), answer("a5"), answer("a6"), answer("SUMMARY TWO"))
 		f.finished(compactNow(f, chatID).RunID)
 		f.say(chatID, "q5")
-		if _, err := f.eng.Compact(bg, chatID); !errors.Is(err, ErrNothingToCompact) {
+		if _, err := f.eng.Compact(bg, chatID, ""); !errors.Is(err, ErrNothingToCompact) {
 			t.Fatalf("err = %v, want ErrNothingToCompact", err)
 		}
 		f.say(chatID, "q6")
@@ -1412,14 +1412,124 @@ func TestCompactNow(t *testing.T) {
 		}
 	})
 
-	t.Run("an active run is ErrChatBusy; an unknown chat is store.ErrNotFound", func(t *testing.T) {
-		f, chatID := fourTurns(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
-		ref := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-busy"})
-		f.waitFor("message.delta", ref.RunID)
-		if _, err := f.eng.Compact(bg, chatID); !errors.Is(err, ErrChatBusy) {
-			t.Fatalf("active run: err = %v", err)
+	t.Run("Compact while an answer is written joins its run and summarises after the answer", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("a5"), answer("SUMMARY"))
+		release := f.model.holdCall(5)
+		answering := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-5"})
+		enteredCall(f, 5)
+		ref := compactNow(f, chatID)
+		if ref.RunID != answering.RunID || ref.Seq != f.storedOf("compact.requested")[0].Seq {
+			t.Fatalf("ref %+v, want run %s at the request's seq", ref, answering.RunID)
 		}
-		if _, err := f.eng.Compact(bg, "missing"); !errors.Is(err, store.ErrNotFound) {
+		before := len(f.stored())
+		if _, err := f.eng.Compact(bg, chatID, ""); !errors.Is(err, ErrCompactPending) {
+			t.Fatalf("second Compact: err = %v, want ErrCompactPending", err)
+		}
+		if after := len(f.stored()); after != before {
+			t.Fatalf("%d events appended", after-before)
+		}
+		release()
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		answers, done := f.storedOf("message.completed"), f.storedOf("compaction.completed")
+		if len(answers) != 5 || len(done) != 1 || answers[4].Seq > done[0].Seq {
+			t.Fatalf("%d answers, %d compactions; a5 must come first", len(answers), len(done))
+		}
+		comp := f.compactions()[0]
+		for _, want := range []string{"User: q1", "Assistant: a1", "User: q2", "User: q3", "Assistant: a3"} {
+			if !strings.Contains(comp, want) {
+				t.Fatalf("compaction request %q lacks %q", comp, want)
+			}
+		}
+		if strings.Contains(comp, "q4") {
+			t.Fatalf("compaction request %q has q4", comp)
+		}
+	})
+
+	t.Run("Compact after a cut-off answer stops that run and starts a compact-only run", func(t *testing.T) {
+		f, chatID := fourTurns(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
+		cut := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-5"})
+		f.waitFor("message.delta", cut.RunID)
+		f.eng.Close()
+		f.newEngine(answer("SUMMARY"))
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		ref := compactNow(f, chatID)
+		if ref.RunID == cut.RunID {
+			t.Fatal("the request went to the cut-off run")
+		}
+		if s := f.runState(cut.RunID); s != "stopped" {
+			t.Fatalf("cut-off run %s", s)
+		}
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		for i, r := range f.model.Requests() {
+			if last := r.Messages[len(r.Messages)-1]; last.Role == "user" && last.Parts[0].Text == "q5" {
+				t.Fatalf("request %d answers q5 again", i)
+			}
+		}
+		if n := len(f.compactions()); n != 1 {
+			t.Fatalf("%d compaction requests", n)
+		}
+	})
+
+	t.Run("Compact on a cut-off run of a three-turn chat is ErrNothingToCompact and the run stays interrupted", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"), providertest.Turn{Text: []string{"cut"}, Hang: true})
+		first, _ := f.say("", "q1")
+		f.say(first.ChatID, "q2")
+		cut := f.start(Spec{ChatID: first.ChatID, Text: "q3", RequestID: "req-3"})
+		f.waitFor("message.delta", cut.RunID)
+		f.eng.Close()
+		f.newEngine()
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		before := len(f.stored())
+		if _, err := f.eng.Compact(bg, first.ChatID, ""); !errors.Is(err, ErrNothingToCompact) {
+			t.Fatalf("err = %v, want ErrNothingToCompact", err)
+		}
+		if after := len(f.stored()); after != before {
+			t.Fatalf("%d events appended", after-before)
+		}
+		if s := f.runState(cut.RunID); s != "interrupted" {
+			t.Fatalf("state %s", s)
+		}
+	})
+
+	t.Run("a focus over 1,000 runes is ErrBadFocus; a trimmed focus is stored", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"))
+		before := len(f.stored())
+		if _, err := f.eng.Compact(bg, chatID, strings.Repeat("é", 1001)); !errors.Is(err, ErrBadFocus) {
+			t.Fatalf("1,001 runes: err = %v, want ErrBadFocus", err)
+		}
+		if after := len(f.stored()); after != before {
+			t.Fatalf("%d events appended", after-before)
+		}
+		ref, err := f.eng.Compact(bg, chatID, "  dates  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.finished(ref.RunID)
+		if got := decodeAs[event.CompactRequested](t, f.storedOf("compact.requested")[0]).Focus; got != "dates" {
+			t.Fatalf("focus %q", got)
+		}
+	})
+
+	t.Run("a focus of 1,000 runes is accepted", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"))
+		ref, err := f.eng.Compact(bg, chatID, strings.Repeat("é", 1000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.finished(ref.RunID)
+	})
+
+	t.Run("an unknown chat is store.ErrNotFound", func(t *testing.T) {
+		f := newFixture(t)
+		if _, err := f.eng.Compact(bg, "missing", ""); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("unknown chat: err = %v", err)
 		}
 	})
@@ -1898,7 +2008,7 @@ func TestReplace(t *testing.T) {
 		f.say(first.ChatID, "q2")
 		f.say(first.ChatID, "q3")
 		fourth, _ := f.say(first.ChatID, "q4")
-		compacted, err := f.eng.Compact(bg, first.ChatID)
+		compacted, err := f.eng.Compact(bg, first.ChatID, "")
 		if err != nil {
 			t.Fatal(err)
 		}

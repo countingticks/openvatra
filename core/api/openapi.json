@@ -3353,7 +3353,7 @@
                 }
               }
             },
-            "description": "Error. Codes: chat_not_found, chat_busy, nothing_to_compact, chat_unavailable."
+            "description": "Error. Codes: chat_not_found, compact_pending, nothing_to_compact, chat_unavailable."
           }
         },
         "summary": "Summarise the chat's earlier messages now, keeping the last two turns",
