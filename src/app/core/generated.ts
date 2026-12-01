@@ -815,6 +815,20 @@ export type ChatOptionsEvent = {
   type: 'chat.options'
   v: number
 }
+export type ChatBranched = {
+  fromChatId: string
+  /** the source answer's seq */
+  fromSeq: number
+}
+export type ChatBranchedEvent = {
+  data: ChatBranched
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chat.branched'
+  v: number
+}
 export type TurnRetracted = {
   runId: string
 }
@@ -844,7 +858,7 @@ export type RunQueued = {
   action?: 'compact'
   chatId: string
   model: string
-  origin: 'user'
+  origin: 'user' | 'branch'
   profile: string
   requestId: string
 }
@@ -1034,6 +1048,7 @@ export type Event =
   | ChatTitledEvent
   | ChatModelEvent
   | ChatOptionsEvent
+  | ChatBranchedEvent
   | TurnRetractedEvent
   | ChatDeletedEvent
   | RunQueuedEvent

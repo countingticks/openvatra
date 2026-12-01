@@ -51,6 +51,56 @@
         ],
         "type": "object"
       },
+      "ChatBranched": {
+        "properties": {
+          "fromChatId": {
+            "type": "string"
+          },
+          "fromSeq": {
+            "description": "the source answer's seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fromChatId",
+          "fromSeq"
+        ],
+        "type": "object"
+      },
+      "ChatBranchedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatBranched"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chat.branched"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
       "ChatCreated": {
         "properties": {
           "model": {
@@ -780,6 +830,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatOptionsEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatBranchedEvent"
           },
           {
             "$ref": "#/components/schemas/TurnRetractedEvent"
@@ -2022,7 +2075,8 @@
           },
           "origin": {
             "enum": [
-              "user"
+              "user",
+              "branch"
             ],
             "type": "string"
           },
