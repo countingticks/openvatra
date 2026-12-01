@@ -6,6 +6,7 @@ export {
   emptyTranscript,
   estimateTokens,
   firstInputs,
+  lastAnswerSeq,
   messagesAfter,
   quotedInput,
   runIdOf,

@@ -509,3 +509,12 @@ export function compactable(view: RunView): boolean {
   const from = last === null ? 0 : (last.firstKeptSeq ?? last.seq)
   return view.entries.filter((entry) => entry.kind === 'input' && entry.seq >= from).length >= 4
 }
+
+/** The seq of the newest answer that did not fail (a stopped one counts): where Branch continues from; null if none. */
+export function lastAnswerSeq(view: RunView): number | null {
+  let best: number | null = null
+  for (const entry of view.entries) {
+    if (entry.kind === 'answer' && !entry.failed && (best === null || entry.seq > best)) best = entry.seq
+  }
+  return best
+}
