@@ -16,7 +16,8 @@ It controls, but does not replace, these local services (all bound to `127.0.0.1
 | Open WebUI backend     | Chats, web search and RAG through its API (git submodule, API only, no frontend) |
 | OpenCode / OpenClaw    | Code and automation agents (later phases)                                        |
 
-**Status:** early development; the app shell works (see README), Chat, Code and Automations are placeholders.
+**Status:** early development; the shell, Chat and model management work (see README), Code and Automations are
+placeholders.
 Core keeps running when the window closes or the shell restarts; Quit stops it.
 Settings: `%APPDATA%\OpenVatra\settings.json` (validated, typed IPC); log: `%APPDATA%\OpenVatra\logs\main.log`.
 Model settings live in core (`openvatra.db`), as the sections `engine.llamaserver` and `provider.llamacpp`, each
