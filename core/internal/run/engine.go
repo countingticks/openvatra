@@ -69,10 +69,11 @@ type Ref struct {
 }
 
 var (
-	ErrBadInput       = errors.New("bad input")
-	ErrRunNotFound    = errors.New("run not found")
-	ErrNotInterrupted = errors.New("run is not interrupted")
-	ErrChatBusy       = errors.New("chat has an active run")
+	ErrBadInput         = errors.New("bad input")
+	ErrRunNotFound      = errors.New("run not found")
+	ErrNotInterrupted   = errors.New("run is not interrupted")
+	ErrChatBusy         = errors.New("chat has an active run")
+	ErrNothingToCompact = errors.New("nothing to compact")
 )
 
 const (
@@ -235,6 +236,35 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	e.log.Info("run queued", "run", runID, "chat", chatID)
 	e.startLocked(runID)
 	return Ref{RunID: runID, ChatID: chatID, Seq: events[1].Seq}, nil
+}
+
+// Compact starts a compact-only run on the chat: it summarises everything before the last two turns.
+func (e *Engine) Compact(ctx context.Context, chatID string) (Ref, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	chat, _, err := e.c.Views.Chat(ctx, chatID)
+	if err != nil {
+		return Ref{}, err
+	}
+	if chat.ActiveRun != "" {
+		return Ref{}, ErrChatBusy
+	}
+	in, err := e.input(ctx, State{ChatID: chatID, Model: chat.Model}, "")
+	if err != nil {
+		return Ref{}, err
+	}
+	if _, ok := budget.NowCut(in.Messages); !ok {
+		return Ref{}, ErrNothingToCompact
+	}
+	runID := store.NewID()
+	events, err := e.c.Log.Append(ctx, "run:"+runID, event.RunQueued{ChatID: chatID, Profile: chat.Profile,
+		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID})
+	if err != nil {
+		return Ref{}, err
+	}
+	e.log.Info("run queued to compact", "run", runID, "chat", chatID)
+	e.startLocked(runID)
+	return Ref{RunID: runID, ChatID: chatID, Seq: events[0].Seq}, nil
 }
 
 // replaceLocked retracts the chat's last turn and starts a run with that turn's inputs, the last one replaced by
@@ -621,6 +651,8 @@ func (e *Engine) work(w *worker) {
 		}
 		var out stepOutcome
 		switch Next(st, p) {
+		case Summarise:
+			st, out = e.summarise(w, st, p)
 		case AskModel:
 			st, out = e.ask(w, st, p)
 		case Title: // ask titles right after the first answer; this is only reached if it could not
@@ -678,27 +710,41 @@ type partialAnswer struct {
 	stats event.MessageStats
 }
 
-// ask answers the oldest input in the inbox under a lease.
-func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome) {
+// prepared is what a model step starts from: its lease (held until the step releases it), the model and the planned
+// input with the fixed part counted.
+type prepared struct {
+	lease       sched.Lease
+	model       provider.Model
+	contextSize int
+	in          budget.Input
+	win         budget.Window
+}
+
+// prepare takes the lease, starts a queued run, and reads the model, the chat's options and the conversation. When
+// it ends the run, the lease is already released; otherwise the caller releases it.
+func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepared, stepOutcome) {
 	lease, err := e.c.Sched.Acquire(w.ctx, sched.Request{RunID: st.ID, Model: st.Model, Class: sched.Interactive, Why: waitWhy})
 	if err != nil {
-		return st, stepOutcome{end: true} // only a cancelled ctx ends Acquire
+		return st, prepared{}, stepOutcome{end: true} // only a cancelled ctx ends Acquire
 	}
-	defer lease.Release()
+	fail := func(err error) (State, prepared, stepOutcome) {
+		lease.Release()
+		return st, prepared{}, stepOutcome{end: true, err: w.ctxErr(err)}
+	}
 
 	if st.Status == Queued {
 		if _, err := e.c.Log.Append(w.ctx, "run:"+st.ID, event.RunStarted{ChatID: st.ChatID}); err != nil {
-			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+			return fail(err)
 		}
 		e.log.Info("run started", "run", st.ID, "chat", st.ChatID)
 		// Read rather than fold the appended event: an input may have landed before it.
 		if st, err = e.catchUp(w.ctx, st, st.ID); err != nil {
-			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+			return fail(err)
 		}
 	}
 	model, err := e.c.Model(w.ctx, st.Model)
 	if err != nil {
-		return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		return fail(err)
 	}
 	contextSize := model.Context
 	if contextSize == 0 {
@@ -707,7 +753,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	if !w.optionsRead {
 		chat, _, err := e.c.Views.Chat(w.ctx, st.ChatID)
 		if err != nil {
-			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+			return fail(err)
 		}
 		w.options, w.optionsRead = chat.Options, true
 		if e.c.Instructions != nil {
@@ -718,10 +764,62 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	e.countFixed(w, lease, st, system)
 	in, err := e.input(w.ctx, st, system)
 	if err != nil {
-		return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		return fail(err)
 	}
 	in.FixedTokens = w.fixedTokens
-	win := budget.NewWindow(contextSize)
+	return st, prepared{lease: lease, model: model, contextSize: contextSize, in: in, win: budget.NewWindow(contextSize)}, stepOutcome{}
+}
+
+// summarise is a compact-only run's step: it summarises everything before the last two turns under a lease. An
+// input sent meanwhile is not summarised; the loop answers it next, with the summary in place.
+func (e *Engine) summarise(w *worker, st State, p profile.Profile) (State, stepOutcome) {
+	st, prep, out := e.prepare(w, st, p)
+	if out.end {
+		return st, out
+	}
+	defer prep.lease.Release()
+
+	in := prep.in
+	// The conversation ends with this run's first input when one was sent while compacting (decision 38).
+	if n := len(in.Messages); n > 0 && in.Messages[n-1].Role == "user" {
+		row, _, err := e.c.Views.Run(w.ctx, st.ID)
+		if err != nil {
+			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		}
+		if in.Messages[n-1].Seq > row.FirstSeq {
+			in.Messages = in.Messages[:n-1]
+		}
+	}
+	cut, ok := budget.NowCut(in.Messages)
+	if !ok { // the chat changed under a resumed run
+		e.log.Info("run had nothing to compact", "run", st.ID, "chat", st.ChatID)
+		st.Compacted = true
+		return st, stepOutcome{}
+	}
+	before := budget.Assemble(in, prep.win)
+	if _, err := e.compact(w, prep.lease, st, in, budget.Plan{CutAt: cut, Tokens: before.Tokens}, prep.win); err != nil {
+		if w.ctx.Err() != nil {
+			return st, stepOutcome{end: true}
+		}
+		e.log.Warn("run compaction failed", "run", st.ID, "chat", st.ChatID, "err", err)
+		return st, stepOutcome{end: true, err: fmt.Errorf("%w: %w", errSummaryFailed, err)}
+	}
+	next, err := e.catchUp(w.ctx, st, st.ID)
+	if err != nil {
+		return st, stepOutcome{end: true, err: w.ctxErr(err)}
+	}
+	return next, stepOutcome{}
+}
+
+// ask answers the oldest input in the inbox under a lease.
+func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome) {
+	st, prep, out := e.prepare(w, st, p)
+	if out.end {
+		return st, out
+	}
+	lease, model, contextSize, in, win := prep.lease, prep.model, prep.contextSize, prep.in, prep.win
+	defer lease.Release()
+	var err error
 
 	// Plan, compact when the plan says so, and send. After the provider says the prompt is too long, plan once more
 	// as if over the trigger: that compacts if anything older is left, and otherwise the run fails.
@@ -972,6 +1070,7 @@ func (w *worker) ctxErr(err error) error {
 var (
 	errContextExceeded = errors.New("context exceeded after compaction")
 	errUnexpectedPrune = errors.New("unexpected prune")
+	errSummaryFailed   = errors.New("summary failed")
 )
 
 // compactionProfile is the profile whose prompt summarises a chat's older turns.
@@ -1154,6 +1253,8 @@ func failure(err error) *event.RunError {
 	case errors.Is(err, errContextExceeded):
 		return &event.RunError{Code: "context_exceeded",
 			Message: "This chat is too long for this model, even after summarising."}
+	case errors.Is(err, errSummaryFailed):
+		return &event.RunError{Code: "summary_failed", Message: "The earlier messages couldn't be summarised."}
 	}
 	return &event.RunError{Code: "backend_failed", Message: "The model stopped answering."}
 }

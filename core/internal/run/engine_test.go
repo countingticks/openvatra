@@ -1307,6 +1307,212 @@ func TestCompaction(t *testing.T) {
 	})
 }
 
+func TestCompactNow(t *testing.T) {
+	// fourTurns is a chat of four short answered turns; the model then answers with more.
+	fourTurns := func(t *testing.T, more ...providertest.Turn) (*fixture, string) {
+		f := newFixture(t, append([]providertest.Turn{answer("a1"), answer("a2"), answer("a3"), answer("a4")}, more...)...)
+		first, _ := f.say("", "q1")
+		for _, q := range []string{"q2", "q3", "q4"} {
+			f.say(first.ChatID, q)
+		}
+		return f, first.ChatID
+	}
+	compactNow := func(f *fixture, chatID string) Ref {
+		f.t.Helper()
+		ref, err := f.eng.Compact(bg, chatID)
+		if err != nil {
+			f.t.Fatalf("Compact: %v", err)
+		}
+		return ref
+	}
+	// enteredCall waits until the model is asked for call n.
+	enteredCall := func(f *fixture, n int) {
+		f.t.Helper()
+		for f.entered() != n {
+		}
+	}
+	kept := []string{"user:q3", "assistant:a3", "user:q4", "assistant:a4"}
+	hasSummary := func(t *testing.T, f *fixture, i int, summary string) {
+		t.Helper()
+		sys := f.model.Requests()[i].Messages[0].Parts[0].Text
+		if !strings.HasSuffix(sys, "Summary of the earlier conversation:\n"+summary) {
+			t.Fatalf("system %q", sys)
+		}
+	}
+
+	t.Run("Compact summarises the first two turns and finishes done with no answer", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"))
+		ref := compactNow(f, chatID)
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		comps := f.compactions()
+		if len(comps) != 1 {
+			t.Fatalf("compactions %q", comps)
+		}
+		for _, want := range []string{"User: q1", "Assistant: a1", "User: q2", "Assistant: a2"} {
+			if !strings.Contains(comps[0], want) {
+				t.Fatalf("compaction request %q lacks %q", comps[0], want)
+			}
+		}
+		if strings.Contains(comps[0], "q3") {
+			t.Fatalf("compaction request %q has q3", comps[0])
+		}
+		done := f.storedOf("compaction.completed")
+		if len(done) != 1 || done[0].Stream != "run:"+ref.RunID {
+			t.Fatalf("compactions stored %+v", done)
+		}
+		c := decodeAs[event.CompactionCompleted](t, done[0])
+		if c.FirstKeptSeq != f.storedOf("input.received")[2].Seq || c.TokensAfter >= c.TokensBefore {
+			t.Fatalf("compaction %+v", c)
+		}
+		if n := len(f.storedOf("message.completed")); n != 4 {
+			t.Fatalf("%d answers stored", n)
+		}
+		if queued := f.storedOf("run.queued"); ref.Seq != queued[len(queued)-1].Seq {
+			t.Fatalf("Ref.Seq %d is not the run.queued seq", ref.Seq)
+		}
+		f.checkLog("compact_now")
+	})
+
+	t.Run("three turns are ErrNothingToCompact and nothing is appended", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"), answer("a3"))
+		first, _ := f.say("", "q1")
+		f.say(first.ChatID, "q2")
+		f.say(first.ChatID, "q3")
+		before := len(f.stored())
+		if _, err := f.eng.Compact(bg, first.ChatID); !errors.Is(err, ErrNothingToCompact) {
+			t.Fatalf("err = %v, want ErrNothingToCompact", err)
+		}
+		if after := len(f.stored()); after != before {
+			t.Fatalf("%d events appended", after-before)
+		}
+	})
+
+	t.Run("after Compact now a fifth turn is not enough; a sixth compacts again from the summary", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"), answer("a5"), answer("a6"), answer("SUMMARY TWO"))
+		f.finished(compactNow(f, chatID).RunID)
+		f.say(chatID, "q5")
+		if _, err := f.eng.Compact(bg, chatID); !errors.Is(err, ErrNothingToCompact) {
+			t.Fatalf("err = %v, want ErrNothingToCompact", err)
+		}
+		f.say(chatID, "q6")
+		if fin := f.finished(compactNow(f, chatID).RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		comps := f.compactions()
+		if len(comps) != 2 || !strings.HasPrefix(comps[1], "Previous summary:\nSUMMARY\n\n") {
+			t.Fatalf("compactions %q", comps)
+		}
+	})
+
+	t.Run("an active run is ErrChatBusy; an unknown chat is store.ErrNotFound", func(t *testing.T) {
+		f, chatID := fourTurns(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
+		ref := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-busy"})
+		f.waitFor("message.delta", ref.RunID)
+		if _, err := f.eng.Compact(bg, chatID); !errors.Is(err, ErrChatBusy) {
+			t.Fatalf("active run: err = %v", err)
+		}
+		if _, err := f.eng.Compact(bg, "missing"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unknown chat: err = %v", err)
+		}
+	})
+
+	t.Run("an input sent while compacting joins the run and is answered after the summary", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"), answer("a5"))
+		release := f.model.holdCall(5)
+		ref := compactNow(f, chatID)
+		enteredCall(f, 5)
+		sent := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-5"})
+		if sent.RunID != ref.RunID {
+			t.Fatalf("the input went to run %s, not the compact run %s", sent.RunID, ref.RunID)
+		}
+		release()
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		hasSummary(t, f, 5, "SUMMARY")
+		if got := f.prompt(5); !slices.Equal(got, append(slices.Clone(kept), "user:q5")) {
+			t.Fatalf("answer prompt %v", got)
+		}
+		if strings.Contains(f.compactions()[0], "q5") {
+			t.Fatal("the input sent while compacting was summarised")
+		}
+	})
+
+	t.Run("Stop during the compaction finishes stopped with no summary", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"))
+		f.model.holdCall(5)
+		ref := compactNow(f, chatID)
+		enteredCall(f, 5)
+		if err := f.eng.Stop(bg, ref.RunID); err != nil {
+			t.Fatal(err)
+		}
+		if s := f.runState(ref.RunID); s != "stopped" {
+			t.Fatalf("state %s", s)
+		}
+		if n := len(f.storedOf("compaction.completed")); n != 0 {
+			t.Fatalf("%d compactions stored", n)
+		}
+	})
+
+	t.Run("a compaction call that fails ends the run failed with summary_failed", func(t *testing.T) {
+		f, chatID := fourTurns(t, providertest.Turn{Err: errors.New("boom")})
+		fin := f.finished(compactNow(f, chatID).RunID)
+		if fin.State != "failed" || fin.Error == nil || fin.Error.Code != "summary_failed" ||
+			fin.Error.Message != "The earlier messages couldn't be summarised." {
+			t.Fatalf("finished %+v", fin)
+		}
+	})
+
+	t.Run("a compact run left open by a closed engine is interrupted by Recover and Resume compacts", func(t *testing.T) {
+		f, chatID := fourTurns(t, providertest.Turn{Text: []string{"SUM"}, Hang: true})
+		ref := compactNow(f, chatID)
+		waitUntil(t, func() bool { return len(f.model.Requests()) == 5 })
+		f.eng.Close()
+		f.newEngine(answer("SUMMARY"))
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		if s := f.runState(ref.RunID); s != "interrupted" {
+			t.Fatalf("state %s", s)
+		}
+		if err := f.eng.Resume(bg, ref.RunID); err != nil {
+			t.Fatal(err)
+		}
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		if done := f.storedOf("compaction.completed"); len(done) != 1 || decodeAs[event.CompactionCompleted](t, done[0]).Summary != "SUMMARY" {
+			t.Fatalf("compactions stored %+v", done)
+		}
+	})
+
+	t.Run("a send after Compact now has the summary and the last two turns", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"), answer("a5"))
+		f.finished(compactNow(f, chatID).RunID)
+		if _, fin := f.say(chatID, "q5"); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		hasSummary(t, f, 5, "SUMMARY")
+		if got := f.prompt(5); !slices.Equal(got, append(slices.Clone(kept), "user:q5")) {
+			t.Fatalf("prompt %v", got)
+		}
+	})
+
+	t.Run("a compact run never titles the chat", func(t *testing.T) {
+		f := newTitleFixture(t, answer("a1"), answer("Title"), answer("a2"), answer("a3"), answer("a4"), answer("SUMMARY"))
+		first, _ := f.say("", "q1")
+		for _, q := range []string{"q2", "q3", "q4"} {
+			f.say(first.ChatID, q)
+		}
+		f.finished(compactNow(f, first.ChatID).RunID)
+		if n := len(f.titleRequests()); n != 1 {
+			t.Fatalf("%d title requests", n)
+		}
+	})
+}
+
 // titleRequests is every request that asked for a title, in order.
 func (f *fixture) titleRequests() []provider.Request {
 	var out []provider.Request
