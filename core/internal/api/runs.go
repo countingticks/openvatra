@@ -55,6 +55,7 @@ type RunSnapshot struct {
 	Model   string          `json:"model"`
 	Error   *event.RunError `json:"error,omitempty"`
 	Seq     int64           `json:"seq"`
+	Action  string          `json:"action,omitempty" enum:"compact" doc:"compact: a compact-only run"`
 }
 
 type ChatPath struct {
@@ -107,6 +108,17 @@ type TranscriptItem struct {
 	Stats   *event.MessageStats `json:"stats,omitempty" doc:"answer"`
 	Partial bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
 	Failed  bool                `json:"failed,omitempty"`
+
+	TokensBefore int   `json:"tokensBefore,omitempty" doc:"summary"`
+	TokensAfter  int   `json:"tokensAfter,omitempty" doc:"summary"`
+	FirstKeptSeq int64 `json:"firstKeptSeq,omitempty" doc:"summary: the first message it did not summarise"`
+}
+
+// summaryStats is a summary row's stats: what its compaction saved and where the kept part starts.
+type summaryStats struct {
+	TokensBefore int   `json:"tokensBefore"`
+	TokensAfter  int   `json:"tokensAfter"`
+	FirstKeptSeq int64 `json:"firstKeptSeq"`
 }
 
 type ContextParts struct {
@@ -197,6 +209,17 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 			}).
 			WithErrors("invalid_request", "bad_request", "chat_not_found", "run_not_found", "chat_busy",
 				"chat_unavailable"),
+		JSON(http.MethodPost, "/api/chats/{id}/compact", UI, "compactChat",
+			"Summarise the chat's earlier messages now, keeping the last two turns",
+			func(ctx context.Context, in ChatPath) (RunRef, error) {
+				if err := ready(); err != nil {
+					return RunRef{}, err
+				}
+				ref, err := engine.Compact(ctx, in.ID)
+				return RunRef{RunID: ref.RunID, ChatID: ref.ChatID, Seq: ref.Seq}, err
+			}).
+			WithStatus(http.StatusAccepted).
+			WithErrors("chat_not_found", "chat_busy", "nothing_to_compact", "chat_unavailable"),
 		JSON(http.MethodGet, "/api/chats", UI, "listChats",
 			"List the chats, most recently updated first; with q, the ones that match it",
 			func(ctx context.Context, in ListChatsQuery) (ChatList, error) {
@@ -291,6 +314,9 @@ func runSnapshot(r store.RunRow, seq int64) RunSnapshot {
 	if r.ErrorCode != "" {
 		s.Error = &event.RunError{Code: r.ErrorCode, Message: r.ErrorMessage}
 	}
+	if r.Action == "compact" {
+		s.Action = "compact"
+	}
 	return s
 }
 
@@ -345,7 +371,12 @@ func transcript(msgs []store.MessageRow, runs []store.RunRow, seq int64) (Transc
 		case "user":
 			item.Kind, item.Text, item.Quotes = "input", textOf(parts), event.QuotesOf(parts)
 		case "summary":
+			var stats summaryStats
+			if err := json.Unmarshal(m.Stats, &stats); err != nil {
+				return Transcript{}, fmt.Errorf("message %d stats: %w", m.Seq, err)
+			}
 			item.Kind, item.Text = "summary", textOf(parts)
+			item.TokensBefore, item.TokensAfter, item.FirstKeptSeq = stats.TokensBefore, stats.TokensAfter, stats.FirstKeptSeq
 		case "assistant":
 			var stats event.MessageStats
 			if err := json.Unmarshal(m.Stats, &stats); err != nil {
