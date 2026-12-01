@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/countingticks/openvatra/core/internal/config"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -769,6 +771,346 @@ func TestNewChatWithoutOptionsStartsFromLastOptionsOrTheDefaults(t *testing.T) {
 	}
 	if n := g.countType("chat.options"); n != 0 {
 		t.Errorf("chat.options events = %d, want 0", n)
+	}
+}
+
+// write appends ps to stream straight to the log.
+func (f *fixture) write(stream string, ps ...event.Payload) []event.Event {
+	f.t.Helper()
+	events, err := f.store.Log().Append(bg, stream, ps...)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return events
+}
+
+// seedChat writes a chat on m1 with the chat profile, titled title by the user.
+func (f *fixture) seedChat(title string) string {
+	f.t.Helper()
+	id := store.NewID()
+	f.write("chat:"+id, event.ChatCreated{Model: "m1", Profile: "chat"}, event.ChatTitled{Title: title, Source: "user"})
+	return id
+}
+
+// seedRun writes a run of chatID on model: run.queued (origin user), ps, then end with its ChatID set; an end with
+// no State leaves the run open. seqs[i] is ps[i]'s seq.
+func (f *fixture) seedRun(chatID, model string, end event.RunFinished, ps ...event.Payload) (runID string, seqs []int64) {
+	f.t.Helper()
+	runID = store.NewID()
+	f.write("run:"+runID, event.RunQueued{ChatID: chatID, Profile: "chat", Model: model, Origin: "user", RequestID: runID})
+	for _, e := range f.write("run:"+runID, ps...) {
+		seqs = append(seqs, e.Seq)
+	}
+	if end.State != "" {
+		end.ChatID = chatID
+		f.write("run:"+runID, end)
+	}
+	return runID, seqs
+}
+
+var (
+	runDone    = event.RunFinished{State: "done"}
+	runStopped = event.RunFinished{State: "stopped"}
+	runFailed  = event.RunFinished{State: "failed", Error: &event.RunError{Code: "backend_failed", Message: "lost"}}
+)
+
+func seedInput(chatID, text string, quotes ...event.Quote) event.InputReceived {
+	return event.InputReceived{ChatID: chatID, Text: text, Quotes: quotes, RequestID: store.NewID()}
+}
+
+func seedAnswer(chatID, text string, partial bool) event.MessageCompleted {
+	return event.MessageCompleted{ChatID: chatID, Parts: []event.MessagePart{{Kind: "text", Text: text}},
+		Partial: partial, Model: "m1",
+		Stats: event.MessageStats{PromptTokens: 40 + len(text), AnswerTokens: 5, Exact: true, DurationMs: 900}}
+}
+
+func (f *fixture) branch(chatID string, seq int64) string {
+	f.t.Helper()
+	id, _, err := f.svc.Branch(bg, chatID, seq)
+	if err != nil {
+		f.t.Fatalf("Branch(%d): %v", seq, err)
+	}
+	return id
+}
+
+func (f *fixture) transcript(chatID string) ([]store.MessageRow, []store.RunRow) {
+	f.t.Helper()
+	msgs, runs, _, err := f.svc.Transcript(bg, chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return msgs, runs
+}
+
+// messageViews is what a branch copies of each message, with the place of its run in runs.
+func messageViews(msgs []store.MessageRow, runs []store.RunRow) []string {
+	var out []string
+	for _, m := range msgs {
+		ri := slices.IndexFunc(runs, func(r store.RunRow) bool { return r.ID == m.RunID })
+		stats := string(m.Stats)
+		if m.Role == "summary" {
+			stats = "" // its firstKeptSeq is remapped
+		}
+		out = append(out, strconv.Itoa(ri)+" "+m.Role+" "+string(m.Parts)+" "+stats+" partial="+
+			strconv.FormatBool(m.Partial)+" failed="+strconv.FormatBool(m.Failed)+" retracted="+
+			strconv.FormatBool(m.Retracted))
+	}
+	return out
+}
+
+func TestBranchCopiesEachRunUpToTheAnswerAndLeavesTheSource(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one", event.Quote{Text: "q", Reply: "r"}), seedAnswer(src, "a1", false))
+	_, seqs := f.seedRun(src, "m2", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+	srcMsgs, srcRuns := f.transcript(src)
+
+	id, last, err := f.svc.Branch(bg, src, seqs[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if info, _ := f.store.Log().Info(bg); last != info.Head {
+		t.Errorf("last = %d, want the head %d", last, info.Head)
+	}
+	msgs, runs := f.transcript(id)
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v, want 2", runs)
+	}
+	for i, r := range runs {
+		if r.Origin != "branch" || r.Model != srcRuns[i].Model || r.State != "done" || r.Action != "ask" {
+			t.Errorf("run %d = %+v, want origin branch, model %s, done", i, r, srcRuns[i].Model)
+		}
+	}
+	if got, want := messageViews(msgs, runs), messageViews(srcMsgs[:4], srcRuns); !slices.Equal(got, want) {
+		t.Errorf("messages =\n%v\nwant\n%v", got, want)
+	}
+	afterMsgs, afterRuns := f.transcript(src)
+	if !reflect.DeepEqual(afterMsgs, srcMsgs) || !reflect.DeepEqual(afterRuns, srcRuns) {
+		t.Error("the source's transcript changed")
+	}
+}
+
+func TestBranchIsAUserTitledCopyOfTheChatThatNamesItsSource(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	opts := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."}
+	f.write("chat:"+src, event.ChatModel{Model: "m2"}, opts)
+	_, seqs := f.seedRun(src, "m2", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+
+	id := f.branch(src, seqs[1])
+
+	chat, _, err := f.svc.Get(bg, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Title != "Trip (branch)" || chat.TitleSource != "user" || chat.Options != opts || chat.Model != "m2" ||
+		chat.Profile != "chat" {
+		t.Errorf("chat = %+v", chat)
+	}
+	if chat.BranchedFrom != src || chat.BranchedFromTitle == nil || *chat.BranchedFromTitle != "Trip" {
+		t.Errorf("branched from %q, %v; want %q, Trip", chat.BranchedFrom, chat.BranchedFromTitle, src)
+	}
+	events, _ := f.store.Log().Read(bg, 0, event.Filter{Streams: []string{"chat:" + id}}, 100)
+	for _, e := range events {
+		if e.Type == "chat.model" {
+			t.Error("the branch has a chat.model")
+		}
+	}
+}
+
+func TestBranchOfALongTitleStaysWithin200Runes(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat(strings.Repeat("é", 200))
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+
+	chat, _, _ := f.svc.Get(bg, f.branch(src, seqs[1]))
+
+	if n := utf8.RuneCountInString(chat.Title); n != 200 || !strings.HasSuffix(chat.Title, " (branch)") {
+		t.Errorf("title %q has %d runes, want 200 ending in (branch)", chat.Title, n)
+	}
+}
+
+func TestBranchLeavesOutARetractedRun(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	gone, _ := f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	f.write("chat:"+src, event.TurnRetracted{RunID: gone})
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+
+	msgs, runs := f.transcript(f.branch(src, seqs[1]))
+
+	var texts []string
+	for _, m := range msgs {
+		texts = append(texts, string(m.Parts))
+	}
+	if len(runs) != 2 || len(msgs) != 4 || !strings.Contains(texts[2], "three") {
+		t.Errorf("runs %d, messages %v; want the first and third run", len(runs), texts)
+	}
+}
+
+func TestBranchCopiesStoppedAndFailedRunsWithTheirEnds(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runStopped, seedInput(src, "one"), seedAnswer(src, "half", true))
+	f.seedRun(src, "m1", runFailed, seedInput(src, "two"), seedAnswer(src, "cut", true))
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+	srcMsgs, srcRuns := f.transcript(src)
+
+	msgs, runs := f.transcript(f.branch(src, seqs[1]))
+
+	if len(runs) != 3 || runs[0].State != "stopped" || runs[1].State != "failed" ||
+		runs[1].ErrorCode != "backend_failed" || runs[1].ErrorMessage != "lost" || runs[2].State != "done" {
+		t.Fatalf("runs = %+v", runs)
+	}
+	if !msgs[3].Failed || msgs[1].Failed || !msgs[1].Partial {
+		t.Errorf("stopped answer %+v, failed answer %+v", msgs[1], msgs[3])
+	}
+	if got, want := messageViews(msgs, runs), messageViews(srcMsgs, srcRuns); !slices.Equal(got, want) {
+		t.Errorf("messages =\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestBranchCopiesTheRunHoldingTheAnswerOnlyUpToItAndEndsItDone(t *testing.T) {
+	for name, end := range map[string]event.RunFinished{"open": {}, "failed": runFailed} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, installed)
+			src := f.seedChat("Trip")
+			_, seqs := f.seedRun(src, "m1", end, seedInput(src, "one"), seedAnswer(src, "a1", false),
+				seedInput(src, "two"), seedAnswer(src, "cut", true))
+
+			msgs, runs := f.transcript(f.branch(src, seqs[1]))
+
+			if len(runs) != 1 || runs[0].State != "done" || runs[0].ErrorCode != "" {
+				t.Fatalf("runs = %+v, want one done", runs)
+			}
+			if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" || msgs[1].Partial {
+				t.Errorf("messages = %+v, want the input and its answer", msgs)
+			}
+		})
+	}
+}
+
+func TestBranchCopiesASummaryWithItsKeptMessageAndTheSameContext(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one "+strings.Repeat("word ", 200)), seedAnswer(src, "a1", false))
+	_, kept := f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	compact := store.NewID()
+	f.write("run:"+compact,
+		event.RunQueued{ChatID: src, Profile: "chat", Model: "m1", Origin: "user", RequestID: compact, Action: "compact"},
+		event.CompactionCompleted{ChatID: src, Summary: "they said one", FirstKeptSeq: kept[0], TokensBefore: 300,
+			TokensAfter: 40},
+		event.RunFinished{ChatID: src, State: "done"})
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+
+	id := f.branch(src, seqs[1])
+
+	msgs, runs := f.transcript(id)
+	if len(runs) != 4 || runs[2].Action != "compact" || msgs[4].Role != "summary" {
+		t.Fatalf("runs = %+v", runs)
+	}
+	var stats struct {
+		FirstKeptSeq              int64
+		TokensBefore, TokensAfter int
+	}
+	if err := json.Unmarshal(msgs[4].Stats, &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.FirstKeptSeq != msgs[2].Seq || stats.TokensBefore != 300 || stats.TokensAfter != 40 {
+		t.Errorf("summary stats = %+v, want firstKeptSeq %d", stats, msgs[2].Seq)
+	}
+	want, err := f.svc.Context(bg, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.Context(bg, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Used != want.Used || got.Parts.MessageCount != want.Parts.MessageCount || want.Parts.MessageCount != 4 {
+		t.Errorf("branch context %+v, source %+v", got, want)
+	}
+}
+
+func TestBranchFromAStoppedAnswer(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	_, seqs := f.seedRun(src, "m1", runStopped, seedInput(src, "one"), seedAnswer(src, "half", true))
+
+	msgs, runs := f.transcript(f.branch(src, seqs[1]))
+
+	if len(runs) != 1 || runs[0].State != "done" || len(msgs) != 2 || !msgs[1].Partial || msgs[1].Failed {
+		t.Errorf("runs %+v, messages %+v", runs, msgs)
+	}
+}
+
+func TestBranchFromABadSeqWritesNothing(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	_, ok := f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	_, failed := f.seedRun(src, "m1", runFailed, seedInput(src, "two"), seedAnswer(src, "cut", true))
+	gone, retracted := f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+	f.write("chat:"+src, event.TurnRetracted{RunID: gone})
+	other := f.seedChat("Other")
+	_, others := f.seedRun(other, "m1", runDone, seedInput(other, "hi"), seedAnswer(other, "hello", false))
+	before := f.logLen()
+
+	for name, seq := range map[string]int64{
+		"an input": ok[0], "a failed answer": failed[1], "a retracted answer": retracted[1],
+		"another chat's answer": others[1], "no message": 1_000_000,
+	} {
+		if _, _, err := f.svc.Branch(bg, src, seq); !errors.Is(err, ErrBadBranch) {
+			t.Errorf("%s: err = %v, want ErrBadBranch", name, err)
+		}
+	}
+	if n := f.logLen(); n != before {
+		t.Errorf("log has %d events, want %d", n, before)
+	}
+	if _, _, err := f.svc.Branch(bg, "nope", ok[1]); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown chat: err = %v, want store.ErrNotFound", err)
+	}
+}
+
+func TestBranchOutlivesItsSource(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	id := f.branch(src, seqs[1])
+	before, _ := f.transcript(id)
+
+	if err := f.svc.Delete(bg, src); err != nil {
+		t.Fatal(err)
+	}
+
+	if after, _ := f.transcript(id); !reflect.DeepEqual(after, before) {
+		t.Errorf("transcript after the source's deletion = %+v, want %+v", after, before)
+	}
+	if chat, _, _ := f.svc.Get(bg, id); chat.BranchedFrom != src || chat.BranchedFromTitle != nil {
+		t.Errorf("branched from %q, %v; want %q, nil", chat.BranchedFrom, chat.BranchedFromTitle, src)
+	}
+}
+
+func TestRegenerateOnABranchRetractsOnlyItsLastRun(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	id := f.branch(src, seqs[1])
+
+	ref := f.send(SendInput{ChatID: id, Replace: true, RequestID: "regen"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+
+	msgs, runs := f.transcript(id)
+	if len(runs) != 3 || runs[2].ID != ref.RunID || runs[2].State != "done" {
+		t.Fatalf("runs = %+v", runs)
+	}
+	for _, m := range msgs {
+		if want := m.RunID == runs[1].ID; m.Retracted != want {
+			t.Errorf("message %d of run %s: retracted %v, want %v", m.Seq, m.RunID, m.Retracted, want)
+		}
 	}
 }
 
