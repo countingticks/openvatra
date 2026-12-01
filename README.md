@@ -155,12 +155,6 @@ Contributor and coding-agent guidelines are in [AGENTS.md](AGENTS.md).
 
 Settings, chats and logs stay on your PC, and models live in a folder you choose. Nothing is uploaded. The app connects to the internet only to download llama.cpp and the models you pick.
 
-## Acknowledgements
-
-- [llama.cpp](https://github.com/ggml-org/llama.cpp) runs the models
-- [llama-swap](https://github.com/mostlygeek/llama-swap) informed core's model swapping
-- [OpenCode](https://github.com/anomalyco/opencode) will power the coding agent
-
 ## License
 
 The source code is released under the [MIT License](LICENSE). Third-party components keep their own licenses.
