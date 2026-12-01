@@ -405,15 +405,25 @@ describe('chat actions', () => {
   const patches = (rendered: ReturnType<typeof renderWithStore>): unknown[] =>
     coreWrites(rendered.coreHttp).filter((write) => write.method === 'PATCH')
 
-  it('offers Rename, Export as Markdown and Delete from … and from a right-click', async () => {
+  it('offers Rename, Branch, Export as Markdown and Delete from … and from a right-click', async () => {
     show([chat('c1', 'Trip to Cluj')])
 
-    expect(itemNames(await openActions('Trip to Cluj'))).toEqual(['Rename', 'Export as Markdown', 'Delete'])
+    expect(itemNames(await openActions('Trip to Cluj'))).toEqual([
+      'Rename',
+      'Branch',
+      'Export as Markdown',
+      'Delete'
+    ])
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
 
     fireEvent.contextMenu(row('Trip to Cluj'))
-    expect(itemNames(await screen.findByRole('menu'))).toEqual(['Rename', 'Export as Markdown', 'Delete'])
+    expect(itemNames(await screen.findByRole('menu'))).toEqual([
+      'Rename',
+      'Branch',
+      'Export as Markdown',
+      'Delete'
+    ])
   })
 
   it('puts one separator right before Delete in both menus', async () => {
@@ -424,7 +434,7 @@ describe('chat actions', () => {
       expect(
         separators[0].compareDocumentPosition(within(menu).getByRole('menuitem', { name: 'Delete' }))
       ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-      expect(itemNames(menu)).toEqual(['Rename', 'Export as Markdown', 'Delete'])
+      expect(itemNames(menu)).toEqual(['Rename', 'Branch', 'Export as Markdown', 'Delete'])
     }
 
     beforeDelete(await openActions('Trip to Cluj'))
@@ -443,7 +453,7 @@ describe('chat actions', () => {
     expect(separator.compareDocumentPosition(within(menu).getByRole('menuitem', { name: 'Delete' }))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     )
-    expect(itemNames(menu)).toEqual(['Rename', 'Delete'])
+    expect(itemNames(menu)).toEqual(['Rename', 'Branch', 'Delete'])
   })
 
   it('renames on Enter with the trimmed text', async () => {
@@ -510,7 +520,39 @@ describe('chat actions', () => {
   it('leaves Export out on a host without files', async () => {
     show([chat('c1', 'Trip to Cluj')], {}, ['files'])
 
-    expect(itemNames(await openActions('Trip to Cluj'))).toEqual(['Rename', 'Delete'])
+    expect(itemNames(await openActions('Trip to Cluj'))).toEqual(['Rename', 'Branch', 'Delete'])
+  })
+
+  it('Branch posts no seq and opens the new chat', async () => {
+    const rendered = show([chat('c1', 'Trip to Cluj')])
+    rendered.coreHttp.respond('POST', '/api/chats/c1/branch', () => ({
+      status: 201,
+      body: { chatId: 'c9', seq: 5 }
+    }))
+
+    fireEvent.click(within(await openActions('Trip to Cluj')).getByRole('menuitem', { name: 'Branch' }))
+
+    await waitFor(() => expect(routePath(selectRoute(rendered.store.getState()))).toBe('chat/c9'))
+    expect(coreWrites(rendered.coreHttp)).toContainEqual({
+      method: 'POST',
+      path: '/api/chats/c1/branch',
+      body: {}
+    })
+  })
+
+  it('a refused Branch is logged and leaves the route', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rendered = show([chat('c1', 'Trip to Cluj')])
+    const before = routePath(selectRoute(rendered.store.getState()))
+    rendered.coreHttp.respond('POST', '/api/chats/c1/branch', () => ({
+      status: 400,
+      body: { error: 'bad_request', message: 'seq must be a finished answer of this chat' }
+    }))
+
+    fireEvent.click(within(await openActions('Trip to Cluj')).getByRole('menuitem', { name: 'Branch' }))
+
+    await waitFor(() => expect(error).toHaveBeenCalledWith('Could not branch the chat', expect.anything()))
+    expect(routePath(selectRoute(rendered.store.getState()))).toBe(before)
   })
 
   it('asks before deleting, and deletes only on Delete', async () => {
@@ -653,6 +695,19 @@ describe('chat actions', () => {
 
       await vi.waitFor(() => expect(rowNames()).toEqual(['Models', 'Escapes']))
       expect(screen.queryByRole('list', { name: /^Branches of/ })).not.toBeInTheDocument()
+    })
+
+    it('a search hit offers Branch too', async () => {
+      showSearch()
+      await screen.findByRole('list', { name: 'Chats' })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+      typeQuery('quant')
+      act(() => vi.advanceTimersByTime(200))
+      await vi.waitFor(() => expect(rowNames()).toEqual(['Models', 'Escapes']))
+      vi.useRealTimers()
+
+      expect(itemNames(await openActions('Models'))).toContain('Branch')
     })
 
     it('closes with Esc and returns focus to the search button', async () => {

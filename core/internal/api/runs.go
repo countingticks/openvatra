@@ -39,7 +39,7 @@ type Rewound struct {
 
 type BranchChat struct {
 	ID  string `path:"id"`
-	Seq int64  `json:"seq" doc:"the answer to branch from"`
+	Seq int64  `json:"seq,omitempty" doc:"the answer to branch from; left out = the newest answer that can be branched"`
 }
 
 type Branched struct {

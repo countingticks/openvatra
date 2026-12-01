@@ -616,6 +616,24 @@ func TestBranchChatCopiesTheChatUpToTheAnswer(t *testing.T) {
 	}
 }
 
+func TestBranchChatWithAnEmptyBodyStartsAtTheNewestAnswer(t *testing.T) {
+	f := newRunsFixture(t, chatModels, twoAnswers...)
+	src, _, _ := f.branchable()
+
+	rec := f.call(http.MethodPost, "/api/chats/"+src+"/branch", `{}`)
+	var out Branched
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.ChatID == "" {
+		t.Fatalf("branch = %d %s, want 201 {chatId, seq}", rec.Code, rec.Body)
+	}
+
+	var tr Transcript
+	f.get("/api/chats/"+out.ChatID+"/messages", &tr)
+	if len(tr.Items) != 4 || tr.Items[3].Kind != "answer" || len(tr.Items[3].Parts) == 0 ||
+		tr.Items[3].Parts[0].Text != "second answer" {
+		t.Fatalf("items = %+v, want both turns ending with the second answer", tr.Items)
+	}
+}
+
 func TestBranchedFromIsOnlyOnABranchAndItsTitleIsNullOnceTheSourceIsDeleted(t *testing.T) {
 	f := newRunsFixture(t, chatModels, twoAnswers...)
 	src, _, answer := f.branchable()
@@ -679,6 +697,7 @@ func TestBranchChatErrors(t *testing.T) {
 	wantErrorCode(t, f.call(http.MethodPost, path, fmt.Sprintf(`{"seq":%d}`, input)), 400, "bad_request")
 	wantErrorCode(t, f.call(http.MethodPost, "/api/chats/missing/branch", fmt.Sprintf(`{"seq":%d}`, answer)), 404,
 		"chat_not_found")
+	wantErrorCode(t, f.call(http.MethodPost, "/api/chats/missing/branch", `{}`), 404, "chat_not_found")
 	wantErrorCode(t, f.call(http.MethodPost, path, "not json"), 400, "invalid_request")
 }
 
