@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { ArrowDown } from 'lucide-react'
 import {
-  useCompactChatMutation,
   useGetChatQuery,
   useResumeRunMutation,
   useRewindChatMutation,
@@ -12,14 +11,7 @@ import {
   type RunSnapshot
 } from '@app/core/generated'
 import { ModelButton, WelcomeCard } from '@app/features/models'
-import {
-  answerState,
-  compactable,
-  Transcript,
-  useLiveAnswer,
-  useRunView,
-  type RunView
-} from '@app/features/runs'
+import { answerState, Transcript, useLiveAnswer, useRunView, type RunView } from '@app/features/runs'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
@@ -31,7 +23,7 @@ import { PixelBackdrop } from '@app/ui/PixelBackdrop'
 import { AnswerOptions } from './AnswerOptions'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
-import { ContextPopover, type CompactState } from './ContextPopover'
+import { ContextPopover } from './ContextPopover'
 import { withLive } from './contextRows'
 import { useAnnouncer } from './useAnnouncer'
 import { useChatModel } from './useChatModel'
@@ -65,19 +57,14 @@ function LiveEmber({
 
 function LiveContextPopover({
   context,
-  activeRun,
-  compact
+  activeRun
 }: {
   context: ContextUse | null
   activeRun: RunSnapshot | null
-  compact?: { state: CompactState; onCompact: () => void }
 }): React.JSX.Element {
   const live = useLiveAnswer(activeRun?.id)
   return (
-    <ContextPopover
-      context={context && activeRun?.state === 'running' ? withLive(context, live) : context}
-      compact={compact}
-    />
+    <ContextPopover context={context && activeRun?.state === 'running' ? withLive(context, live) : context} />
   )
 }
 
@@ -93,14 +80,6 @@ export function ChatScreen({ showWelcome }: { showWelcome: boolean }): React.JSX
       </div>
     </div>
   )
-}
-
-function compactState(view: RunView): CompactState {
-  const run = view.activeRun
-  if (run?.action === 'compact' && (run.state === 'queued' || run.state === 'running')) return 'running'
-  if (run?.state === 'interrupted') return 'interrupted'
-  if (run !== null) return 'answering'
-  return compactable(view) ? 'ready' : 'empty'
 }
 
 /** The open chat (or a new one). Its own component, so the conversation's scroll hooks mount with their element. */
@@ -119,7 +98,6 @@ function ChatView(): React.JSX.Element {
   const [startRun] = useStartRunMutation()
   const [stopRun] = useStopRunMutation()
   const [resumeRun] = useResumeRunMutation()
-  const [compactChat] = useCompactChatMutation()
   const [rewindChat] = useRewindChatMutation()
   const composer = useRef<ComposerHandle>(null)
   const { storage } = usePlatform()
@@ -177,13 +155,6 @@ function ChatView(): React.JSX.Element {
       console.error('Could not send the edited message', error)
       throw error
     }
-  }
-
-  function compact(): void {
-    if (chatId === undefined) return
-    compactChat({ id: chatId })
-      .unwrap()
-      .catch((error: unknown) => console.error('Could not compact the chat', error))
   }
 
   async function rewind(runId: string): Promise<void> {
@@ -283,15 +254,7 @@ function ChatView(): React.JSX.Element {
                     onPick={pick}
                     options={<AnswerOptions chatId={chatId} model={model} />}
                   />
-                  <LiveContextPopover
-                    context={context}
-                    activeRun={activeRun}
-                    compact={
-                      chatId !== undefined && view !== null
-                        ? { state: compactState(view), onCompact: compact }
-                        : undefined
-                    }
-                  />
+                  <LiveContextPopover context={context} activeRun={activeRun} />
                 </div>
               }
             />

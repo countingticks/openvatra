@@ -1,4 +1,3 @@
-import { Button } from '@app/ui/button'
 import { Hint } from '@app/ui/Hint'
 import { Popover, PopoverContent, PopoverTrigger } from '@app/ui/popover'
 import { formatTokens } from '@app/lib/formatTokens'
@@ -43,23 +42,8 @@ function Gauge({ share }: { share: number }): React.JSX.Element {
   )
 }
 
-/** Why Compact now can or cannot run: ready, or what is in the way. */
-export type CompactState = 'ready' | 'answering' | 'interrupted' | 'empty' | 'running'
-
-const compactHints: Record<Exclude<CompactState, 'ready' | 'running'>, string> = {
-  answering: 'Stop the answer first',
-  interrupted: 'Continue the cut-off answer first',
-  empty: 'Nothing to summarise yet'
-}
-
 /** The context button and its popover; nothing while the size is 0 (a new chat, a removed model). */
-export function ContextPopover({
-  context,
-  compact
-}: {
-  context: ContextUse | null
-  compact?: { state: CompactState; onCompact: () => void }
-}): React.JSX.Element | null {
+export function ContextPopover({ context }: { context: ContextUse | null }): React.JSX.Element | null {
   if (context === null || context.size === 0) return null
   const { used, size } = context
   const rows = contextRows(context)
@@ -100,25 +84,6 @@ export function ContextPopover({
             </li>
           ))}
         </ul>
-        {compact && (
-          <Hint
-            label={
-              compact.state === 'ready' || compact.state === 'running' ? null : compactHints[compact.state]
-            }
-            describe
-          >
-            <Button
-              variant="outline"
-              size="sm"
-              aria-disabled={compact.state !== 'ready' || undefined}
-              onClick={() => {
-                if (compact.state === 'ready') compact.onCompact()
-              }}
-            >
-              {compact.state === 'running' ? 'Summarising…' : 'Compact now'}
-            </Button>
-          </Hint>
-        )}
       </PopoverContent>
     </Popover>
   )
