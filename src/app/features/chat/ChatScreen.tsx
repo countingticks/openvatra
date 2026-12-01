@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { ArrowDown } from 'lucide-react'
 import {
+  useBranchChatMutation,
   useCompactChatMutation,
   useGetChatQuery,
   useResumeRunMutation,
@@ -15,7 +16,7 @@ import { ModelButton, WelcomeCard } from '@app/features/models'
 import { answerState, Transcript, useLiveAnswer, useRunView, type RunView } from '@app/features/runs'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
-import { routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
+import { navigated, routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
 import { Ember } from '@app/ui/Ember'
 import { Hint } from '@app/ui/Hint'
@@ -102,6 +103,7 @@ function ChatView(): React.JSX.Element {
   const [resumeRun] = useResumeRunMutation()
   const [compactChat] = useCompactChatMutation()
   const [rewindChat] = useRewindChatMutation()
+  const [branchChat] = useBranchChatMutation()
   const composer = useRef<ComposerHandle>(null)
   const { storage } = usePlatform()
   const { showLatest, jumpToLatest } = useFollowEnd(scroller, chatId)
@@ -177,6 +179,16 @@ function ChatView(): React.JSX.Element {
     }
   }
 
+  async function branch(seq: number): Promise<void> {
+    if (chatId === undefined) return
+    try {
+      const result = await branchChat({ id: chatId, body: { seq } }).unwrap()
+      dispatch(navigated({ tab: 'chat', chatId: result.chatId }))
+    } catch (error) {
+      console.error('Could not branch the chat', error)
+    }
+  }
+
   function resume(runId: string): void {
     resumeRun({ id: runId })
       .unwrap()
@@ -241,6 +253,7 @@ function ChatView(): React.JSX.Element {
                 onRegenerate={regenerate}
                 onEdit={edit}
                 onRewind={rewind}
+                onBranch={(seq) => void branch(seq)}
               />
             )}
           </div>

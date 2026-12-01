@@ -933,6 +933,35 @@ describe('ChatScreen', () => {
       expect(message()).toHaveValue('half typed')
     })
 
+    it('Branch posts the answer seq and opens the new chat, so Back returns', async () => {
+      const { coreHttp, store } = show({ open: { transcript: done() } })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({ status: 201, body: { chatId: 'c2' } }))
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Branch from here' }))
+
+      await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c2' }))
+      expect(coreWrites(coreHttp)).toContainEqual({
+        method: 'POST',
+        path: '/api/chats/c1/branch',
+        body: { seq: 3 }
+      })
+      expect(selectCanGoBack(store.getState())).toBe(true)
+    })
+
+    it('a refused branch is logged and leaves the route on the chat', async () => {
+      const { coreHttp, store } = show({ open: { transcript: done() } })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({
+        status: 400,
+        body: { error: 'bad_request', message: 'not an answer' }
+      }))
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Branch from here' }))
+
+      await waitFor(() => expect(logged).toHaveBeenCalledWith('Could not branch the chat', expect.anything()))
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c1' })
+    })
+
     it('swaps the old turn for the new one as the events arrive', async () => {
       const { push } = show({ open: { transcript: done() } })
       expect(await within(conversation()).findByText('old answer')).toBeInTheDocument()

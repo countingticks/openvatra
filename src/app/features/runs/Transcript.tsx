@@ -37,6 +37,8 @@ interface TranscriptProps {
   onEdit(runId: string, text: string, quotes: Quote[]): Promise<void>
   /** Removes this run and every later one and puts its first message in the box; resolves when that is done or failed. */
   onRewind(runId: string): Promise<void>
+  /** Makes a new chat with the conversation up to this answer and opens it. */
+  onBranch(seq: number): void
   /** The element the transcript scrolls in: earlier entries mount as it nears the top, keeping the reader's place. */
   scroller?: React.RefObject<HTMLElement | null>
 }
@@ -60,6 +62,7 @@ export function Transcript({
   onRegenerate,
   onEdit,
   onRewind,
+  onBranch,
   scroller
 }: TranscriptProps): React.JSX.Element {
   const [editing, setEditing] = useState<string | null>(null)
@@ -153,6 +156,7 @@ export function Transcript({
               stats={entry.stats}
               time={entry.time}
               onRegenerate={idle && entry === last && !entry.failed ? onRegenerate : undefined}
+              onBranch={entry.failed ? undefined : () => onBranch(entry.seq)}
             />
           </AnswerBlock>
         )
