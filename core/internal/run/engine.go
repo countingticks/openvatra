@@ -366,8 +366,8 @@ type retraction struct {
 	Inputs []userInput
 }
 
-// retractFrom retracts runID and every later run of chat that still has a message; runID "" means the last
-// run with a message left. The caller holds mu.
+// retractFrom retracts runID and every later run of chat that still has a message; runID "" means only the last
+// run with an input left (a compact-only run has none, so Replace skips it). The caller holds mu.
 func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID string) (retraction, error) {
 	if chat.ActiveRun != "" {
 		return retraction{}, ErrChatBusy
@@ -376,21 +376,25 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 	if err != nil {
 		return retraction{}, err
 	}
-	// A run has a message when one of its rows is not retracted.
-	has := map[string]bool{}
+	// A run has a message when one of its rows is not retracted, and an input when one of those is a user row.
+	has, hasInput := map[string]bool{}, map[string]bool{}
 	for _, m := range msgs {
 		if !m.Retracted {
 			has[m.RunID] = true
+			hasInput[m.RunID] = hasInput[m.RunID] || m.Role == "user"
 		}
 	}
 	from := -1
 	for i := len(runs) - 1; i >= 0; i-- {
-		if !has[runs[i].ID] {
+		if runID == "" {
+			if hasInput[runs[i].ID] {
+				from = i
+				break
+			}
 			continue
 		}
-		if runID == "" {
-			from = i
-			break
+		if !has[runs[i].ID] {
+			continue
 		}
 		if runs[i].ID == runID {
 			from = i

@@ -1500,6 +1500,29 @@ func TestCompactNow(t *testing.T) {
 		}
 	})
 
+	t.Run("Rewind to the second turn retracts the compact run too: the next prompt has no summary", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"), answer("a5"))
+		compacted := compactNow(f, chatID)
+		f.finished(compacted.RunID)
+		_, runs, _, err := f.store.Transcript(bg, chatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.eng.Rewind(bg, chatID, runs[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.retracted(chatID); !slices.Contains(got, compacted.RunID) {
+			t.Fatalf("retracted %v", got)
+		}
+		f.say(chatID, "q5")
+		if sys := f.model.Requests()[5].Messages[0].Parts[0].Text; strings.Contains(sys, "SUMMARY") {
+			t.Fatalf("system %q", sys)
+		}
+		if got := f.prompt(5); !slices.Equal(got, []string{"user:q1", "assistant:a1", "user:q5"}) {
+			t.Fatalf("prompt %v", got)
+		}
+	})
+
 	t.Run("a compact run never titles the chat", func(t *testing.T) {
 		f := newTitleFixture(t, answer("a1"), answer("Title"), answer("a2"), answer("a3"), answer("a4"), answer("SUMMARY"))
 		first, _ := f.say("", "q1")
@@ -1716,6 +1739,31 @@ func (f *fixture) retracted(chatID string) []string {
 }
 
 func TestReplace(t *testing.T) {
+	t.Run("after Compact now regenerate retracts the last turn, not the compact run, and keeps the summary", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"), answer("a3"), answer("a4"), answer("SUMMARY"), answer("a4 again"))
+		first, _ := f.say("", "q1")
+		f.say(first.ChatID, "q2")
+		f.say(first.ChatID, "q3")
+		fourth, _ := f.say(first.ChatID, "q4")
+		compacted, err := f.eng.Compact(bg, first.ChatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.finished(compacted.RunID)
+		if _, fin := f.replace(first.ChatID, ""); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		if got := f.retracted(first.ChatID); !slices.Equal(got, []string{fourth.RunID, fourth.RunID}) {
+			t.Fatalf("retracted %v", got)
+		}
+		if sys := f.model.Requests()[5].Messages[0].Parts[0].Text; !strings.HasSuffix(sys, "Summary of the earlier conversation:\nSUMMARY") {
+			t.Fatalf("system %q", sys)
+		}
+		if got := f.prompt(5); !slices.Equal(got, []string{"user:q3", "assistant:a3", "user:q4"}) {
+			t.Fatalf("prompt %v", got)
+		}
+	})
+
 	t.Run("regenerate retracts the last run and a new run answers the same input without the old answer", func(t *testing.T) {
 		f := newFixture(t, answer("a1"), answer("a2"), answer("a2 again"))
 		first, _ := f.say("", "q1")
