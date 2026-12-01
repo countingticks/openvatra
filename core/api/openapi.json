@@ -552,12 +552,69 @@
         ],
         "type": "object"
       },
+      "CompactRequested": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "focus": {
+            "description": "what the summary should focus on, at most 1,000 characters once trimmed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId"
+        ],
+        "type": "object"
+      },
+      "CompactRequestedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CompactRequested"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "compact.requested"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
       "CompactionCompleted": {
         "properties": {
           "chatId": {
             "type": "string"
           },
           "firstKeptSeq": {
+            "type": "integer"
+          },
+          "focus": {
+            "description": "the request's focus; absent = none",
+            "type": "string"
+          },
+          "requestSeq": {
+            "description": "the compact.requested it ends; absent = an automatic compaction",
             "type": "integer"
           },
           "summary": {
@@ -597,6 +654,110 @@
           "type": {
             "enum": [
               "compaction.completed"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
+      "CompactionFailed": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/components/schemas/RunError"
+          },
+          "requestSeq": {
+            "description": "the compact.requested it ends",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chatId",
+          "requestSeq",
+          "error"
+        ],
+        "type": "object"
+      },
+      "CompactionFailedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CompactionFailed"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "compaction.failed"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
+      "CompactionSkipped": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "requestSeq": {
+            "description": "the compact.requested it ends",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chatId",
+          "requestSeq"
+        ],
+        "type": "object"
+      },
+      "CompactionSkippedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CompactionSkipped"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "compaction.skipped"
             ],
             "type": "string"
           },
@@ -921,6 +1082,15 @@
           },
           {
             "$ref": "#/components/schemas/CompactionCompletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CompactRequestedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CompactionFailedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CompactionSkippedEvent"
           },
           {
             "$ref": "#/components/schemas/SchedStateEvent"
@@ -3183,7 +3353,7 @@
                 }
               }
             },
-            "description": "Error. Codes: chat_not_found, chat_busy, nothing_to_compact, chat_unavailable."
+            "description": "Error. Codes: chat_not_found, compact_pending, nothing_to_compact, chat_unavailable."
           }
         },
         "summary": "Summarise the chat's earlier messages now, keeping the last two turns",

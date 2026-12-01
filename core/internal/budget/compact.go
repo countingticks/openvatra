@@ -85,8 +85,9 @@ func NowCut(msgs []Message) (cutAt int64, ok bool) {
 	return starts[len(starts)-2], true
 }
 
-// CompactRequest is one compaction call: the previous summary ("" = none) and one piece.
-func CompactRequest(model, system, prev string, piece []Message, w Window) provider.Request {
+// CompactRequest is one compaction call: the previous summary ("" = none), one piece, and what the summary should
+// focus on ("" = none).
+func CompactRequest(model, system, prev, focus string, piece []Message, w Window) provider.Request {
 	if prev == "" {
 		prev = "none"
 	}
@@ -96,7 +97,11 @@ func CompactRequest(model, system, prev string, piece []Message, w Window) provi
 			lines = append(lines, l)
 		}
 	}
-	user := "Previous summary:\n" + prev + "\n\nConversation to summarise:\n" + strings.Join(lines, "\n\n") + "\n\nWrite the new summary."
+	user := "Previous summary:\n" + prev + "\n\nConversation to summarise:\n" + strings.Join(lines, "\n\n")
+	if focus != "" {
+		user += "\n\nFocus the summary on: " + focus
+	}
+	user += "\n\nWrite the new summary."
 	return provider.Request{
 		Model:      model,
 		Messages:   []provider.Message{provider.TextMessage("system", system), provider.TextMessage("user", user)},

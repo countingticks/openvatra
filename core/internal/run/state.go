@@ -22,15 +22,29 @@ const (
 	Failed      Status = "failed"
 )
 
+// ItemKind is what an inbox item asks the run to do.
+type ItemKind string
+
+const (
+	InputItem   ItemKind = "input"
+	CompactItem ItemKind = "compact"
+)
+
+// InboxItem is an input or a compact request received and not yet handled.
+type InboxItem struct {
+	Kind  ItemKind
+	Seq   int64  // the input.received or compact.requested seq
+	Focus string // compact only
+}
+
 // State is everything the loop needs. It is folded from the run's events and never stored.
 type State struct {
 	ID, ChatID, Profile, Model string
 	Status                     Status
-	Inbox                      []string // input texts received and not yet answered, oldest first
-	Answers                    int      // message.completed events so far
+	Inbox                      []InboxItem // inputs and compact requests not yet handled, oldest first
+	Answers                    int         // message.completed events so far
 	LastSeq                    int64
-	Compact                    bool // a compact-only run (run.queued action compact)
-	Compacted                  bool // this run wrote a compaction.completed, or found nothing to cut
+	Failure                    *event.RunError // the last compact request's failure, until a later item succeeds
 
 	// WantTitle is never folded: the engine sets it when the run should title its chat after the first answer.
 	WantTitle bool
@@ -45,20 +59,36 @@ func Fold(s State, e event.Event) State {
 		if json.Unmarshal(e.Data, &p) == nil {
 			s.ID, _ = strings.CutPrefix(e.Stream, "run:")
 			s.ChatID, s.Profile, s.Model, s.Status = p.ChatID, p.Profile, p.Model, Queued
-			s.Compact = p.Action == "compact"
 		}
-	case "compaction.completed":
-		s.Compacted = true
 	case "input.received":
-		var p event.InputReceived
+		s.Inbox = push(s.Inbox, InboxItem{Kind: InputItem, Seq: e.Seq})
+	case "compact.requested":
+		var p event.CompactRequested
 		if json.Unmarshal(e.Data, &p) == nil {
-			s.Inbox = append(s.Inbox[:len(s.Inbox):len(s.Inbox)], p.Text)
+			s.Inbox = push(s.Inbox, InboxItem{Kind: CompactItem, Seq: e.Seq, Focus: p.Focus})
 		}
 	case "message.completed":
 		s.Answers++
+		s.Failure = nil
 		// With Steps: 1, one answer per input: the answer is to the oldest input waiting.
-		if len(s.Inbox) > 0 {
+		if len(s.Inbox) > 0 && s.Inbox[0].Kind == InputItem {
 			s.Inbox = s.Inbox[1:]
+		}
+	case "compaction.completed":
+		var p event.CompactionCompleted
+		if json.Unmarshal(e.Data, &p) == nil && headIs(s, p.RequestSeq) {
+			s.Inbox, s.Failure = s.Inbox[1:], nil
+		}
+	case "compaction.skipped":
+		var p event.CompactionSkipped
+		if json.Unmarshal(e.Data, &p) == nil && headIs(s, p.RequestSeq) {
+			s.Inbox, s.Failure = s.Inbox[1:], nil
+		}
+	case "compaction.failed":
+		var p event.CompactionFailed
+		if json.Unmarshal(e.Data, &p) == nil && headIs(s, p.RequestSeq) {
+			runErr := p.Error
+			s.Inbox, s.Failure = s.Inbox[1:], &runErr
 		}
 	case "run.started":
 		s.Status = Running
@@ -75,6 +105,17 @@ func Fold(s State, e event.Event) State {
 	return s
 }
 
+// push appends without writing into a backing array another State may share.
+func push(inbox []InboxItem, it InboxItem) []InboxItem {
+	return append(inbox[:len(inbox):len(inbox)], it)
+}
+
+// headIs reports whether the inbox's head is the compact request with seq requestSeq; an automatic compaction
+// (requestSeq 0) ends none.
+func headIs(s State, requestSeq int64) bool {
+	return requestSeq != 0 && len(s.Inbox) > 0 && s.Inbox[0].Kind == CompactItem && s.Inbox[0].Seq == requestSeq
+}
+
 // Action is what the worker does next.
 type Action int
 
@@ -83,7 +124,7 @@ const (
 	AskModel                // answer the oldest input in the inbox
 	Finish                  // every input is answered: end the run
 	Title                   // ask the model for the chat's title, once, after the run's first answer
-	Summarise               // a compact-only run summarises before anything else
+	Summarise               // serve the compact request at the head of the inbox
 )
 
 // Next picks the action for s under profile p. It is pure.
@@ -92,14 +133,14 @@ func Next(s State, p profile.Profile) Action {
 	case Done, Stopped, Failed, Interrupted:
 		return Idle
 	}
-	if s.Compact && !s.Compacted {
-		return Summarise
-	}
 	if p.Title && s.WantTitle && s.Answers > 0 {
 		return Title
 	}
-	if len(s.Inbox) > 0 {
-		return AskModel
+	if len(s.Inbox) == 0 {
+		return Finish
 	}
-	return Finish
+	if s.Inbox[0].Kind == CompactItem {
+		return Summarise
+	}
+	return AskModel
 }
