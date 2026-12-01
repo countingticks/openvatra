@@ -66,6 +66,15 @@ const answer = (seq: number, overrides: Partial<TranscriptItem> = {}, runId = 'r
   ...overrides
 })
 
+const summary = (seq: number, overrides: Partial<TranscriptItem> = {}): TranscriptItem => ({
+  kind: 'summary',
+  seq,
+  runId: 'r1',
+  time: 0,
+  text: 'SUMMARY',
+  ...overrides
+})
+
 const frame = (type: string, data: object, stream = 'run:r1'): Event =>
   ({ type, stream, v: 1, time: 0, data }) as Event
 
@@ -406,11 +415,56 @@ describe('Transcript', () => {
     expect(screen.queryByText('Stopped')).toBeNull()
   })
 
-  it('marks where earlier messages were summarised', () => {
-    show(transcript([{ kind: 'summary', seq: 1, runId: 'r1', time: 0, text: 'SUMMARY' }, input(2, 'Hi')]))
+  it('shows what a summary saved and opens to its text', () => {
+    show(
+      transcript([
+        summary(1, { tokensBefore: 18637, tokensAfter: 2150, text: 'The **gist**' }),
+        input(2, 'Hi')
+      ])
+    )
 
-    expect(screen.getByText('Earlier messages summarised')).toBeInTheDocument()
-    expect(screen.getByText('Earlier messages summarised').querySelector('time')).toBeNull()
+    const line = screen.getByRole('button', { name: 'Earlier messages summarised · 18k → 2.1k tokens' })
+    expect(line).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(line)
+    expect(line).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('gist')).toBeInTheDocument()
+    fireEvent.click(line)
+    expect(line).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('gist')).toBeNull()
+  })
+
+  it('reads just "Earlier messages summarised" for a summary without token numbers', () => {
+    show(transcript([summary(1), input(2, 'Hi')]))
+
+    expect(screen.getByRole('button', { name: 'Earlier messages summarised' })).toBeInTheDocument()
+  })
+
+  it('says "Summarising earlier messages…" while a compact run has no summary', () => {
+    const compacting = run({ state: 'running', action: 'compact' })
+    show(transcript([input(1, 'Hi'), answer(2)], [run({ id: 'r0' }), compacting], compacting))
+
+    expect(screen.getByText('Summarising earlier messages…')).toBeInTheDocument()
+  })
+
+  it('keeps Regenerate on the last answer after a compact-only run', () => {
+    const compact = run({ id: 'r2', action: 'compact' })
+    show(transcript([input(1, 'Hi'), answer(2), summary(3, { runId: 'r2' })], [run(), compact]))
+
+    expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument()
+  })
+
+  it('shows a failed compact run without Retry, and the answer before it keeps Regenerate', () => {
+    const failed = run({
+      id: 'r2',
+      action: 'compact',
+      state: 'failed',
+      error: { code: 'backend_failed', message: 'The summary failed.' }
+    })
+    show(transcript([input(1, 'Hi'), answer(2)], [run(), failed]))
+
+    expect(screen.getByText('The summary failed.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument()
   })
 
   it('offers Continue for an interrupted run and model settings only for failures they fix', () => {

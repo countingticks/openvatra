@@ -33,10 +33,20 @@ export type TranscriptEntry =
       partial: boolean
       failed: boolean
     }
-  | { kind: 'summary'; key: string; runId: string; seq: number }
+  | {
+      kind: 'summary'
+      key: string
+      runId: string
+      seq: number
+      text: string
+      tokensBefore: number | null
+      tokensAfter: number | null
+      firstKeptSeq: number | null
+    }
+  | { kind: 'summarising'; key: string; runId: string }
   | { kind: 'live'; key: string; runId: string }
-  | { kind: 'notice'; key: string; runId: string; notice: 'interrupted' }
-  | { kind: 'notice'; key: string; runId: string; notice: 'failed'; error: RunError }
+  | { kind: 'notice'; key: string; runId: string; notice: 'interrupted'; compact: boolean }
+  | { kind: 'notice'; key: string; runId: string; notice: 'failed'; error: RunError; compact: boolean }
 
 export interface RunView {
   seq: number
@@ -98,13 +108,20 @@ function runEntries(
   const answers = items.filter((item) => item.kind === 'answer')
   const answering = active?.id === runId && (active.state === 'queued' || active.state === 'running')
   const interrupted = active?.id === runId && active.state === 'interrupted'
+  const compact = (run ?? (active?.id === runId ? active : undefined))?.action === 'compact'
 
   const out: TranscriptEntry[] = summaries.map((item) => ({
     kind: 'summary',
     key: `seq:${item.seq}`,
     runId,
-    seq: item.seq
+    seq: item.seq,
+    text: item.text ?? '',
+    tokensBefore: item.tokensBefore ?? null,
+    tokensAfter: item.tokensAfter ?? null,
+    firstKeptSeq: item.firstKeptSeq ?? null
   }))
+  const summarising = compact && answering && summaries.length === 0
+  if (summarising) out.push({ kind: 'summarising', key: `summarising:${runId}`, runId })
   let waiting = false
   inputs.forEach((input, i) => {
     out.push(inputEntry(input, waiting))
@@ -119,10 +136,11 @@ function runEntries(
   answers.slice(inputs.length).forEach((answer) => out.push(answerEntry(answer)))
   // Before its input arrives the run shows a live answer; once every input is answered the run is only
   // finishing (a title step), so nothing live follows the last answer.
-  if (answering && inputs.length === 0) out.push({ kind: 'live', key: `live:${runId}`, runId })
-  if (interrupted) out.push({ kind: 'notice', key: `notice:${runId}`, runId, notice: 'interrupted' })
+  if (answering && inputs.length === 0 && !summarising)
+    out.push({ kind: 'live', key: `live:${runId}`, runId })
+  if (interrupted) out.push({ kind: 'notice', key: `notice:${runId}`, runId, notice: 'interrupted', compact })
   if (run?.state === 'failed' && run.error) {
-    out.push({ kind: 'notice', key: `notice:${runId}`, runId, notice: 'failed', error: run.error })
+    out.push({ kind: 'notice', key: `notice:${runId}`, runId, notice: 'failed', error: run.error, compact })
   }
   return out
 }
@@ -137,7 +155,16 @@ export function runView(transcript: Transcript): RunView {
     else byRun.set(item.runId, [item])
   }
   const runs = new Map(transcript.runs.map((run) => [run.id, run]))
-  const entries = [...byRun].flatMap(([runId, items]) => runEntries(runId, items, activeRun, runs.get(runId)))
+  const groups = [...byRun]
+  // A compact run may have no item yet (still summarising) or ever (failed): it shows from its snapshot, in
+  // transcript order: before the first run whose items come after the run was queued.
+  for (const run of transcript.runs) {
+    const shows = run.id === activeRun?.id || run.state === 'failed'
+    if (run.action !== 'compact' || !shows || byRun.has(run.id)) continue
+    const at = groups.findIndex(([, items]) => Math.min(...items.map((item) => item.seq)) > run.seq)
+    groups.splice(at < 0 ? groups.length : at, 0, [run.id, []])
+  }
+  const entries = groups.flatMap(([runId, items]) => runEntries(runId, items, activeRun, runs.get(runId)))
   return { seq: transcript.seq, entries, activeRun }
 }
 
@@ -190,7 +217,8 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
         profile: event.data.profile,
         model: event.data.model,
         seq,
-        error: null
+        error: null,
+        ...(event.data.action ? { action: event.data.action } : {})
       }
       return { ...next, runs: [...next.runs, run], activeRun: run }
     }
@@ -234,7 +262,16 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
     case 'compaction.completed': {
       const items: TranscriptItem[] = [
         ...next.items,
-        { kind: 'summary', seq, runId, time: event.time, text: event.data.summary }
+        {
+          kind: 'summary',
+          seq,
+          runId,
+          time: event.time,
+          text: event.data.summary,
+          tokensBefore: event.data.tokensBefore,
+          tokensAfter: event.data.tokensAfter,
+          firstKeptSeq: event.data.firstKeptSeq
+        }
       ]
       const kept = items.filter((item) => item.seq >= event.data.firstKeptSeq && counted(item)).length
       return {
@@ -378,4 +415,15 @@ export function messagesAfter(entries: TranscriptEntry[], key: string): number {
   const at = entries.findIndex((entry) => entry.key === key)
   if (at < 0) return 0
   return entries.slice(at + 1).filter((entry) => entry.kind === 'input' || entry.kind === 'answer').length
+}
+
+/** Whether Compact now would summarise anything: core's `budget.NowCut` rule over the entries. */
+export function compactable(view: RunView): boolean {
+  const summaries = view.entries.filter((entry) => entry.kind === 'summary')
+  const last = summaries.reduce<(typeof summaries)[number] | null>(
+    (best, entry) => (best === null || entry.seq > best.seq ? entry : best),
+    null
+  )
+  const from = last === null ? 0 : (last.firstKeptSeq ?? last.seq)
+  return view.entries.filter((entry) => entry.kind === 'input' && entry.seq >= from).length >= 4
 }

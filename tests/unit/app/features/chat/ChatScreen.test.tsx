@@ -676,6 +676,74 @@ describe('ChatScreen', () => {
     expect(screen.queryByRole('button', { name: /^Context:/ })).not.toBeInTheDocument()
   })
 
+  describe('/compact', () => {
+    const turns = (n: number): Transcript =>
+      transcript({
+        seq: 2 * n,
+        items: Array.from({ length: n }, (_, i) => [
+          input(2 * i + 1, `q${i}`),
+          answer(2 * i + 2, `a${i}`)
+        ]).flat(),
+        runs: [run({ state: 'done' })],
+        context: {
+          used: 3000,
+          size: 32768,
+          parts: { system: 0, messages: 0, messageCount: 0, search: 0, files: 0 }
+        }
+      })
+    // The chat has loaded once its context meter is there; the command needs the loaded transcript.
+    const box = async (): Promise<HTMLElement> => {
+      await screen.findByRole('button', { name: /^Context: / })
+      return screen.findByRole('textbox', { name: 'Message' })
+    }
+
+    it('runs /compact from the composer, and shows the row as "Summarising…" once its run is queued', async () => {
+      const { coreHttp, push } = show({ open: { transcript: turns(4) } })
+      coreHttp.respond('POST', '/api/chats/c1/compact', () => ({
+        status: 202,
+        body: { runId: 'r9', time: 0, chatId: 'c1', seq: 9 }
+      }))
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/compact' } })
+      fireEvent.keyDown(field, { key: 'Enter' })
+      await waitFor(() =>
+        expect(coreWrites(coreHttp).filter((write) => write.path === '/api/chats/c1/compact')).toHaveLength(1)
+      )
+      expect(field).toHaveValue('')
+
+      await push(
+        event(
+          'run.queued',
+          9,
+          {
+            chatId: 'c1',
+            model: 'tiny',
+            origin: 'user',
+            profile: 'chat',
+            requestId: 'compact:r9',
+            action: 'compact'
+          },
+          'run:r9'
+        )
+      )
+      fireEvent.change(field, { target: { value: '/' } })
+      const row = await screen.findByRole('option', { name: /compact/ })
+      expect(row).toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('Summarising…')
+    })
+
+    it('shows the row disabled with a reason in a chat of three turns', async () => {
+      show({ open: { transcript: turns(3) } })
+
+      fireEvent.change(await box(), { target: { value: '/' } })
+
+      const row = await screen.findByRole('option', { name: /compact/ })
+      expect(row).toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('Nothing to summarise yet')
+    })
+  })
+
   it('closes the model popover when the context popover opens, and the other way round', async () => {
     show({
       open: {

@@ -6,6 +6,7 @@ import {
   answerState,
   applyRunEvent,
   chatIdOf,
+  compactable,
   emptyTranscript,
   estimateTokens,
   firstInputs,
@@ -115,6 +116,19 @@ describe('runView over core replay fixtures', () => {
     ])
     const compaction = events.findIndex((event) => event.type === 'compaction.completed')
     expect(fold(events.slice(0, compaction + 1)).context.used).toBe(819)
+  })
+
+  it('compact_now: run5 shows "summarising" until its summary arrives, which sets the context use', () => {
+    const events = fixture('compact_now')
+    const started = events.findIndex((event) => event.type === 'run.started' && event.stream === 'run:run5')
+    const during = runView(fold(events.slice(0, started + 1)))
+    const after = fold(events)
+    const summary = runView(after).entries.find((entry) => entry.kind === 'summary')
+
+    expect(during.entries.at(-1)).toMatchObject({ kind: 'summarising', runId: 'run5' })
+    expect(runView(after).entries.some((entry) => entry.kind === 'summarising')).toBe(false)
+    expect(summary).toMatchObject({ tokensBefore: 109, tokensAfter: 87, firstKeptSeq: 14 })
+    expect(after.context.used).toBe(87)
   })
 
   it('overflow_fail: run3 ends with a failed notice and has no answer', () => {
@@ -517,5 +531,106 @@ describe('quotedInput', () => {
     const quotes = [{ text: 'a', reply: 'r1' }, { text: 'b' }]
     expect(quotedInput('why?', quotes)).toBe('> a\n\nr1\n\n> b\n\nwhy?')
     expect(quotedInput('  ', quotes)).toBe('> a\n\nr1\n\n> b')
+  })
+})
+
+describe('compact runs', () => {
+  const queued = (action?: 'compact'): Event =>
+    ({
+      type: 'run.queued',
+      stream: 'run:r1',
+      seq: 1,
+      v: 1,
+      time: 0,
+      data: { chatId: 'c1', model: 'tiny', origin: 'user', profile: 'chat', requestId: 'q', action }
+    }) as Event
+  const base = (): Transcript => ({ ...emptyTranscript })
+
+  it('run.queued puts the action on the run; an ask run has none', () => {
+    const compact = applyRunEvent(base(), queued('compact'))
+    const ask = applyRunEvent(base(), { ...queued(), data: { ...queued().data, action: undefined } } as Event)
+
+    expect(compact.activeRun?.action).toBe('compact')
+    expect(compact.runs[0].action).toBe('compact')
+    expect(ask.activeRun).not.toHaveProperty('action')
+  })
+
+  it('an input received while it compacts goes between "summarising" and the live answer', () => {
+    const transcript: Transcript = {
+      ...base(),
+      seq: 2,
+      items: [{ kind: 'input', seq: 2, runId: 'r1', time: 0, text: 'more' }],
+      runs: [run({ action: 'compact' })],
+      activeRun: run({ action: 'compact' })
+    }
+
+    expect(runView(transcript).entries.map((entry) => entry.kind)).toEqual(['summarising', 'input', 'live'])
+  })
+
+  it.each([
+    ['compact', true],
+    ['ask', false]
+  ] as const)('a failed %s run has a notice with compact %s', (kind, compact) => {
+    const failed = run({
+      state: 'failed',
+      error: { code: 'backend_failed', message: 'x' },
+      ...(kind === 'compact' ? { action: 'compact' as const } : {})
+    })
+    const transcript: Transcript = {
+      ...base(),
+      items: [{ kind: 'input', seq: 1, runId: 'r1', time: 0, text: 'hi' }],
+      runs: [failed]
+    }
+
+    expect(runView(transcript).entries.at(-1)).toMatchObject({ kind: 'notice', notice: 'failed', compact })
+  })
+
+  it('a failed compact run without items stays before the later ask run', () => {
+    const failed = run({
+      id: 'r1',
+      seq: 1,
+      state: 'failed',
+      action: 'compact',
+      error: { code: 'backend_failed', message: 'x' }
+    })
+    const ask = run({ id: 'r2', seq: 2, state: 'done' })
+    const transcript: Transcript = {
+      ...base(),
+      items: [
+        { kind: 'input', seq: 3, runId: 'r2', time: 0, text: 'again' },
+        { kind: 'answer', seq: 4, runId: 'r2', time: 0, parts: [{ kind: 'text', text: 'a' }] }
+      ],
+      runs: [failed, ask]
+    }
+
+    expect(shown(runView(transcript).entries)).toEqual(['failed backend_failed', 'input ag', 'answer a'])
+  })
+
+  const inputs = (n: number, from = 1): Transcript['items'] =>
+    Array.from({ length: n }, (_, i) => ({
+      kind: 'input' as const,
+      seq: from + i,
+      runId: 'r1',
+      time: 0,
+      text: 'q'
+    }))
+  const summary = (seq: number, firstKeptSeq: number): Transcript['items'][number] => ({
+    kind: 'summary',
+    seq,
+    runId: 'r1',
+    time: 0,
+    text: 's',
+    firstKeptSeq
+  })
+
+  it.each([
+    ['three inputs', inputs(3), false],
+    ['four inputs', inputs(4), true],
+    ['a summary leaving three inputs', [...inputs(4), summary(5, 2)], false],
+    ['a summary leaving four inputs', [...inputs(5), summary(6, 2)], true]
+  ])('compactable: %s', (_name, items, expected) => {
+    const view = runView({ ...base(), items, runs: [run({ state: 'done' })], activeRun: null })
+
+    expect(compactable(view)).toBe(expected)
   })
 })

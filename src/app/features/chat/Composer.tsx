@@ -1,8 +1,10 @@
-import { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowUp, Square } from 'lucide-react'
 import { usePlatform } from '@app/platform/usePlatform'
 import type { Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
+import { SlashMenu } from './SlashMenu'
+import { matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
 import { Hint } from '@app/ui/Hint'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
 
@@ -60,6 +62,8 @@ interface ComposerProps {
   onStop(): void
   /** The row under the box: the model button and the context meter. */
   footer: React.ReactNode
+  /** Slash commands offered when the draft starts with `/`. */
+  commands?: SlashCommand[]
 }
 
 /** The message box: a growing textarea with Send (or Stop while answering), its draft kept per chat. */
@@ -69,7 +73,8 @@ export function Composer({
   answering,
   onSend,
   onStop,
-  footer
+  footer,
+  commands = []
 }: ComposerProps): React.JSX.Element {
   const { storage } = usePlatform()
   const key = draftKey(chatId)
@@ -81,6 +86,16 @@ export function Composer({
   // The state as of the last event, read by handlers that run before React re-renders (two quick Enters).
   const current = useRef(machine)
   const field = useRef<HTMLTextAreaElement>(null)
+
+  // The slash menu: open while the draft is just `/letters` and a command matches. Esc closes it for
+  // this text, any edit reopens it; the active row restarts at the first one whenever the query changes.
+  const menuId = useId()
+  const [closedFor, setClosedFor] = useState<string | null>(null)
+  const [picked, setPicked] = useState({ query: '', index: 0 })
+  const query = slashQuery(text)
+  const matches = query === null ? [] : matchCommands(commands, query)
+  const menuOpen = matches.length > 0 && closedFor !== text
+  const active = picked.query === (query ?? '') ? picked.index : 0
 
   /** Moves the send cycle of `forKey`'s chat; an event for a chat no longer shown starts from idle there too. */
   const fire = (forKey: string, event: ComposerEvent): ComposerState => {
@@ -112,6 +127,7 @@ export function Composer({
 
   function change(next: string): void {
     setText(next)
+    setClosedFor(null)
     storage.set(key, next === '' ? null : next)
     fire(key, { type: 'edited' })
   }
@@ -177,8 +193,32 @@ export function Composer({
     changeQuotes(sentChatId, [])
   }
 
+  function runCommand(command: SlashCommand): void {
+    if (command.disabled !== null) return
+    command.run()
+    change('')
+  }
+
   function onKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
     if (event.nativeEvent.isComposing) return
+    if (menuOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        setPicked({ query: query ?? '', index: (active + step + matches.length) % matches.length })
+        return
+      }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        runCommand(matches[active])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setClosedFor(text)
+        return
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       void send()
@@ -190,7 +230,8 @@ export function Composer({
 
   const sending = shown.status === 'sending'
   return (
-    <div className="flex flex-col gap-2">
+    <div className="relative flex flex-col gap-2">
+      {menuOpen && <SlashMenu id={menuId} commands={matches} active={active} onPick={runCommand} />}
       <div className="flex flex-col gap-1.5 rounded-[18px] border bg-popover p-2 shadow-[0_1px_2px_rgba(24,24,27,0.06)]">
         {quotes.length > 0 && (
           <div className="flex max-h-[148px] flex-col gap-1 overflow-y-auto">
@@ -221,6 +262,9 @@ export function Composer({
             placeholder={chatId === undefined || chatId === '' ? 'Ask anything…' : 'Reply…'}
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
+            aria-autocomplete="list"
+            aria-controls={menuOpen ? menuId : undefined}
+            aria-activedescendant={menuOpen ? slashOptionId(menuId, active) : undefined}
             // Grows with its text up to 8 lines (22 px each, plus padding), then scrolls.
             className="field-sizing-content max-h-[188px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-[15px] leading-[22px] outline-none placeholder:text-muted-foreground"
           />

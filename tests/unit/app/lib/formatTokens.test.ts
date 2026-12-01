@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatTokens } from '@app/features/chat/formatTokens'
+import { formatTokens } from '@app/lib/formatTokens'
 
 describe('formatTokens', () => {
   it.each([
