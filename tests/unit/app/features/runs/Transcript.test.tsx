@@ -97,6 +97,7 @@ function show(
     onRewind?: Mock<(runId: string) => Promise<void>>
     scroller?: React.RefObject<HTMLElement | null>
     header?: React.ReactNode
+    reveal?: string | null
   } = {}
 ): Shown {
   const onContinue = vi.fn<(runId: string) => void>()
@@ -120,6 +121,7 @@ function show(
       onBranch={onBranch}
       header={options.header}
       scroller={options.scroller}
+      reveal={options.reveal}
     />
   )
   const push = (event: Event): void => {
@@ -841,6 +843,27 @@ describe('Transcript of a long chat', () => {
         }
       }
     )
+  })
+
+  it('renders the first question and every turn after it when its key is revealed', () => {
+    show(long, { reveal: 'seq:1' })
+
+    expect(questions()).toHaveLength(8)
+    expect(questions()[0]).toBe('Question 1')
+  })
+
+  it('renders the same questions when the revealed key is already in the window', () => {
+    show(long, { reveal: 'seq:13' })
+
+    expect(questions()).toEqual(['Question 6', 'Question 7', 'Question 8'])
+  })
+
+  it('marks each entry with its key and an input bubble and a finished answer for find', () => {
+    const { container } = show(long)
+
+    expect(container.querySelector('[data-entry="seq:15"]')).not.toBeNull()
+    expect(screen.getByText('Question 8').closest('[data-find]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-entry="seq:16"] [data-find]')).toHaveLength(1)
   })
 
   it('renders only its latest turns at first', () => {

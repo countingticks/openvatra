@@ -43,6 +43,8 @@ interface TranscriptProps {
   header?: React.ReactNode
   /** The element the transcript scrolls in: earlier entries mount as it nears the top, keeping the reader's place. */
   scroller?: React.RefObject<HTMLElement | null>
+  /** An entry's key the window must hold (find). */
+  reveal?: string | null
 }
 
 /** How far above the view the first rendered entry may be before the batch before it mounts. */
@@ -66,10 +68,11 @@ export function Transcript({
   onRewind,
   onBranch,
   header,
-  scroller
+  scroller,
+  reveal
 }: TranscriptProps): React.JSX.Element {
   const [editing, setEditing] = useState<string | null>(null)
-  const { start, sentinel } = useWindow(view.entries, scroller)
+  const { start, sentinel } = useWindow(view.entries, scroller, reveal ?? null)
   // Only the last turn can be regenerated, and nothing is redone while a run is at work.
   // A summary, the "summarising" line and a compact run's notice are not turns.
   const last = view.entries.findLast(
@@ -95,6 +98,7 @@ export function Transcript({
         return (
           <div className="flex flex-col items-end gap-1">
             <div
+              data-find
               className={cn(
                 'max-w-[80%] rounded-2xl bg-bubble px-4 py-2.5 text-[15px] leading-[1.55] whitespace-pre-wrap',
                 entry.queued && 'opacity-60'
@@ -219,7 +223,11 @@ export function Transcript({
           // Off-screen turns skip layout and paint: the sidebar's slide and window resizes change the column's
           // width every frame, which would otherwise re-wrap and repaint the whole chat. `auto` keeps each turn's
           // last measured height, so the scroll height stays put.
-          <div key={entry.key} className="[contain-intrinsic-size:auto_400px] [content-visibility:auto]">
+          <div
+            key={entry.key}
+            data-entry={entry.key}
+            className="[contain-intrinsic-size:auto_400px] [content-visibility:auto]"
+          >
             {render(entry)}
           </div>
         ))}
@@ -240,13 +248,17 @@ function keepFromEnd(el: HTMLElement, distance: number): void {
  */
 function useWindow(
   entries: TranscriptEntry[],
-  scroller: React.RefObject<HTMLElement | null> | undefined
+  scroller: React.RefObject<HTMLElement | null> | undefined,
+  reveal: string | null
 ): { start: number; sentinel: React.RefObject<HTMLDivElement | null> } {
   const windowed = typeof IntersectionObserver !== 'undefined'
   const [firstKey, setFirstKey] = useState<string | null>(null)
   const found = firstKey === null ? -1 : entries.findIndex((entry) => entry.key === firstKey)
   // Not set yet, or its entry is gone (rewound): start from the latest batch again.
-  const start = !windowed ? 0 : found >= 0 ? found : batchStart(entries, entries.length)
+  let start = !windowed ? 0 : found >= 0 ? found : batchStart(entries, entries.length)
+  // A reveal above the window grows it by whole batches, so scrolling up keeps loading from there.
+  const revealAt = windowed && reveal !== null ? entries.findIndex((entry) => entry.key === reveal) : -1
+  while (revealAt >= 0 && start > revealAt) start = batchStart(entries, start)
   const startKey = entries[start]?.key ?? null
   if (windowed && startKey !== firstKey) setFirstKey(startKey)
 

@@ -25,7 +25,7 @@ export function AnswerBlock({
       {reasoning !== '' && <ThinkingDisclosure label={thinkingLabel} reasoning={reasoning} />}
       {text !== '' &&
         (quotable ? (
-          <div data-quote>
+          <div data-quote data-find>
             <Markdown text={text} />
           </div>
         ) : (
