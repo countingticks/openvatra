@@ -36,6 +36,14 @@ export const liveSlice = createSlice({
           state.runs[runId] = entry
           return
         }
+        case 'prompt.progress': {
+          if (runId === null) return
+          const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }
+          const { processed, total } = event.data
+          entry.progress = { processed, total, since: entry.progress?.since ?? Date.now() }
+          state.runs[runId] = entry
+          return
+        }
         case 'message.partial': {
           if (runId === null) return
           const entry = state.runs[runId]

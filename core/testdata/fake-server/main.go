@@ -120,7 +120,8 @@ func main() {
 		defer burn.leave()
 		// Like a real server, max_tokens caps the answer; thinking doesn't count here, so a title call stays short.
 		var opts struct {
-			MaxTokens int `json:"max_tokens"`
+			MaxTokens      int  `json:"max_tokens"`
+			ReturnProgress bool `json:"return_progress"`
 		}
 		json.Unmarshal(body, &opts)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -154,6 +155,14 @@ func main() {
 				}
 			}
 			return len(ws), true
+		}
+		if opts.ReturnProgress {
+			total := len(body) / 4
+			for _, processed := range []int{0, total} {
+				if !frame(fmt.Sprintf(`{"choices":[],"prompt_progress":{"total":%d,"cache":0,"processed":%d,"time_ms":0}}`, total, processed)) {
+					return
+				}
+			}
 		}
 		if _, ok := words("reasoning_content", *reasoning, 0); !ok {
 			return

@@ -161,10 +161,14 @@ type ToolSchema struct {
 // Sampling: nil means the provider's default.
 type Sampling struct{ Temperature, TopP *float64 }
 
+// Progress is llama-server's own count of a prompt being read. Processed counts the cached tokens too.
+type Progress struct{ Processed, Total, Cached int }
+
 type Delta struct {
-	Kind PartKind // PartText, PartReasoning or PartToolCall
-	Text string
-	Call *ToolCall
+	Kind     PartKind // PartText, PartReasoning or PartToolCall
+	Text     string
+	Call     *ToolCall
+	Progress *Progress // set: a prompt-progress report; Kind and Text are unused
 }
 
 type Usage struct {

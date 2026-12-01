@@ -43,6 +43,23 @@ func TestScripted(t *testing.T) {
 		}
 	})
 
+	t.Run("progress deltas come first and add no parts", func(t *testing.T) {
+		s := NewScripted(Turn{Progress: []provider.Progress{{Processed: 0, Total: 9}, {Processed: 9, Total: 9}}, Text: []string{"hi"}})
+		var deltas []provider.Delta
+		res, err := s.Complete(context.Background(), provider.Request{}, func(d provider.Delta) { deltas = append(deltas, d) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []provider.Delta{
+			{Progress: &provider.Progress{Processed: 0, Total: 9}},
+			{Progress: &provider.Progress{Processed: 9, Total: 9}},
+			{Kind: provider.PartText, Text: "hi"},
+		}
+		if !reflect.DeepEqual(deltas, want) || !reflect.DeepEqual(res.Parts, []provider.Part{{Kind: provider.PartText, Text: "hi"}}) {
+			t.Fatalf("deltas = %+v, parts = %+v", deltas, res.Parts)
+		}
+	})
+
 	t.Run("a hanging turn returns its partial parts as cancelled when ctx ends", func(t *testing.T) {
 		s := NewScripted(Turn{Text: []string{"part"}, Hang: true})
 		ctx, cancel := context.WithCancel(context.Background())

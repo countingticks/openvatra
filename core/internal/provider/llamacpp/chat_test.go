@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -108,6 +109,32 @@ func TestCompleteStreamsReasoningThenText(t *testing.T) {
 	}
 }
 
+func TestCompleteReportsPromptProgress(t *testing.T) {
+	up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		sse(w,
+			`{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}],"prompt_progress":{"total":5050,"cache":5043,"processed":5043,"time_ms":14}}`,
+			`{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}],"prompt_progress":{"total":5050,"cache":5043,"processed":5050,"time_ms":20}}`,
+			`{"choices":[{"delta":{"content":"ok"}}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":5050,"completion_tokens":1}}`,
+			`[DONE]`)
+	}}
+	deltas, res, err := completeWith(t, up, hello())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []provider.Delta{
+		{Progress: &provider.Progress{Processed: 5043, Total: 5050, Cached: 5043}},
+		{Progress: &provider.Progress{Processed: 5050, Total: 5050, Cached: 5043}},
+		{Kind: provider.PartText, Text: "ok"},
+	}
+	if !reflect.DeepEqual(deltas, want) {
+		t.Fatalf("deltas = %+v", deltas)
+	}
+	if !slices.Equal(res.Parts, []provider.Part{{Kind: provider.PartText, Text: "ok"}}) {
+		t.Fatalf("parts = %+v", res.Parts)
+	}
+}
+
 func TestCompleteWithoutUsageIsNotExact(t *testing.T) {
 	up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) {
 		sse(w, `{"choices":[{"delta":{"content":"a"}}]}`, `[DONE]`)
@@ -141,11 +168,11 @@ func TestCompletePlainRequestBody(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	if !slices.Equal(keys, []string{"messages", "model", "stream", "stream_options"}) {
+	if !slices.Equal(keys, []string{"messages", "model", "return_progress", "stream", "stream_options"}) {
 		t.Fatalf("keys = %v", keys)
 	}
 	if string(m["model"]) != `"qwen"` || string(m["messages"]) != `[{"role":"user","content":"hi"}]` ||
-		string(m["stream"]) != "true" || string(m["stream_options"]) != `{"include_usage":true}` {
+		string(m["stream"]) != "true" || string(m["return_progress"]) != "true" || string(m["stream_options"]) != `{"include_usage":true}` {
 		t.Fatalf("body = %s", up.bodies()[0])
 	}
 }

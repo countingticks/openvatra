@@ -212,6 +212,36 @@ describe('Transcript', () => {
     expect(screen.getByText('Loading tiny…')).toBeInTheDocument()
   })
 
+  it('shows Reading context after a second', () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame']
+    })
+    const running = run({ state: 'running' })
+    const { push } = show(transcript([input(1, 'Hi')], [running], running))
+
+    push(frame('prompt.progress', { chatId: 'c1', processed: 600, total: 1000 }))
+    expect(screen.queryByText(/Reading context/)).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(screen.getByText('Reading context… 60%')).toBeInTheDocument()
+
+    push(frame('message.delta', { text: 'Hello', n: 1 }))
+    expect(screen.queryByText(/Reading context/)).toBeNull()
+    expect(screen.getByText('Hello')).toBeInTheDocument()
+  })
+
+  it('shows the model loading instead of progress', () => {
+    const running = run({ state: 'running' })
+    const { push } = show(transcript([input(1, 'Hi')], [running], running), { modelLoading: true })
+
+    push(frame('prompt.progress', { chatId: 'c1', processed: 600, total: 1000 }))
+
+    expect(screen.getByText('Loading tiny…')).toBeInTheDocument()
+    expect(screen.queryByText(/Reading context/)).toBeNull()
+  })
+
   it('copies only the text of an answer', async () => {
     show(
       transcript([

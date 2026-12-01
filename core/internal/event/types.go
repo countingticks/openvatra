@@ -155,6 +155,15 @@ type ReasoningDelta struct {
 
 func (ReasoningDelta) EventType() Type { return Type{Name: "reasoning.delta", V: 1, Class: Ephemeral} }
 
+// PromptProgress is how much of a long prompt the model has read; both counts leave out cached tokens.
+type PromptProgress struct {
+	ChatID    string `json:"chatId"`
+	Processed int    `json:"processed"`
+	Total     int    `json:"total"`
+}
+
+func (PromptProgress) EventType() Type { return Type{Name: "prompt.progress", V: 1, Class: Ephemeral} }
+
 // MessagePartial is the answer so far, sent to a client attaching mid-answer; it holds the deltas up to N.
 type MessagePartial struct {
 	Text      string `json:"text"`
@@ -273,6 +282,6 @@ var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
 	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, TurnRetracted{}, ChatDeleted{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
-	MessageDelta{}, ReasoningDelta{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
+	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
 	SchedState{},
 }

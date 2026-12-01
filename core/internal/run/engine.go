@@ -131,7 +131,14 @@ type live struct {
 	// reasoningFrom and reasoningTo bound the answer's thinking: the first reasoning delta to the first text delta
 	// (or the last reasoning delta when no text follows).
 	reasoningFrom, reasoningTo time.Time
+	progressAt                 time.Time // when the last prompt.progress was published; zero = none yet
 }
+
+// progressEvery and progressMin throttle prompt.progress and skip prompts short enough to need none.
+const (
+	progressEvery = 200 * time.Millisecond
+	progressMin   = 1024
+)
 
 // New returns an engine; call Recover once before serving.
 func New(c Config) *Engine {
@@ -753,7 +760,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 
 		applyOptions(&plan.Request, w.options, model.Thinking)
 		started = time.Now()
-		res, err = e.c.Chat.Complete(lease.Context(), plan.Request, w.live.add(e.c.Log, e.now))
+		res, err = e.c.Chat.Complete(lease.Context(), plan.Request, w.live.add(e.c.Log, e.now, st.ChatID))
 		if !errors.Is(err, provider.ErrContextExceeded) || w.live.hasText() || w.ctx.Err() != nil {
 			break
 		}
@@ -1336,8 +1343,22 @@ func statsOf(u provider.Usage, promptEstimate int, parts []event.MessagePart, el
 }
 
 // add numbers the delta, keeps its text and publishes it, all under the live lock.
-func (l *live) add(log event.Log, now func() time.Time) func(provider.Delta) {
+func (l *live) add(log event.Log, now func() time.Time, chatID string) func(provider.Delta) {
 	return func(d provider.Delta) {
+		if pr := d.Progress; pr != nil {
+			total, processed := pr.Total-pr.Cached, max(0, pr.Processed-pr.Cached)
+			if total < progressMin {
+				return
+			}
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			// The last, 100 % report may be dropped: the first token replaces the line anyway.
+			if t := now(); l.progressAt.IsZero() || t.Sub(l.progressAt) >= progressEvery {
+				l.progressAt = t
+				log.Publish(l.stream, event.PromptProgress{ChatID: chatID, Processed: processed, Total: total})
+			}
+			return
+		}
 		if d.Text == "" || (d.Kind != provider.PartText && d.Kind != provider.PartReasoning) {
 			return
 		}
