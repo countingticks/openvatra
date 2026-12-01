@@ -356,6 +356,7 @@ func TestRunAndChatRoutesWithoutADatabaseAre503(t *testing.T) {
 		{http.MethodPatch, "/api/chats/x", `{"title":"t"}`},
 		{http.MethodDelete, "/api/chats/x", ""},
 		{http.MethodGet, "/api/chats/x/export", ""},
+		{http.MethodPost, "/api/chats/x/branch", `{"seq":1}`},
 	} {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {
 			wantErrorCode(t, callHandler(h, c.method, c.path, c.body), 503, "chat_unavailable")
@@ -550,6 +551,81 @@ func TestCompactChatErrors(t *testing.T) {
 	f.start(`{"requestId":"r2","chatId":"` + first.ChatID + `","text":"two"}`)
 	f.answering()
 	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "chat_busy")
+}
+
+// branchable is a chat with two answered turns and the seqs of its first input and first answer.
+func (f *runsFixture) branchable() (chatID string, input, answer int64) {
+	f.t.Helper()
+	first := f.say("", "one", "r1")
+	f.say(first.ChatID, "two", "r2")
+	var tr Transcript
+	f.get("/api/chats/"+first.ChatID+"/messages", &tr)
+	return first.ChatID, tr.Items[0].Seq, tr.Items[1].Seq
+}
+
+var twoAnswers = []providertest.Turn{{Text: []string{"first answer"}}, {Text: []string{"second answer"}}}
+
+func TestBranchChatCopiesTheChatUpToTheAnswer(t *testing.T) {
+	f := newRunsFixture(t, chatModels, twoAnswers...)
+	src, _, answer := f.branchable()
+	var source ChatBody
+	f.get("/api/chats/"+src, &source)
+
+	rec := f.call(http.MethodPost, "/api/chats/"+src+"/branch", fmt.Sprintf(`{"seq":%d}`, answer))
+	var out Branched
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.ChatID == "" ||
+		out.Seq == 0 {
+		t.Fatalf("branch = %d %s, want 201 {chatId, seq}", rec.Code, rec.Body)
+	}
+
+	var tr Transcript
+	f.get("/api/chats/"+out.ChatID+"/messages", &tr)
+	if len(tr.Items) != 2 || tr.Items[0].Kind != "input" || tr.Items[0].Text != "one" ||
+		tr.Items[1].Kind != "answer" || len(tr.Items[1].Parts) == 0 || tr.Items[1].Parts[0].Text != "first answer" {
+		t.Fatalf("items = %+v, want one input and its answer", tr.Items)
+	}
+	var body ChatBody
+	f.get("/api/chats/"+out.ChatID, &body)
+	from := body.Chat.BranchedFrom
+	if from == nil || from.ChatID != src || from.Title == nil || *from.Title != source.Chat.Title ||
+		body.Chat.TitleSource != "user" {
+		t.Errorf("chat = %+v, branchedFrom %+v; want the source %s titled %q", body.Chat, from, src, source.Chat.Title)
+	}
+}
+
+func TestBranchedFromIsOnlyOnABranchAndItsTitleIsNullOnceTheSourceIsDeleted(t *testing.T) {
+	f := newRunsFixture(t, chatModels, twoAnswers...)
+	src, _, answer := f.branchable()
+	rec := f.call(http.MethodPost, "/api/chats/"+src+"/branch", fmt.Sprintf(`{"seq":%d}`, answer))
+	var out Branched
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		t.Fatalf("branch = %d %s", rec.Code, rec.Body)
+	}
+
+	var source struct{ Chat map[string]any }
+	f.get("/api/chats/"+src, &source)
+	if _, ok := source.Chat["branchedFrom"]; ok {
+		t.Errorf("source chat = %v, want no branchedFrom", source.Chat)
+	}
+	if rec := f.call(http.MethodDelete, "/api/chats/"+src, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE = %d %s", rec.Code, rec.Body)
+	}
+	var branch struct{ Chat map[string]any }
+	f.get("/api/chats/"+out.ChatID, &branch)
+	from, _ := branch.Chat["branchedFrom"].(map[string]any)
+	if title, ok := from["title"]; !ok || title != nil || from["chatId"] != src {
+		t.Errorf("branchedFrom = %v, want chatId %s and title null", from, src)
+	}
+}
+
+func TestBranchChatErrors(t *testing.T) {
+	f := newRunsFixture(t, chatModels, twoAnswers...)
+	src, input, answer := f.branchable()
+	path := "/api/chats/" + src + "/branch"
+	wantErrorCode(t, f.call(http.MethodPost, path, fmt.Sprintf(`{"seq":%d}`, input)), 400, "bad_request")
+	wantErrorCode(t, f.call(http.MethodPost, "/api/chats/missing/branch", fmt.Sprintf(`{"seq":%d}`, answer)), 404,
+		"chat_not_found")
+	wantErrorCode(t, f.call(http.MethodPost, path, "not json"), 400, "invalid_request")
 }
 
 func TestAnAskRunsSnapshotHasNoAction(t *testing.T) {

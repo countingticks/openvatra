@@ -110,6 +110,60 @@ func (s *Store) commitEvents(ctx context.Context, stream string, payloads []even
 	return events, nil
 }
 
+// Batch holds payloads for one stream, in order.
+type Batch struct {
+	Stream   string
+	Payloads []event.Payload
+}
+
+// AppendStreams appends every batch in order in one transaction; build gets the seq the first event will have, so a
+// payload can name the seq of an earlier one in the same call.
+func (s *Store) AppendStreams(ctx context.Context, build func(first int64) ([]Batch, error)) ([]event.Event, error) {
+	if s.readOnly != nil {
+		return nil, event.ErrUnavailable
+	}
+	s.appendMu.Lock()
+	defer s.appendMu.Unlock()
+	tx, err := s.writer().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("append streams: %w", err)
+	}
+	defer tx.Rollback()
+	head, err := logHead(ctx, tx)
+	if err != nil {
+		return nil, fmt.Errorf("append streams: %w", err)
+	}
+	first := head + 1
+	batches, err := build(first)
+	if err != nil {
+		return nil, err
+	}
+	var events []event.Event
+	for _, b := range batches {
+		if len(b.Payloads) == 0 {
+			continue
+		}
+		got, err := s.appendTx(ctx, tx, b.Stream, b.Payloads)
+		if err != nil {
+			return nil, fmt.Errorf("append streams: %w", err)
+		}
+		for _, e := range got {
+			if want := first + int64(len(events)); e.Seq != want {
+				return nil, fmt.Errorf("append streams: seq %d, want %d", e.Seq, want)
+			}
+			events = append(events, e)
+		}
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("append streams: %w", err)
+	}
+	s.bus.Publish(events...)
+	return events, nil
+}
+
 func (l storeLog) Read(ctx context.Context, after int64, f event.Filter, limit int) ([]event.Event, error) {
 	if limit < 1 || limit > maxReadLimit {
 		panic(fmt.Sprintf("store: Read limit %d outside 1–%d", limit, maxReadLimit))

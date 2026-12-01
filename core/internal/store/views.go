@@ -19,6 +19,9 @@ type ChatRow struct {
 	ActiveRun, ActiveState                 string
 	LastSeq                                int64
 	Options                                event.ChatOptions
+	// Only Chat fills these two.
+	BranchedFrom      string  // the source chat's id; "" = not a branch
+	BranchedFromTitle *string // the source's title; nil when it was deleted or this is not a branch
 }
 
 // RunRow is one row of the runs view. FinishedAt is 0 while the run is open.
@@ -66,6 +69,14 @@ func scanChat(r rowScanner) (ChatRow, error) {
 	}
 	return c, err
 }
+
+// extraColumns scans the columns a query selects after a scan function's own into extra.
+type extraColumns struct {
+	r     rowScanner
+	extra []any
+}
+
+func (e extraColumns) Scan(dest ...any) error { return e.r.Scan(append(dest, e.extra...)...) }
 
 func scanRun(r rowScanner) (RunRow, error) {
 	var x RunRow
@@ -252,8 +263,19 @@ func (s *Store) SearchChats(ctx context.Context, q string) (hits []ChatHit, seq 
 func (s *Store) Chat(ctx context.Context, id string) (ChatRow, int64, error) {
 	var c ChatRow
 	seq, err := s.readAtHead(ctx, func(tx *sql.Tx) (err error) {
-		c, err = scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chats WHERE id = ?`, id))
-		return notFound(err)
+		var from string
+		var title sql.NullString
+		row := tx.QueryRowContext(ctx, `SELECT `+chatColumns+`, COALESCE(branched_from, ''),
+			(SELECT title FROM chats AS src WHERE src.id = chats.branched_from) FROM chats WHERE id = ?`, id)
+		c, err = scanChat(extraColumns{row, []any{&from, &title}})
+		if err != nil {
+			return notFound(err)
+		}
+		c.BranchedFrom = from
+		if title.Valid {
+			c.BranchedFromTitle = &title.String
+		}
+		return nil
 	})
 	return c, seq, err
 }
@@ -417,6 +439,12 @@ func applyChatEvent(tx *sql.Tx, chatID string, e event.Event) error {
 		}
 		b, _ := json.Marshal(p)
 		_, err = tx.Exec(`UPDATE chats SET options = ? WHERE id = ?`, string(b), chatID)
+	case "chat.branched":
+		p, derr := decode[event.ChatBranched](e)
+		if derr != nil {
+			return derr
+		}
+		_, err = tx.Exec(`UPDATE chats SET branched_from = ? WHERE id = ?`, p.FromChatID, chatID)
 	case "chat.titled":
 		p, derr := decode[event.ChatTitled](e)
 		if derr != nil {

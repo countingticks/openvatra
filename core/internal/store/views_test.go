@@ -358,7 +358,8 @@ func TestViewsRebuiltByReplayEqualTheLiveOnes(t *testing.T) {
 		event.RunFinished{ChatID: chatID, State: "failed", Error: &event.RunError{Code: "backend_failed", Message: "x"}})
 	appendTo(t, s, "chat:"+chatID, event.TurnRetracted{RunID: first})
 	appendTo(t, s, "chat:"+chatID, event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."})
-	newChat(t, s, "another chat")
+	another, _ := newChat(t, s, "another chat")
+	appendTo(t, s, "chat:"+another, event.ChatBranched{FromChatID: chatID, FromSeq: 3})
 
 	events, err := s.Log().Read(ctx, 0, event.Filter{}, 1000)
 	if err != nil {
@@ -687,6 +688,37 @@ func TestChatOptionsDefaultUntilSetAndLastOneWins(t *testing.T) {
 	if c, _, _ = s.Chat(ctx, chatID); c.Options != second {
 		t.Errorf("options = %+v, want %+v", c.Options, second)
 	}
+}
+
+func TestBranchedChatReadsItsSourceAndKeepsTheIDAfterTheSourceIsDeleted(t *testing.T) {
+	s, _ := newEventStore(t)
+	source, _ := newChat(t, s, "hi")
+	appendTo(t, s, "chat:"+source, event.ChatTitled{Title: "Source", Source: "user"})
+	branch, _ := newChat(t, s, "hi again")
+	appendTo(t, s, "chat:"+branch, event.ChatBranched{FromChatID: source, FromSeq: 3})
+
+	c := readChat(t, s, branch)
+	if c.BranchedFrom != source || c.BranchedFromTitle == nil || *c.BranchedFromTitle != "Source" {
+		t.Fatalf("branch = %q, %v", c.BranchedFrom, c.BranchedFromTitle)
+	}
+	if c := readChat(t, s, source); c.BranchedFrom != "" || c.BranchedFromTitle != nil {
+		t.Fatalf("source = %q, %v", c.BranchedFrom, c.BranchedFromTitle)
+	}
+	if err := s.DeleteChat(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	if c := readChat(t, s, branch); c.BranchedFrom != source || c.BranchedFromTitle != nil {
+		t.Fatalf("after delete = %q, %v", c.BranchedFrom, c.BranchedFromTitle)
+	}
+}
+
+func readChat(t *testing.T, s *Store, id string) ChatRow {
+	t.Helper()
+	c, _, err := s.Chat(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func TestMigration0011GivesEarlierChatsDefaultOptions(t *testing.T) {

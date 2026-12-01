@@ -21,6 +21,41 @@
         ],
         "type": "object"
       },
+      "Branched": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "seq": {
+            "description": "read the new chat's events on /api/events from after this seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chatId",
+          "seq"
+        ],
+        "type": "object"
+      },
+      "BranchedFrom": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "title": {
+            "description": "null once the source chat is deleted",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "chatId",
+          "title"
+        ],
+        "type": "object"
+      },
       "BundledEngine": {
         "properties": {
           "tag": {
@@ -48,6 +83,56 @@
         "required": [
           "seq",
           "chat"
+        ],
+        "type": "object"
+      },
+      "ChatBranched": {
+        "properties": {
+          "fromChatId": {
+            "type": "string"
+          },
+          "fromSeq": {
+            "description": "the source answer's seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fromChatId",
+          "fromSeq"
+        ],
+        "type": "object"
+      },
+      "ChatBranchedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatBranched"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chat.branched"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
         ],
         "type": "object"
       },
@@ -151,6 +236,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ActiveRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "branchedFrom": {
+            "description": "getChat and updateChat only: the chat this one was branched from",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BranchedFrom"
               },
               {
                 "type": "null"
@@ -780,6 +876,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatOptionsEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatBranchedEvent"
           },
           {
             "$ref": "#/components/schemas/TurnRetractedEvent"
@@ -2022,7 +2121,8 @@
           },
           "origin": {
             "enum": [
-              "user"
+              "user",
+              "branch"
             ],
             "type": "string"
           },
@@ -2984,6 +3084,67 @@
           }
         },
         "summary": "Rename a chat or change its model",
+        "tags": [
+          "chats"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/chats/{id}/branch": {
+      "post": {
+        "operationId": "branchChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "seq": {
+                    "description": "the answer to branch from",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "seq"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branched"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, chat_unavailable."
+          }
+        },
+        "summary": "Branch the chat from a finished answer: a new chat with the conversation up to it",
         "tags": [
           "chats"
         ],

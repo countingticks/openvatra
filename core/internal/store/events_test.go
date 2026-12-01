@@ -260,6 +260,11 @@ func TestReadOnlyStoreReadsButDoesNotWrite(t *testing.T) {
 	if _, err := s.Log().Append(ctx, "system", changed(2)); !errors.Is(err, event.ErrUnavailable) {
 		t.Fatalf("append err = %v", err)
 	}
+	built := false
+	if _, err := s.AppendStreams(ctx, func(int64) ([]Batch, error) { built = true; return nil, nil }); built ||
+		!errors.Is(err, event.ErrUnavailable) {
+		t.Fatalf("append streams: built %v, err %v", built, err)
+	}
 	if got, err := s.Log().Read(ctx, 0, event.Filter{}, 10); err != nil || len(got) != 1 {
 		t.Fatalf("read = %+v, %v", got, err)
 	}
@@ -283,6 +288,117 @@ func TestAppendOfNothingUsesNoSeq(t *testing.T) {
 	}
 	if e := must(log.Append(ctx, "system", changed(1))); e[0].Seq != 1 {
 		t.Fatalf("seq = %d", e[0].Seq)
+	}
+}
+
+// twoBatches builds a system batch and a chat:x batch and records the first seq it was given.
+func twoBatches(got *int64) func(int64) ([]Batch, error) {
+	return func(first int64) ([]Batch, error) {
+		*got = first
+		return []Batch{
+			{Stream: "system", Payloads: []event.Payload{changed(1), changed(2)}},
+			{Stream: "chat:x", Payloads: []event.Payload{changed(3)}},
+		}, nil
+	}
+}
+
+func TestAppendStreamsStoresBatchesWithConsecutiveSeqs(t *testing.T) {
+	s, _ := newEventStore(t)
+	var first int64
+	events := must(s.AppendStreams(ctx, twoBatches(&first)))
+	wantStreams := []string{"system", "system", "chat:x"}
+	if first != 1 || len(events) != len(wantStreams) {
+		t.Fatalf("first %d, events %+v", first, events)
+	}
+	stored := must(s.Log().Read(ctx, 0, event.Filter{}, 10))
+	if len(stored) != len(events) {
+		t.Fatalf("stored %+v", stored)
+	}
+	for i, e := range events {
+		if e.Seq != first+int64(i) || e.Stream != wantStreams[i] || stored[i].Seq != e.Seq ||
+			stored[i].Stream != e.Stream || string(stored[i].Data) != string(e.Data) {
+			t.Fatalf("event %d = %+v, stored %+v", i, e, stored[i])
+		}
+	}
+}
+
+func TestAppendStreamsFirstIsTheHeadPlusOne(t *testing.T) {
+	s, _ := newEventStore(t)
+	log := s.Log()
+	for rev := 1; rev <= 3; rev++ {
+		must(log.Append(ctx, "system", changed(rev)))
+	}
+	var first int64
+	if got := must(s.AppendStreams(ctx, twoBatches(&first))); first != 4 || got[0].Seq != 4 {
+		t.Fatalf("after appends: first %d, events %+v", first, got)
+	}
+	if _, err := s.writer().Exec("DELETE FROM events WHERE seq >= 5"); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(s.AppendStreams(ctx, twoBatches(&first))); first != 7 || got[0].Seq != 7 {
+		t.Fatalf("after a deleted tail: first %d, events %+v", first, got)
+	}
+}
+
+func TestAppendStreamsPublishesAfterTheCallInSeqOrder(t *testing.T) {
+	s, bus := newEventStore(t)
+	_, ch, cancel := bus.Subscribe(event.Filter{})
+	defer cancel()
+	s.AddProjector(fakeProjector(func(*sql.Tx, event.Event) error {
+		if len(ch) != 0 {
+			t.Error("event published before commit")
+		}
+		return nil
+	}))
+	var first int64
+	events := must(s.AppendStreams(ctx, twoBatches(&first)))
+	for _, want := range events {
+		if got := <-ch; got.Seq != want.Seq {
+			t.Fatalf("got seq %d, want %d", got.Seq, want.Seq)
+		}
+	}
+}
+
+func TestAppendStreamsBuildErrorWritesNothing(t *testing.T) {
+	s, _ := newEventStore(t)
+	boom := errors.New("boom")
+	got, err := s.AppendStreams(ctx, func(int64) ([]Batch, error) { return nil, boom })
+	if got != nil || err != boom {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if info := must(s.Log().Info(ctx)); info.Head != 0 {
+		t.Fatalf("head = %d", info.Head)
+	}
+}
+
+func TestAppendStreamsProjectorErrorRollsBackEveryBatch(t *testing.T) {
+	s, _ := newEventStore(t)
+	boom := errors.New("boom")
+	s.AddProjector(fakeProjector(func(_ *sql.Tx, e event.Event) error {
+		if e.Stream == "chat:x" {
+			return boom
+		}
+		return nil
+	}))
+	var first int64
+	if _, err := s.AppendStreams(ctx, twoBatches(&first)); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := must(s.Log().Read(ctx, 0, event.Filter{}, 10)); len(got) != 0 {
+		t.Fatalf("stored %+v", got)
+	}
+}
+
+func TestAppendStreamsOfEmptyBatchesWritesNothing(t *testing.T) {
+	s, _ := newEventStore(t)
+	got, err := s.AppendStreams(ctx, func(int64) ([]Batch, error) {
+		return []Batch{{Stream: "system"}, {Stream: "chat:x", Payloads: []event.Payload{}}}, nil
+	})
+	if got != nil || err != nil {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if info := must(s.Log().Info(ctx)); info.Head != 0 {
+		t.Fatalf("head = %d", info.Head)
 	}
 }
 

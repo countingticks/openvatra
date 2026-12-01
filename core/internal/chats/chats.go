@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/countingticks/openvatra/core/internal/budget"
@@ -345,12 +346,6 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 		if err := json.Unmarshal(m.Parts, &parts); err != nil {
 			return "", fmt.Errorf("message %d: %w", m.Seq, err)
 		}
-		var text strings.Builder
-		for _, p := range parts {
-			if p.Kind == "text" {
-				text.WriteString(p.Text)
-			}
-		}
 		heading := "## You"
 		if m.Role == "assistant" {
 			heading = "## " + models[m.RunID]
@@ -364,7 +359,7 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 				}
 			}
 		}
-		if t := strings.TrimRight(text.String(), " \t\r\n"); t != "" {
+		if t := strings.TrimRight(textOf(parts), " \t\r\n"); t != "" {
 			sections = append(sections, t)
 		}
 		switch {
@@ -451,6 +446,195 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 		s.rememberOptions(*options)
 	}
 	return s.c.Store.Chat(ctx, id)
+}
+
+// ErrBadBranch is a branch seq that is not a finished, visible answer of the chat.
+var ErrBadBranch = errors.New("seq is not a finished answer of this chat")
+
+const (
+	branchSuffix         = " (branch)"
+	maxBranchSourceRunes = maxTitleRunes - len(branchSuffix)
+)
+
+// branchMessage is one source message a branch copies.
+type branchMessage struct {
+	row   store.MessageRow
+	parts []event.MessagePart
+	sum   summaryStats // summary rows only
+	keep  int64        // summary rows only: the source seq of the copied message its firstKeptSeq becomes
+	index int64        // the payload's place over all of the branch's batches
+}
+
+// branchRun is one source run a branch copies, with the messages it copies.
+type branchRun struct {
+	row  store.RunRow
+	msgs []*branchMessage
+}
+
+// summaryStats is a summary row's stats.
+type summaryStats struct {
+	TokensBefore int   `json:"tokensBefore"`
+	TokensAfter  int   `json:"tokensAfter"`
+	FirstKeptSeq int64 `json:"firstKeptSeq"`
+}
+
+// Branch makes a new chat holding a copy of every visible run of chatID up to the answer at seq; last is the seq
+// of the last event written.
+func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChatID string, last int64, err error) {
+	chat, _, err := s.c.Store.Chat(ctx, chatID)
+	if err != nil {
+		return "", 0, err
+	}
+	msgs, runs, _, err := s.c.Store.Transcript(ctx, chatID)
+	if err != nil {
+		return "", 0, err
+	}
+	i := slices.IndexFunc(msgs, func(m store.MessageRow) bool { return m.Seq == seq })
+	if i < 0 || msgs[i].Role != "assistant" || msgs[i].Retracted || msgs[i].Failed {
+		return "", 0, ErrBadBranch
+	}
+	plan, err := planBranch(msgs, runs, seq)
+	if err != nil {
+		return "", 0, err
+	}
+
+	newChatID = store.NewID()
+	chatPayloads := []event.Payload{
+		event.ChatCreated{Model: chat.Model, Profile: chat.Profile},
+		event.ChatTitled{Title: branchTitle(chat.Title), Source: "user"},
+		chat.Options,
+		event.ChatBranched{FromChatID: chatID, FromSeq: seq},
+	}
+	// Each message's payload index is fixed here, so build can turn a summary's kept message into its new seq.
+	index := int64(len(chatPayloads))
+	bySeq := map[int64]*branchMessage{}
+	for _, r := range plan {
+		index++ // run.queued
+		for _, m := range r.msgs {
+			m.index = index
+			bySeq[m.row.Seq] = m
+			index++
+		}
+		index++ // run.finished
+	}
+
+	events, err := s.c.Store.AppendStreams(ctx, func(first int64) ([]store.Batch, error) {
+		batches := []store.Batch{{Stream: "chat:" + newChatID, Payloads: chatPayloads}}
+		for _, r := range plan {
+			batches = append(batches, store.Batch{Stream: "run:" + store.NewID(),
+				Payloads: branchRunPayloads(newChatID, r, seq, func(src int64) int64 { return first + bySeq[src].index })})
+		}
+		return batches, nil
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	return newChatID, events[len(events)-1].Seq, nil
+}
+
+// planBranch is the source runs a branch copies, in run order, each with its visible messages up to seq. A summary
+// whose kept part has no copied message is left out, and so is a run left with no message.
+func planBranch(msgs []store.MessageRow, runs []store.RunRow, seq int64) ([]branchRun, error) {
+	byRun := map[string][]*branchMessage{}
+	var kept []int64 // the copied messages a summary can keep from, by source seq
+	for _, m := range msgs {
+		if m.Retracted || m.Seq > seq {
+			continue
+		}
+		var parts []event.MessagePart
+		if err := json.Unmarshal(m.Parts, &parts); err != nil {
+			return nil, fmt.Errorf("message %d: %w", m.Seq, err)
+		}
+		bm := &branchMessage{row: m, parts: parts}
+		if m.Role == "summary" {
+			if err := json.Unmarshal(m.Stats, &bm.sum); err != nil {
+				return nil, fmt.Errorf("summary %d: %w", m.Seq, err)
+			}
+		} else {
+			kept = append(kept, m.Seq)
+		}
+		byRun[m.RunID] = append(byRun[m.RunID], bm)
+	}
+	var plan []branchRun
+	for _, r := range runs {
+		var copied []*branchMessage
+		for _, m := range byRun[r.ID] {
+			if m.row.Role == "summary" {
+				// msgs is by seq, so kept is too: the first at or after the old firstKeptSeq is the one it keeps from.
+				k := slices.IndexFunc(kept, func(s int64) bool { return s >= m.sum.FirstKeptSeq })
+				if k < 0 {
+					continue
+				}
+				m.keep = kept[k]
+			}
+			copied = append(copied, m)
+		}
+		if len(copied) > 0 {
+			plan = append(plan, branchRun{row: r, msgs: copied})
+		}
+	}
+	return plan, nil
+}
+
+// branchRunPayloads is the copy of one source run on the branch newChatID; newSeq maps a copied message's source
+// seq to its seq on the branch.
+func branchRunPayloads(newChatID string, r branchRun, seq int64, newSeq func(int64) int64) []event.Payload {
+	action := ""
+	if r.row.Action == "compact" {
+		action = "compact"
+	}
+	ps := []event.Payload{event.RunQueued{ChatID: newChatID, Profile: r.row.Profile, Model: r.row.Model,
+		Origin: "branch", RequestID: "branch:" + newChatID + ":" + r.row.ID, Action: action}}
+	holdsSeq := false
+	for _, m := range r.msgs {
+		holdsSeq = holdsSeq || m.row.Seq == seq
+		switch m.row.Role {
+		case "user":
+			ps = append(ps, event.InputReceived{ChatID: newChatID, Text: textOf(m.parts), Quotes: event.QuotesOf(m.parts),
+				RequestID: fmt.Sprintf("branch:%s:%d", newChatID, m.row.Seq)})
+		case "assistant":
+			var stats event.MessageStats
+			if len(m.row.Stats) > 0 {
+				_ = json.Unmarshal(m.row.Stats, &stats) // stats only inform; a row without them copies zeros
+			}
+			ps = append(ps, event.MessageCompleted{ChatID: newChatID, Parts: m.parts,
+				Partial: m.row.Partial || m.row.Failed, Model: r.row.Model, Stats: stats})
+		case "summary":
+			ps = append(ps, event.CompactionCompleted{ChatID: newChatID, Summary: textOf(m.parts),
+				FirstKeptSeq: newSeq(m.keep), TokensBefore: m.sum.TokensBefore, TokensAfter: m.sum.TokensAfter})
+		}
+	}
+	end := event.RunFinished{ChatID: newChatID, State: r.row.State}
+	switch {
+	case holdsSeq, r.row.State == "queued", r.row.State == "running", r.row.State == "interrupted":
+		end.State = "done"
+	case r.row.State == "failed":
+		end.Error = &event.RunError{Code: r.row.ErrorCode, Message: r.row.ErrorMessage}
+	}
+	return append(ps, end)
+}
+
+// textOf is parts' text parts joined.
+func textOf(parts []event.MessagePart) string {
+	var text strings.Builder
+	for _, p := range parts {
+		if p.Kind == "text" {
+			text.WriteString(p.Text)
+		}
+	}
+	return text.String()
+}
+
+// branchTitle is a branch's title: the source's, cut so the whole stays within maxTitleRunes, plus " (branch)".
+func branchTitle(source string) string {
+	t := strings.TrimRightFunc(source, unicode.IsSpace)
+	if t == "" {
+		return "Branch"
+	}
+	if r := []rune(t); len(r) > maxBranchSourceRunes {
+		t = strings.TrimRightFunc(string(r[:maxBranchSourceRunes]), unicode.IsSpace)
+	}
+	return t + branchSuffix
 }
 
 // Delete stops the chat's active run, waiting for it to end, then deletes the chat with its runs.

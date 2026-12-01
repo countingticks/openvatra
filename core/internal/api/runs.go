@@ -37,6 +37,21 @@ type Rewound struct {
 	Quotes []event.Quote `json:"quotes,omitempty" doc:"the first input's quotes, each with its reply, for the message box"`
 }
 
+type BranchChat struct {
+	ID  string `path:"id"`
+	Seq int64  `json:"seq" doc:"the answer to branch from"`
+}
+
+type Branched struct {
+	ChatID string `json:"chatId"`
+	Seq    int64  `json:"seq" doc:"read the new chat's events on /api/events from after this seq"`
+}
+
+type BranchedFrom struct {
+	ChatID string  `json:"chatId"`
+	Title  *string `json:"title" doc:"null once the source chat is deleted"`
+}
+
 type RunRef struct {
 	RunID  string `json:"runId"`
 	ChatID string `json:"chatId"`
@@ -77,14 +92,15 @@ type SnippetPart struct {
 }
 
 type ChatItem struct {
-	ID          string             `json:"id"`
-	Title       string             `json:"title"`
-	TitleSource string             `json:"titleSource" enum:"auto,user"`
-	Model       string             `json:"model"`
-	UpdatedAt   int64              `json:"updatedAt" doc:"Unix ms"`
-	ActiveRun   *ActiveRun         `json:"activeRun,omitempty"`
-	Snippet     []SnippetPart      `json:"snippet,omitempty" doc:"search only: the best matching message"`
-	Options     *event.ChatOptions `json:"options,omitempty" doc:"getChat and updateChat only"`
+	ID           string             `json:"id"`
+	Title        string             `json:"title"`
+	TitleSource  string             `json:"titleSource" enum:"auto,user"`
+	Model        string             `json:"model"`
+	UpdatedAt    int64              `json:"updatedAt" doc:"Unix ms"`
+	ActiveRun    *ActiveRun         `json:"activeRun,omitempty"`
+	Snippet      []SnippetPart      `json:"snippet,omitempty" doc:"search only: the best matching message"`
+	Options      *event.ChatOptions `json:"options,omitempty" doc:"getChat and updateChat only"`
+	BranchedFrom *BranchedFrom      `json:"branchedFrom,omitempty" doc:"getChat and updateChat only: the chat this one was branched from"`
 }
 
 type ChatList struct {
@@ -220,6 +236,17 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 			}).
 			WithStatus(http.StatusAccepted).
 			WithErrors("chat_not_found", "chat_busy", "nothing_to_compact", "chat_unavailable"),
+		JSON(http.MethodPost, "/api/chats/{id}/branch", UI, "branchChat",
+			"Branch the chat from a finished answer: a new chat with the conversation up to it",
+			func(ctx context.Context, in BranchChat) (Branched, error) {
+				if err := ready(); err != nil {
+					return Branched{}, err
+				}
+				id, seq, err := svc.Branch(ctx, in.ID, in.Seq)
+				return Branched{ChatID: id, Seq: seq}, err
+			}).
+			WithStatus(http.StatusCreated).
+			WithErrors("invalid_request", "bad_request", "chat_not_found", "chat_unavailable"),
 		JSON(http.MethodGet, "/api/chats", UI, "listChats",
 			"List the chats, most recently updated first; with q, the ones that match it",
 			func(ctx context.Context, in ListChatsQuery) (ChatList, error) {
@@ -340,6 +367,9 @@ func searchChats(ctx context.Context, svc *chats.Service, q string) (ChatList, e
 func chatBody(seq int64, c store.ChatRow) ChatBody {
 	item := chatItem(c)
 	item.Options = &c.Options
+	if c.BranchedFrom != "" {
+		item.BranchedFrom = &BranchedFrom{ChatID: c.BranchedFrom, Title: c.BranchedFromTitle}
+	}
 	return ChatBody{Seq: seq, Chat: item}
 }
 

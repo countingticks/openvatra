@@ -62,6 +62,14 @@ type ChatOptions struct {
 
 func (ChatOptions) EventType() Type { return Type{Name: "chat.options", V: 1, Class: Durable} }
 
+// ChatBranched marks a chat as a copy of another chat's conversation up to one of its answers.
+type ChatBranched struct {
+	FromChatID string `json:"fromChatId"`
+	FromSeq    int64  `json:"fromSeq" doc:"the source answer's seq"`
+}
+
+func (ChatBranched) EventType() Type { return Type{Name: "chat.branched", V: 1, Class: Durable} }
+
 // DefaultChatOptions is what a chat answers with until its options are set.
 func DefaultChatOptions() ChatOptions {
 	return ChatOptions{Thinking: true, Effort: "medium", Preset: "default"}
@@ -86,7 +94,7 @@ type RunQueued struct {
 	ChatID    string `json:"chatId"`
 	Profile   string `json:"profile"`
 	Model     string `json:"model"`
-	Origin    string `json:"origin" enum:"user"`
+	Origin    string `json:"origin" enum:"user,branch"`
 	RequestID string `json:"requestId"`
 	Action    string `json:"action,omitempty" enum:"compact" doc:"compact: a compact-only run; absent = ask"`
 }
@@ -281,7 +289,7 @@ func (SchedState) EventType() Type { return Type{Name: "sched.state", V: 1, Clas
 // Types lists every payload type. A new type is added here and to api's eventDocs (a test checks both).
 var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
-	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, TurnRetracted{}, ChatDeleted{},
+	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, ChatBranched{}, TurnRetracted{}, ChatDeleted{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
 	SchedState{},
