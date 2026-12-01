@@ -15,6 +15,7 @@ import { MessageTime } from './MessageTime'
 import { QuoteBlock } from './QuoteBlock'
 import { RewindButton } from './RewindButton'
 import { firstInputs, messagesAfter, type RunView, type TranscriptEntry } from './runView'
+import { SummaryLine } from './SummaryLine'
 import { batchStart } from './transcriptWindow'
 
 // Failures the model settings can fix (decision 20).
@@ -64,7 +65,11 @@ export function Transcript({
   const [editing, setEditing] = useState<string | null>(null)
   const { start, sentinel } = useWindow(view.entries, scroller)
   // Only the last turn can be regenerated, and nothing is redone while a run is at work.
-  const last = view.entries.at(-1)
+  // A summary, the "summarising" line and a compact run's notice are not turns.
+  const last = view.entries.findLast(
+    (entry) =>
+      entry.kind !== 'summary' && entry.kind !== 'summarising' && !(entry.kind === 'notice' && entry.compact)
+  )
   const idle = view.activeRun === null
   const starters = firstInputs(view.entries)
   const render = (entry: TranscriptEntry): React.JSX.Element | null => {
@@ -153,14 +158,16 @@ export function Transcript({
         )
       case 'summary':
         return (
+          <SummaryLine text={entry.text} tokensBefore={entry.tokensBefore} tokensAfter={entry.tokensAfter} />
+        )
+      case 'summarising':
+        return (
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span className="h-px flex-1 bg-border" />
-            Earlier messages summarised
+            Summarising earlier messages…
             <span className="h-px flex-1 bg-border" />
           </div>
         )
-      case 'summarising':
-        return null
       case 'live':
         return (
           <LiveEntry
@@ -186,7 +193,7 @@ export function Transcript({
                 Open model settings
               </Button>
             )}
-            {idle && entry === last && (
+            {idle && entry === last && !entry.compact && (
               <Button variant="outline" size="sm" onClick={onRegenerate}>
                 Retry
               </Button>
