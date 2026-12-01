@@ -2,6 +2,7 @@ export {
   answerState,
   applyRunEvent,
   chatIdOf,
+  compactable,
   emptyTranscript,
   estimateTokens,
   firstInputs,

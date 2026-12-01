@@ -159,6 +159,8 @@ export function Transcript({
             <span className="h-px flex-1 bg-border" />
           </div>
         )
+      case 'summarising':
+        return null
       case 'live':
         return (
           <LiveEntry
