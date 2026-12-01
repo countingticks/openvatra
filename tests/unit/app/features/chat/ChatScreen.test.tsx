@@ -808,6 +808,137 @@ describe('ChatScreen', () => {
     })
   })
 
+  describe('/branch', () => {
+    const two = (extra: Partial<TranscriptItem> = {}): Transcript =>
+      transcript({
+        seq: 4,
+        items: [input(1, 'q0'), answer(2, 'a0'), input(3, 'q1'), { ...answer(4, 'a1'), ...extra }],
+        runs: [run({ state: 'done' })]
+      })
+    const box = async (): Promise<HTMLElement> => {
+      await screen.findByRole('button', { name: /^Context: / })
+      return screen.findByRole('textbox', { name: 'Message' })
+    }
+    const branchPosts = (coreHttp: Parameters<typeof coreWrites>[0]): unknown[] =>
+      coreWrites(coreHttp).filter((write) => write.path === '/api/chats/c1/branch')
+    const withContext = (t: Transcript): Transcript => ({
+      ...t,
+      context: {
+        used: 3000,
+        size: 32768,
+        parts: { system: 0, messages: 0, messageCount: 0, search: 0, files: 0 }
+      }
+    })
+
+    it('lists /branch after /compact with its description', async () => {
+      show({ open: { transcript: withContext(two()) } })
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/' } })
+      const options = await screen.findAllByRole('option')
+      expect(options.map((option) => option.textContent)).toEqual([
+        expect.stringContaining('compact'),
+        expect.stringContaining('branch')
+      ])
+      expect(options[1]).toHaveTextContent('Continue in a new chat from the last answer')
+
+      fireEvent.change(field, { target: { value: '/b' } })
+      await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1))
+      expect(screen.getByRole('option')).toHaveTextContent('branch')
+    })
+
+    it("runs /branch with the last answer's seq and opens the new chat", async () => {
+      const { coreHttp, store } = show({ open: { transcript: withContext(two()) } })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({ status: 201, body: { chatId: 'c2' } }))
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/branch' } })
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c2' }))
+      expect(branchPosts(coreHttp)).toEqual([
+        { method: 'POST', path: '/api/chats/c1/branch', body: { seq: 4 } }
+      ])
+      expect(field).toHaveValue('')
+      expect(selectCanGoBack(store.getState())).toBe(true)
+    })
+
+    it('skips a failed last answer', async () => {
+      const { coreHttp } = show({ open: { transcript: withContext(two({ failed: true, partial: true })) } })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({ status: 201, body: { chatId: 'c2' } }))
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/branch' } })
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      await waitFor(() => expect(branchPosts(coreHttp)).toMatchObject([{ body: { seq: 2 } }]))
+    })
+
+    it('is dimmed with a reason when there is no answer', async () => {
+      const { coreHttp } = show({
+        open: {
+          transcript: withContext(
+            transcript({
+              seq: 2,
+              items: [input(1, 'q0'), { ...answer(2, 'cut'), failed: true, partial: true }],
+              runs: [run({ state: 'failed' })]
+            })
+          )
+        }
+      })
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/branch' } })
+      const row = await screen.findByRole('option', { name: /branch/ })
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      expect(row).toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('No answer to branch from yet')
+      expect(branchPosts(coreHttp)).toEqual([])
+    })
+
+    it('refuses text after /branch', async () => {
+      const { coreHttp } = show({ open: { transcript: withContext(two()) } })
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/branch foo' } })
+      const row = await screen.findByRole('option', { name: /branch/ })
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      expect(row).toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('Takes no text')
+      expect(branchPosts(coreHttp)).toEqual([])
+      expect(field).toHaveValue('/branch foo')
+    })
+
+    it('branches the finished answer while the next one is written', async () => {
+      const running = run({ id: 'r2', state: 'running' })
+      const { coreHttp, push } = show({
+        open: {
+          transcript: withContext(
+            transcript({
+              seq: 3,
+              items: [input(1, 'q0'), answer(2, 'a0'), { ...input(3, 'q1'), runId: 'r2' }],
+              runs: [run({ state: 'done' }), running],
+              activeRun: running
+            })
+          )
+        }
+      })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({ status: 201, body: { chatId: 'c2' } }))
+      const field = await box()
+      await push(
+        event('run.started', 4, { chatId: 'c1' }, 'run:r2'),
+        event('message.delta', undefined, { text: 'Writing', n: 1 }, 'run:r2')
+      )
+
+      fireEvent.change(field, { target: { value: '/branch' } })
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      await waitFor(() => expect(branchPosts(coreHttp)).toMatchObject([{ body: { seq: 2 } }]))
+    })
+  })
+
   it('closes the model popover when the context popover opens, and the other way round', async () => {
     show({
       open: {

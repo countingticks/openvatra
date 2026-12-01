@@ -287,3 +287,35 @@ test('Branch on the first answer opens a new chat with only the first turn, and 
       .getByRole('button', { name: `${title} (branch)`, exact: true })
   ).toBeVisible()
 })
+
+test('Branch from the sidebar opens a branch of the whole chat, nested under its source', async () => {
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const copies = conversation.getByRole('button', { name: 'Copy answer' })
+  const heading = mainWindow.getByRole('heading', { level: 1 })
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await box.fill('first')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(1, { timeout: 20_000 })
+  await expect(conversation.getByRole('button', { name: 'Rewind message' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+    { timeout: 20_000 }
+  )
+  const title = (await heading.textContent()) ?? ''
+
+  // Every fake chat shares one title, so the row is found by being the current one.
+  await mainWindow
+    .getByRole('list', { name: 'Chats' })
+    .locator('[aria-current="page"]')
+    .click({ button: 'right' })
+  await mainWindow.getByRole('menuitem', { name: 'Branch' }).click()
+
+  await expect(heading).toHaveText(`${title} (branch)`)
+  await expect(conversation.getByText('first', { exact: true })).toBeVisible()
+  await expect(copies).toHaveCount(1)
+  await expect(
+    mainWindow.getByRole('list', { name: `Branches of ${title}` }).locator('[aria-current="page"]')
+  ).toHaveCount(1)
+})

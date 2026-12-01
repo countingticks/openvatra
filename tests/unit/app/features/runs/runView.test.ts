@@ -10,6 +10,7 @@ import {
   emptyTranscript,
   estimateTokens,
   firstInputs,
+  lastAnswerSeq,
   messagesAfter,
   quotedInput,
   runIdOf,
@@ -639,6 +640,39 @@ describe('compact runs', () => {
     const view = runView({ ...base(), items, runs: [run({ state: 'done' })], activeRun: null })
 
     expect(compactable(view)).toBe(expected)
+  })
+})
+
+describe('lastAnswerSeq', () => {
+  const answerAt = (seq: number, extra: Partial<TranscriptItem> = {}): TranscriptItem => ({
+    kind: 'answer',
+    seq,
+    runId: 'r1',
+    time: 0,
+    parts: [{ kind: 'text', text: 'a' }],
+    ...extra
+  })
+  const inputAt = (seq: number): TranscriptItem => ({ kind: 'input', seq, runId: 'r1', time: 0, text: 'q' })
+  const summaryAt = (seq: number): TranscriptItem => ({
+    kind: 'summary',
+    seq,
+    runId: 'r1',
+    time: 0,
+    text: 's',
+    firstKeptSeq: 1
+  })
+
+  it.each<[string, TranscriptItem[], number | null]>([
+    ['no entries', [], null],
+    ['two answers', [inputAt(1), answerAt(2), inputAt(3), answerAt(4)], 4],
+    ['a failed last answer', [inputAt(1), answerAt(2), inputAt(3), answerAt(4, { failed: true })], 2],
+    ['only failed answers', [inputAt(1), answerAt(2, { failed: true })], null],
+    ['a partial answer', [inputAt(1), answerAt(2, { partial: true })], 2],
+    ['a summary after the last answer', [inputAt(1), answerAt(2), summaryAt(3)], 2]
+  ])('lastAnswerSeq: %s', (_name, items, expected) => {
+    const view = runView({ ...emptyTranscript, items, runs: [run({ state: 'done' })], activeRun: null })
+
+    expect(lastAnswerSeq(view)).toBe(expected)
   })
 })
 

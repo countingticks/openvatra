@@ -17,6 +17,7 @@ import { useCoreState } from '@app/core/useCoreState'
 import {
   answerState,
   FindBar,
+  lastAnswerSeq,
   Transcript,
   useLiveAnswer,
   useRunView,
@@ -389,6 +390,16 @@ function ChatView(): React.JSX.Element {
                         checkArgs: (args) =>
                           Array.from(args.trim()).length > 1000 ? 'Focus is too long' : null,
                         run: (args) => compact(args)
+                      },
+                      {
+                        name: 'branch',
+                        description: 'Continue in a new chat from the last answer',
+                        disabled: lastAnswerSeq(view) === null ? 'No answer to branch from yet' : null,
+                        checkArgs: (args) => (args.trim() !== '' ? 'Takes no text' : null),
+                        run: () => {
+                          const seq = lastAnswerSeq(view)
+                          if (seq !== null) void branch(seq)
+                        }
                       }
                     ]
                   : undefined

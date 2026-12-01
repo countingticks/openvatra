@@ -1,6 +1,15 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import { ChevronRight, Download, MoreHorizontal, PenLine, Trash2, type LucideIcon } from 'lucide-react'
 import {
+  ChevronRight,
+  Download,
+  GitBranch,
+  MoreHorizontal,
+  PenLine,
+  Trash2,
+  type LucideIcon
+} from 'lucide-react'
+import {
+  useBranchChatMutation,
   useDeleteChatMutation,
   useUpdateChatMutation,
   type ChatItem,
@@ -64,6 +73,7 @@ export function ChatRow({
   const platform = usePlatform()
   const [updateChat] = useUpdateChatMutation()
   const [deleteChat] = useDeleteChatMutation()
+  const [branchChat] = useBranchChatMutation()
   const [editing, setEditing] = useState(false)
   // The title being saved, over the one it replaces: shown until the list has the new one, or put back on failure.
   const [saving, setSaving] = useState<{ title: string; over: string } | null>(null)
@@ -104,8 +114,18 @@ export function ChatRow({
       })
   }
 
+  function branch(): void {
+    branchChat({ id: chat.id, body: {} })
+      .unwrap()
+      .then((result) => dispatch(navigated({ tab: 'chat', chatId: result.chatId })))
+      .catch((error: unknown) => {
+        console.error('Could not branch the chat', error)
+      })
+  }
+
   const actions: Action[] = [
     { label: 'Rename', icon: PenLine, run: () => setRenameNext(true) },
+    { label: 'Branch', icon: GitBranch, run: branch },
     ...(platform.files
       ? [
           {

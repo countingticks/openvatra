@@ -449,7 +449,8 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 	return s.c.Store.Chat(ctx, id)
 }
 
-// ErrBadBranch is a branch seq that is not a finished, visible answer of the chat.
+// ErrBadBranch is a branch seq that is not a finished, visible answer of the chat, or a branch with no seq of a
+// chat that has no such answer.
 var ErrBadBranch = errors.New("seq is not a finished answer of this chat")
 
 const branchSuffix = " (branch)"
@@ -476,8 +477,8 @@ type summaryStats struct {
 	FirstKeptSeq int64 `json:"firstKeptSeq"`
 }
 
-// Branch makes a new chat holding a copy of every visible run of chatID up to the answer at seq; last is the seq
-// of the last event written.
+// Branch makes a new chat holding a copy of every visible run of chatID up to the answer at seq; seq 0 means the
+// newest answer that can be branched. last is the seq of the last event written.
 func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChatID string, last int64, err error) {
 	chat, _, err := s.c.Store.Chat(ctx, chatID)
 	if err != nil {
@@ -486,6 +487,15 @@ func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChat
 	msgs, runs, _, err := s.c.Store.Transcript(ctx, chatID)
 	if err != nil {
 		return "", 0, err
+	}
+	if seq == 0 {
+		// Left out: the newest answer that can be branched (msgs are in seq order).
+		for j := len(msgs) - 1; j >= 0; j-- {
+			if m := msgs[j]; m.Role == "assistant" && !m.Retracted && !m.Failed {
+				seq = m.Seq
+				break
+			}
+		}
 	}
 	i := slices.IndexFunc(msgs, func(m store.MessageRow) bool { return m.Seq == seq })
 	if i < 0 || msgs[i].Role != "assistant" || msgs[i].Retracted || msgs[i].Failed {

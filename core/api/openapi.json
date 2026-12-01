@@ -3305,13 +3305,10 @@
               "schema": {
                 "properties": {
                   "seq": {
-                    "description": "the answer to branch from",
+                    "description": "the answer to branch from; left out = the newest answer that can be branched",
                     "type": "integer"
                   }
                 },
-                "required": [
-                  "seq"
-                ],
                 "type": "object"
               }
             }
