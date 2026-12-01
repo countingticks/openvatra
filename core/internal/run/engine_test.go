@@ -1325,11 +1325,14 @@ func TestCompactNow(t *testing.T) {
 		}
 		return ref
 	}
-	// enteredCall waits until the model is asked for call n.
+	// enteredCall waits until call n has reached the model (held calls included).
 	enteredCall := func(f *fixture, n int) {
 		f.t.Helper()
-		for f.entered() != n {
-		}
+		waitUntil(f.t, func() bool {
+			f.model.mu.Lock()
+			defer f.model.mu.Unlock()
+			return f.model.calls >= n
+		})
 	}
 	kept := []string{"user:q3", "assistant:a3", "user:q4", "assistant:a4"}
 	hasSummary := func(t *testing.T, f *fixture, i int, summary string) {
@@ -1437,6 +1440,43 @@ func TestCompactNow(t *testing.T) {
 		}
 		if strings.Contains(f.compactions()[0], "q5") {
 			t.Fatal("the input sent while compacting was summarised")
+		}
+	})
+
+	t.Run("two inputs sent while compacting move no cut and are both answered after the summary", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("SUMMARY"), answer("a5"), answer("a6"))
+		release := f.model.holdCall(5)
+		ref := compactNow(f, chatID)
+		enteredCall(f, 5)
+		for _, q := range []string{"q5", "q6"} {
+			if sent := f.start(Spec{ChatID: chatID, Text: q, RequestID: "req-" + q}); sent.RunID != ref.RunID {
+				t.Fatalf("%s went to run %s, not the compact run %s", q, sent.RunID, ref.RunID)
+			}
+		}
+		release()
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		comp := f.compactions()[0]
+		for _, want := range []string{"User: q1", "Assistant: a1", "User: q2", "Assistant: a2"} {
+			if !strings.Contains(comp, want) {
+				t.Fatalf("compaction request %q lacks %q", comp, want)
+			}
+		}
+		for _, not := range []string{"q3", "q5", "q6"} {
+			if strings.Contains(comp, not) {
+				t.Fatalf("compaction request %q has %s", comp, not)
+			}
+		}
+		c := decodeAs[event.CompactionCompleted](t, f.storedOf("compaction.completed")[0])
+		if c.FirstKeptSeq != f.storedOf("input.received")[2].Seq {
+			t.Fatalf("compaction %+v, want the cut at q3", c)
+		}
+		if got := f.prompt(5); !slices.Equal(got, append(slices.Clone(kept), "user:q5")) {
+			t.Fatalf("first answer prompt %v", got)
+		}
+		if got := f.prompt(6); !slices.Equal(got, append(slices.Clone(kept), "user:q5", "assistant:a5", "user:q6")) {
+			t.Fatalf("second answer prompt %v", got)
 		}
 	})
 

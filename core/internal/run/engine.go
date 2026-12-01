@@ -784,14 +784,16 @@ func (e *Engine) summarise(w *worker, st State, p profile.Profile) (State, stepO
 	defer prep.lease.Release()
 
 	in := prep.in
-	// The conversation ends with this run's first input when one was sent while compacting (decision 38).
-	if n := len(in.Messages); n > 0 && in.Messages[n-1].Role == "user" {
-		row, _, err := e.c.Views.Run(w.ctx, st.ID)
-		if err != nil {
-			return st, stepOutcome{end: true, err: w.ctxErr(err)}
-		}
-		if in.Messages[n-1].Seq > row.FirstSeq {
-			in.Messages = in.Messages[:n-1]
+	// Inputs sent while compacting are neither summarised nor turns for the cut (decision 38). The chat is busy with
+	// this run, so every message after its run.queued is one of them.
+	row, _, err := e.c.Views.Run(w.ctx, st.ID)
+	if err != nil {
+		return st, stepOutcome{end: true, err: w.ctxErr(err)}
+	}
+	for i, m := range in.Messages {
+		if m.Seq > row.FirstSeq {
+			in.Messages = in.Messages[:i]
+			break
 		}
 	}
 	cut, ok := budget.NowCut(in.Messages)
