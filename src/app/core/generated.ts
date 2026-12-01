@@ -815,6 +815,8 @@ export type ChatDeletedEvent = {
   v: number
 }
 export type RunQueued = {
+  /** compact: a compact-only run; absent = ask */
+  action?: 'compact'
   chatId: string
   model: string
   origin: 'user'

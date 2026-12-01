@@ -88,6 +88,7 @@ type RunQueued struct {
 	Model     string `json:"model"`
 	Origin    string `json:"origin" enum:"user"`
 	RequestID string `json:"requestId"`
+	Action    string `json:"action,omitempty" enum:"compact" doc:"compact: a compact-only run; absent = ask"`
 }
 
 func (RunQueued) EventType() Type { return Type{Name: "run.queued", V: 1, Class: Durable} }

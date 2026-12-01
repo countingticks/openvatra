@@ -2007,6 +2007,13 @@
       },
       "RunQueued": {
         "properties": {
+          "action": {
+            "description": "compact: a compact-only run; absent = ask",
+            "enum": [
+              "compact"
+            ],
+            "type": "string"
+          },
           "chatId": {
             "type": "string"
           },
