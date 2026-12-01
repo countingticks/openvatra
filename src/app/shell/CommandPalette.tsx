@@ -1,7 +1,8 @@
 // The Ctrl+K palette: one search box over chats, actions, the open chat's models and Settings. Rows come from here
 // and from screens through the command registry; choosing one closes the palette first, then runs it.
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { CheckIcon } from 'lucide-react'
+import { useListChatsQuery } from '@app/core/generated'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import {
   navigated,
@@ -25,6 +26,10 @@ import {
 import { Dialog, DialogContent } from '@app/ui/dialog'
 import { shortcutLabel } from '@app/ui/Hint'
 import { cn } from 'cn'
+
+/** How long typing pauses before core is asked to search, and how many chats the palette lists. */
+const searchDelayMs = 200
+const chatLimit = 8
 
 const groupNames = ['Chats', 'Actions', 'Models', 'Settings'] as const
 type GroupName = (typeof groupNames)[number]
@@ -103,7 +108,32 @@ function PaletteBody({ onChoose }: { onChoose: (row: Row) => void }): React.JSX.
   const reasonId = useId()
   const query = input.trim()
 
+  // The text core was last asked about, once typing paused. It only counts while it is still what is typed.
+  const [asked, setAsked] = useState('')
+  useEffect(() => {
+    if (query.length < 2) return
+    const timer = setTimeout(() => setAsked(query), searchDelayMs)
+    return () => clearTimeout(timer)
+  }, [query])
+  const recent = useListChatsQuery({}).data?.chats
+  const searching = query.length >= 2 && asked === query
+  const hits = useListChatsQuery({ q: asked }, { skip: !searching }).currentData?.chats
+  // Core matches titles and message text, so its hits are shown as they come. Until they arrive (or if the
+  // request fails) the newest chats whose title contains the text stand in.
+  const chats =
+    searching && hits !== undefined
+      ? hits.slice(0, chatLimit)
+      : (recent ?? []).slice(0, chatLimit).filter((chat) => matches(chat.title, query))
+
+  const chatRows = chats.map((chat): Row => ({
+    key: `chat:${chat.id}`,
+    group: 'Chats',
+    label: chat.title,
+    disabled: null,
+    run: () => dispatch(navigated({ tab: 'chat', chatId: chat.id }))
+  }))
   const all: Row[] = [
+    ...chatRows,
     {
       key: 'new-chat',
       group: 'Actions',
@@ -148,7 +178,8 @@ function PaletteBody({ onChoose }: { onChoose: (row: Row) => void }): React.JSX.
       run: () => dispatch(settingsChanged({ theme: entry.value }))
     }))
   ]
-  const rows = all.filter((row) => query === '' || matches(row.label, query))
+  // Chat rows are already chosen above (by core, or by title).
+  const rows = all.filter((row) => row.group === 'Chats' || query === '' || matches(row.label, query))
   const groups = groupNames
     .map((name) => ({ name, rows: rows.filter((row) => row.group === name) }))
     .filter((group) => group.rows.length > 0)

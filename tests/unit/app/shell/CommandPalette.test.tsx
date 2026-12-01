@@ -1,5 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { ChatItem } from '@app/core/generated'
+import { routePath } from '@app/store/route'
 import type { ModelInfo } from '@app/core/types'
 import { Shell } from '@app/shell/Shell'
 import { selectRoute } from '@app/store/uiSlice'
@@ -141,5 +144,89 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(settings, { key: 'k', ctrlKey: true })
 
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+  })
+})
+
+describe('CommandPalette chats', () => {
+  const chat = (id: string, title: string): ChatItem => ({
+    id,
+    title,
+    titleSource: 'auto',
+    model: 'tiny',
+    updatedAt: 0,
+    activeRun: null
+  })
+
+  function showChats(chats: ChatItem[], hits: ChatItem[] = []): ReturnType<typeof renderWithStore> {
+    const rendered = show()
+    rendered.coreHttp.respond('GET', '/api/chats', (request) => ({
+      body: { seq: 1, chats: new URL(request.url).searchParams.has('q') ? hits : chats }
+    }))
+    return rendered
+  }
+
+  const chatRows = (): string[] =>
+    within(within(palette()).getByRole('group', { name: 'Chats' }))
+      .getAllByRole('option')
+      .map((option) => option.textContent ?? '')
+  const searches = (rendered: ReturnType<typeof renderWithStore>): string[] =>
+    rendered.coreHttp.requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname === '/api/chats' && url.searchParams.has('q'))
+      .map((url) => url.searchParams.get('q') ?? '')
+
+  it('lists only the 8 newest chats, newest first', async () => {
+    const chats = Array.from({ length: 10 }, (_, i) => chat(`c${i + 1}`, `Chat ${i + 1}`))
+    showChats(chats)
+    await screen.findByRole('textbox', { name: 'Message' })
+    press('k')
+    await screen.findByRole('dialog', { name: 'Command palette' })
+
+    await waitFor(() => expect(chatRows()).toHaveLength(8))
+    expect(chatRows()).toEqual(chats.slice(0, 8).map((item) => item.title))
+  })
+
+  it('filters the recent chats by title for one character, without asking core', async () => {
+    const rendered = showChats([chat('c1', 'Trip'), chat('c2', 'Pasta'), chat('c3', 'Gym')])
+    await screen.findByRole('textbox', { name: 'Message' })
+    press('k')
+    await screen.findByRole('dialog', { name: 'Command palette' })
+    await waitFor(() => expect(chatRows()).toHaveLength(3))
+
+    type('t')
+
+    await waitFor(() => expect(chatRows()).toEqual(['Trip', 'Pasta']))
+    expect(searches(rendered)).toEqual([])
+  })
+
+  it('asks core once typing pauses and lists a hit whose title lacks the word', async () => {
+    const rendered = showChats([chat('c1', 'Trip')], [chat('c9', 'Weekend plans')])
+    await screen.findByRole('textbox', { name: 'Message' })
+    press('k')
+    await screen.findByRole('dialog', { name: 'Command palette' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    type('zebra')
+    act(() => vi.advanceTimersByTime(199))
+    expect(searches(rendered)).toEqual([])
+    act(() => vi.advanceTimersByTime(1))
+
+    await vi.waitFor(() => expect(chatRows()).toEqual(['Weekend plans']))
+    expect(searches(rendered)).toEqual(['zebra'])
+    vi.useRealTimers()
+  })
+
+  it('opens the highlighted chat on Enter', async () => {
+    const { store } = showChats([chat('c1', 'Trip'), chat('c2', 'Pasta')])
+    await screen.findByRole('textbox', { name: 'Message' })
+    press('k')
+    await screen.findByRole('dialog', { name: 'Command palette' })
+    await waitFor(() => expect(chatRows()).toHaveLength(2))
+
+    type('pas')
+    await waitFor(() => expect(chatRows()).toEqual(['Pasta']))
+    fireEvent.keyDown(search(), { key: 'Enter' })
+
+    await waitFor(() => expect(routePath(selectRoute(store.getState()))).toBe('chat/c2'))
   })
 })
