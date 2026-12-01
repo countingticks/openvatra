@@ -246,3 +246,44 @@ test('Thinking off in the model menu reaches the model server with the next mess
   expect(first?.chat_template_kwargs).toBeUndefined()
   expect(second?.chat_template_kwargs?.enable_thinking).toBe(false)
 })
+
+test('Branch on the first answer opens a new chat with only the first turn, and Back returns', async () => {
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const copies = conversation.getByRole('button', { name: 'Copy answer' })
+  const heading = mainWindow.getByRole('heading', { level: 1 })
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await box.fill('first')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(1, { timeout: 20_000 })
+  // A message sent while the first run still finishes (its title step) queues into it: wait until it is over.
+  await expect(conversation.getByRole('button', { name: 'Rewind message' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+    { timeout: 20_000 }
+  )
+  await box.fill('second')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(2, { timeout: 20_000 })
+  const title = (await heading.textContent()) ?? ''
+
+  await conversation.getByRole('button', { name: 'Branch from here' }).first().click()
+
+  await expect(heading).toHaveText(`${title} (branch)`)
+  await expect(conversation.getByText('first', { exact: true })).toBeVisible()
+  await expect(conversation.getByText('second', { exact: true })).toHaveCount(0)
+  await expect(copies).toHaveCount(1)
+  await expect(conversation.getByText('Branched from')).toBeVisible()
+  await expect(conversation.getByRole('button', { name: title, exact: true })).toBeVisible()
+
+  await mainWindow.getByRole('button', { name: 'Back' }).click()
+
+  await expect(heading).toHaveText(title)
+  await expect(copies).toHaveCount(2)
+  await expect(
+    mainWindow
+      .getByRole('list', { name: 'Chats' })
+      .getByRole('button', { name: `${title} (branch)`, exact: true })
+  ).toBeVisible()
+})

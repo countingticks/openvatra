@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { Provider } from 'react-redux'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  BranchedFrom,
   ChatBody,
   Event,
   MessageStats,
@@ -94,9 +95,16 @@ const transcript = (overrides: Partial<Transcript> = {}): Transcript => ({
   ...overrides
 })
 
-const chatBody = (title = 'Quantization formats'): ChatBody => ({
+const chatBody = (title = 'Quantization formats', branchedFrom?: BranchedFrom | null): ChatBody => ({
   seq: 0,
-  chat: { id: 'c1', title, titleSource: 'auto', model: 'tiny', updatedAt: 0 }
+  chat: {
+    id: 'c1',
+    title,
+    titleSource: 'auto',
+    model: 'tiny',
+    updatedAt: 0,
+    ...(branchedFrom !== undefined ? { branchedFrom } : {})
+  }
 })
 
 const event = (type: string, seq: number | undefined, data: object, stream = 'run:r1'): Event =>
@@ -834,6 +842,40 @@ describe('ChatScreen', () => {
     )
   })
 
+  describe('a branched chat', () => {
+    const open = (branchedFrom?: BranchedFrom): Options['open'] => ({
+      transcript: transcript({ seq: 2, items: [input(1, 'hi'), answer(2, 'hello')], runs: [run()] }),
+      chat: chatBody('Quantization formats', branchedFrom)
+    })
+
+    it('says where it came from and opens the source', async () => {
+      const { store } = show({ open: open({ chatId: 'c0', title: 'Original' }) })
+
+      const link = await within(await screen.findByRole('log', { name: 'Conversation' })).findByRole(
+        'button',
+        { name: 'Original' }
+      )
+      expect(conversation()).toHaveTextContent('Branched from')
+      fireEvent.click(link)
+
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c0' })
+    })
+
+    it('says so when the source is deleted', async () => {
+      show({ open: open({ chatId: 'c0', title: null }) })
+
+      expect(await within(conversation()).findByText('Branched from a deleted chat')).toBeInTheDocument()
+      expect(within(conversation()).queryByRole('button', { name: /deleted/ })).toBeNull()
+    })
+
+    it('shows nothing for a chat that is not a branch', async () => {
+      show({ open: open() })
+
+      await within(conversation()).findByText('hello')
+      expect(within(conversation()).queryByText(/Branched from/)).toBeNull()
+    })
+  })
+
   describe('redoing the last turn', () => {
     const done = (): Transcript =>
       transcript({
@@ -931,6 +973,35 @@ describe('ChatScreen', () => {
 
       await waitFor(() => expect(logged).toHaveBeenCalledWith('Could not rewind the chat', expect.anything()))
       expect(message()).toHaveValue('half typed')
+    })
+
+    it('Branch posts the answer seq and opens the new chat, so Back returns', async () => {
+      const { coreHttp, store } = show({ open: { transcript: done() } })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({ status: 201, body: { chatId: 'c2' } }))
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Branch from here' }))
+
+      await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c2' }))
+      expect(coreWrites(coreHttp)).toContainEqual({
+        method: 'POST',
+        path: '/api/chats/c1/branch',
+        body: { seq: 3 }
+      })
+      expect(selectCanGoBack(store.getState())).toBe(true)
+    })
+
+    it('a refused branch is logged and leaves the route on the chat', async () => {
+      const { coreHttp, store } = show({ open: { transcript: done() } })
+      coreHttp.respond('POST', '/api/chats/c1/branch', () => ({
+        status: 400,
+        body: { error: 'bad_request', message: 'not an answer' }
+      }))
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Branch from here' }))
+
+      await waitFor(() => expect(logged).toHaveBeenCalledWith('Could not branch the chat', expect.anything()))
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c1' })
     })
 
     it('swaps the old turn for the new one as the events arrive', async () => {

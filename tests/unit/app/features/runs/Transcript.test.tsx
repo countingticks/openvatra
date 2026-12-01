@@ -84,6 +84,7 @@ interface Shown extends ReturnType<typeof renderWithStore> {
   onRegenerate: Mock<() => void>
   onEdit: Mock<(runId: string, text: string, quotes: Quote[]) => Promise<void>>
   onRewind: Mock<(runId: string) => Promise<void>>
+  onBranch: Mock<(seq: number) => void>
   /** Dispatches a core event and lets the next animation frame render it. */
   push(event: Event): void
 }
@@ -95,6 +96,7 @@ function show(
     onEdit?: Mock<(runId: string, text: string, quotes: Quote[]) => Promise<void>>
     onRewind?: Mock<(runId: string) => Promise<void>>
     scroller?: React.RefObject<HTMLElement | null>
+    header?: React.ReactNode
   } = {}
 ): Shown {
   const onContinue = vi.fn<(runId: string) => void>()
@@ -103,6 +105,7 @@ function show(
   const onEdit =
     options.onEdit ??
     vi.fn<(runId: string, text: string, quotes: Quote[]) => Promise<void>>().mockResolvedValue(undefined)
+  const onBranch = vi.fn<(seq: number) => void>()
   const onRewind = options.onRewind ?? vi.fn<(runId: string) => Promise<void>>().mockResolvedValue(undefined)
   const rendered = renderWithStore(
     <Transcript
@@ -114,6 +117,8 @@ function show(
       onRegenerate={onRegenerate}
       onEdit={onEdit}
       onRewind={onRewind}
+      onBranch={onBranch}
+      header={options.header}
       scroller={options.scroller}
     />
   )
@@ -123,7 +128,7 @@ function show(
     })
     act(() => vi.advanceTimersToNextFrame())
   }
-  return { ...rendered, onContinue, onOpenModelSettings, onRegenerate, onEdit, onRewind, push }
+  return { ...rendered, onContinue, onOpenModelSettings, onRegenerate, onEdit, onRewind, onBranch, push }
 }
 
 describe('Transcript', () => {
@@ -309,8 +314,8 @@ describe('Transcript', () => {
   })
 
   it.each([
-    ['the last idle answer', 'Copy answer', 4, ['Copy answer', 'Regenerate answer']],
-    ['an earlier answer', 'Copy answer', 2, ['Copy answer']]
+    ['the last idle answer', 'Copy answer', 4, ['Copy answer', 'Regenerate answer', 'Branch from here']],
+    ['an earlier answer', 'Copy answer', 2, ['Copy answer', 'Branch from here']]
   ])('gives %s its actions', (_name, _first, seq, names) => {
     show(transcript([input(1, 'A'), answer(2), input(3, 'B'), answer(4)]))
     const copies = screen.getAllByRole('button', { name: 'Copy answer' })
@@ -709,6 +714,49 @@ describe('Transcript', () => {
     })
   })
 
+  describe('branching', () => {
+    const branches = (): HTMLElement[] => screen.queryAllByRole('button', { name: 'Branch from here' })
+
+    it('offers Branch under every answer and passes the answer seq', () => {
+      const shown = show(
+        transcript(
+          [input(1, 'A'), answer(2), input(3, 'C', 'r2'), answer(4, {}, 'r2')],
+          [run(), run({ id: 'r2' })]
+        )
+      )
+
+      expect(branches()).toHaveLength(2)
+      fireEvent.click(branches()[0])
+      expect(shown.onBranch).toHaveBeenCalledWith(2)
+    })
+
+    it('offers none under a failed answer, but one under a stopped answer', () => {
+      const failed = show(
+        transcript(
+          [input(1, 'Hi'), answer(2, { partial: true, failed: true })],
+          [
+            run({
+              state: 'failed',
+              error: { code: 'backend_failed', message: 'The model stopped answering.' }
+            })
+          ]
+        )
+      )
+      expect(branches()).toHaveLength(0)
+      failed.unmount()
+
+      show(transcript([input(1, 'Hi'), answer(2, { partial: true })]))
+      expect(branches()).toHaveLength(1)
+    })
+
+    it('keeps Branch on the earlier answer while a run is answering, and none on the live one', () => {
+      const running = run({ id: 'r2', state: 'running' })
+      show(transcript([input(1, 'A'), answer(2), input(3, 'B', 'r2')], [run(), running], running))
+
+      expect(branches()).toHaveLength(1)
+    })
+  })
+
   describe('rewinding', () => {
     const twoRuns = (): Wire =>
       transcript(
@@ -833,6 +881,20 @@ describe('Transcript of a long chat', () => {
     fireEvent.click(within(bubble).getByRole('button', { name: 'Edit message' }))
 
     expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue('Question 4')
+  })
+
+  it('shows the header only once the first entry is reached', () => {
+    show(long, { header: <p>Branched from Original</p> })
+    expect(screen.queryByText('Branched from Original')).toBeNull()
+
+    nearTop()
+    expect(screen.queryByText('Branched from Original')).toBeNull()
+    nearTop()
+
+    const header = screen.getByText('Branched from Original')
+    expect(header.compareDocumentPosition(screen.getByText('Question 1'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
   })
 
   it('renders everything where nothing could load more', () => {
