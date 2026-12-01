@@ -1363,7 +1363,7 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 
 	var rows []store.MessageRow
 	for _, m := range Conversation(msgs, st.ID) {
-		if m.Role != "summary" {
+		if m.Role != "summary" && m.Role != "compact" { // neither is a message the model sees
 			rows = append(rows, m)
 		}
 	}

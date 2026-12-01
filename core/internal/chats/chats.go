@@ -340,7 +340,7 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 	}
 	sections := []string{"# " + chat.Title}
 	for _, m := range run.Conversation(msgs, "") {
-		if m.Retracted || m.Role == "summary" {
+		if m.Retracted || m.Role == "summary" || m.Role == "compact" {
 			continue
 		}
 		var parts []event.MessagePart
@@ -536,7 +536,7 @@ func planBranch(msgs []store.MessageRow, runs []store.RunRow, seq int64) ([]bran
 	byRun := map[string][]*branchMessage{}
 	var kept []int64 // the copied messages a summary can keep from, by source seq
 	for _, m := range msgs {
-		if m.Retracted || m.Seq > seq {
+		if m.Retracted || m.Seq > seq || m.Role == "compact" {
 			continue
 		}
 		var parts []event.MessagePart

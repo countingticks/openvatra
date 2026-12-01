@@ -358,6 +358,12 @@ func TestViewsRebuiltByReplayEqualTheLiveOnes(t *testing.T) {
 		event.RunFinished{ChatID: chatID, State: "failed", Error: &event.RunError{Code: "backend_failed", Message: "x"}})
 	appendTo(t, s, "chat:"+chatID, event.TurnRetracted{RunID: first})
 	appendTo(t, s, "chat:"+chatID, event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."})
+	compacting := NewID()
+	queueRun(t, s, chatID, compacting, "three")
+	reqs := appendTo(t, s, "run:"+compacting, event.CompactRequested{ChatID: chatID, Focus: "dates"},
+		event.CompactRequested{ChatID: chatID}, event.CompactRequested{ChatID: chatID})
+	appendTo(t, s, "run:"+compacting, event.CompactionFailed{ChatID: chatID, RequestSeq: reqs[0].Seq,
+		Error: event.RunError{Code: "summary_failed", Message: "x"}}, event.CompactionSkipped{ChatID: chatID, RequestSeq: reqs[1].Seq})
 	another, _ := newChat(t, s, "another chat")
 	appendTo(t, s, "chat:"+another, event.ChatBranched{FromChatID: chatID, FromSeq: 3})
 
@@ -578,7 +584,7 @@ func TestVersion6DatabaseWithChatsMigratesTo7AndFindsThemByTitleAndText(t *testi
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 12 {
+	if v, _ := s.Version(); v != 13 {
 		t.Fatalf("version = %d", v)
 	}
 	for q, want := range map[string]int{"cluj": 1, "eat": 1, "the bistro": 1, "zebras": 0, "walrus": 0, "penguin": 0} {
@@ -607,7 +613,7 @@ func TestVersion5DatabaseWithOldChatsMigratesAndHasNoChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 12 {
+	if v, _ := s.Version(); v != 13 {
 		t.Fatalf("version = %d", v)
 	}
 	for _, table := range viewTables {
@@ -819,6 +825,68 @@ func TestCompactionCompletedKeepsItsSavingsInTheSummaryStats(t *testing.T) {
 	}
 }
 
+// compactRows is each compact row's "seq state text", in seq order.
+func compactRows(t *testing.T, s *Store) []string {
+	t.Helper()
+	return tableRows(t, s, `SELECT seq, json_extract(stats, '$.state'), parts FROM messages
+		WHERE role = 'compact' ORDER BY seq`)
+}
+
+func TestCompactRequestedMakesAPendingRowWithItsFocusAndCompletionEndsIt(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, runID := newChat(t, s, "hi")
+	updated := row(t, s, "SELECT updated_at FROM chats")
+	req := appendTo(t, s, "run:"+runID, event.CompactRequested{ChatID: chatID, Focus: "dates"})[0]
+	if got := compactRows(t, s); !slices.Equal(got, []string{fmt.Sprintf(`[%d pending [{"kind":"text","text":"dates"}]]`, req.Seq)}) {
+		t.Fatalf("rows = %v", got)
+	}
+	if got := row(t, s, "SELECT updated_at FROM chats"); got != updated {
+		t.Errorf("updated_at = %s, was %s", got, updated)
+	}
+	if hits := search(t, s, "dates"); len(hits) != 0 {
+		t.Errorf("a focus is searchable: %v", hits)
+	}
+
+	appendTo(t, s, "run:"+runID, event.CompactionCompleted{ChatID: chatID, Summary: "sum", FirstKeptSeq: 7, TokensBefore: 9,
+		TokensAfter: 3, RequestSeq: req.Seq, Focus: "dates"})
+	if got := compactRows(t, s); !slices.Equal(got, []string{fmt.Sprintf(`[%d done [{"kind":"text","text":"dates"}]]`, req.Seq)}) {
+		t.Errorf("rows = %v", got)
+	}
+	if got := row(t, s, "SELECT stats FROM messages WHERE role = 'summary'"); got != `[{"tokensBefore":9,"tokensAfter":3,"firstKeptSeq":7,"focus":"dates"}]` {
+		t.Errorf("summary stats = %s", got)
+	}
+}
+
+func TestCompactRowsEndFailedSkippedOrWithTheirRunAndAutomaticCompactionLeavesThemBe(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, runID := newChat(t, s, "hi")
+	reqs := appendTo(t, s, "run:"+runID, event.CompactRequested{ChatID: chatID}, event.CompactRequested{ChatID: chatID},
+		event.CompactRequested{ChatID: chatID}, event.CompactRequested{ChatID: chatID})
+	appendTo(t, s, "run:"+runID,
+		event.CompactionFailed{ChatID: chatID, RequestSeq: reqs[0].Seq, Error: event.RunError{Code: "summary_failed", Message: "no"}},
+		event.CompactionSkipped{ChatID: chatID, RequestSeq: reqs[1].Seq},
+		event.CompactionCompleted{ChatID: chatID, Summary: "s", FirstKeptSeq: 7, RequestSeq: reqs[2].Seq},
+		event.CompactionSkipped{ChatID: chatID, RequestSeq: 9999},
+		event.CompactionCompleted{ChatID: chatID, Summary: "auto", FirstKeptSeq: 7})
+	if got := row(t, s, "SELECT stats FROM messages WHERE seq = ?", reqs[0].Seq); got != `[{"state":"failed","error":{"code":"summary_failed","message":"no"}}]` {
+		t.Errorf("failed stats = %s", got)
+	}
+	want := []string{"skipped", "done", "pending"}
+	for i, w := range want {
+		if got := row(t, s, "SELECT json_extract(stats, '$.state') FROM messages WHERE seq = ?", reqs[i+1].Seq); got != "["+w+"]" {
+			t.Errorf("request %d = %s, want %s", i+1, got, w)
+		}
+	}
+
+	appendTo(t, s, "run:"+runID, event.RunFinished{ChatID: chatID, State: "done"})
+	if got := row(t, s, "SELECT json_extract(stats, '$.state') FROM messages WHERE seq = ?", reqs[3].Seq); got != "[skipped]" {
+		t.Errorf("pending row after run.finished = %s", got)
+	}
+	if got := row(t, s, "SELECT json_extract(stats, '$.state') FROM messages WHERE seq = ?", reqs[2].Seq); got != "[done]" {
+		t.Errorf("done row after run.finished = %s", got)
+	}
+}
+
 func TestMigration0012BackfillsSummaryStatsAndRunActions(t *testing.T) {
 	dir := t.TempDir()
 	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 11), "migrations")
@@ -850,6 +918,62 @@ func TestMigration0012BackfillsSummaryStatsAndRunActions(t *testing.T) {
 	}
 	if r, _, err := s.Run(ctx, runID); err != nil || r.Action != "ask" {
 		t.Errorf("Run = %+v, %v", r, err)
+	}
+}
+
+func TestMigration0013BackfillsCompactRowsAndKeepsEarlierRows(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 12), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	done, failed, queued, asked := NewID(), NewID(), NewID(), NewID()
+	data := `{"chatId":"` + chatID + `","summary":"sum","firstKeptSeq":7,"tokensBefore":1800,"tokensAfter":210}`
+	run := func(id, action, state string, seq int, errCols string) string {
+		return fmt.Sprintf(`INSERT INTO runs (id, chat_id, profile, model, state, origin, action, first_seq, last_seq,
+			created_at, error_code, error_message) VALUES ('%s', '%s', 'chat', 'm1', '%s', 'user', '%s', %d, %d, %d, %s)`,
+			id, chatID, state, action, seq, seq, seq*10, errCols)
+	}
+	for _, q := range []string{
+		run(done, "compact", "done", 10, "NULL, NULL"),
+		run(failed, "compact", "failed", 20, "'summary_failed', 'no summary'"),
+		run(queued, "compact", "queued", 30, "NULL, NULL"),
+		run(asked, "ask", "done", 40, "NULL, NULL"),
+		`INSERT INTO events (seq, time, stream, type, v, data)
+			VALUES (11, 1, 'run:` + done + `', 'compaction.completed', 1, '` + data + `')`,
+		`INSERT INTO messages (seq, chat_id, run_id, role, parts, stats, created_at)
+			VALUES (11, '` + chatID + `', '` + done + `', 'summary', '[]', '{"tokensBefore":1800}', 1)`,
+		`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
+			VALUES (41, '` + chatID + `', '` + asked + `', 'user', '[{"kind":"text","text":"zebra"}]', 1)`,
+		`INSERT INTO messages_fts (rowid, chat_id, body) VALUES (41, '` + chatID + `', 'zebra')`,
+	} {
+		if _, err := old.writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s := openPicksStore(t, dir)
+	defer s.Close()
+	got := tableRows(t, s, `SELECT seq, run_id, stats, parts FROM messages WHERE role = 'compact' ORDER BY seq`)
+	want := []string{
+		fmt.Sprintf(`[10 %s {"state":"done"} []]`, done),
+		fmt.Sprintf(`[20 %s {"state":"failed","error":{"code":"summary_failed","message":"no summary"}} []]`, failed),
+		fmt.Sprintf(`[30 %s {"state":"skipped"} []]`, queued),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("compact rows = %v, want %v", got, want)
+	}
+	if got := row(t, s, "SELECT stats FROM messages WHERE role = 'summary'"); got != `[{"tokensBefore":1800}]` {
+		t.Errorf("summary stats = %s", got)
+	}
+	if got := row(t, s, "SELECT seq FROM messages WHERE role = 'user'"); got != "[41]" {
+		t.Errorf("user row = %s", got)
+	}
+	if hits, _, err := s.SearchChats(ctx, "zebra"); err != nil || len(hits) != 1 {
+		t.Errorf("search = %v, %v", hits, err)
 	}
 }
 

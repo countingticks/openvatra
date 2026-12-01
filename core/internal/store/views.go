@@ -471,7 +471,7 @@ type runEvent struct {
 func applyRunEvent(tx *sql.Tx, runID string, e event.Event) error {
 	switch e.Type {
 	case "run.queued", "input.received", "run.started", "run.paused", "run.resumed", "run.finished",
-		"message.completed", "compaction.completed":
+		"message.completed", "compaction.completed", "compact.requested", "compaction.failed", "compaction.skipped":
 	default:
 		return nil
 	}
@@ -506,9 +506,32 @@ func applyRunEvent(tx *sql.Tx, runID string, e event.Event) error {
 	case "compaction.completed":
 		var p event.CompactionCompleted
 		if p, err = decode[event.CompactionCompleted](e); err == nil {
-			stats, _ := json.Marshal(summaryStats{p.TokensBefore, p.TokensAfter, p.FirstKeptSeq})
+			stats, _ := json.Marshal(summaryStats{p.TokensBefore, p.TokensAfter, p.FirstKeptSeq, p.Focus})
 			_, err = tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, stats, created_at)
 				VALUES (?, ?, ?, 'summary', ?, ?, ?)`, e.Seq, chatID, runID, textParts(p.Summary), string(stats), e.Time)
+			if err == nil && p.RequestSeq > 0 {
+				err = setCompactState(tx, chatID, p.RequestSeq, compactStats{State: "done"})
+			}
+		}
+	case "compact.requested":
+		var p event.CompactRequested
+		if p, err = decode[event.CompactRequested](e); err == nil {
+			parts := "[]"
+			if p.Focus != "" {
+				parts = textParts(p.Focus)
+			}
+			_, err = tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, stats, created_at)
+			VALUES (?, ?, ?, 'compact', ?, '{"state":"pending"}', ?)`, e.Seq, chatID, runID, parts, e.Time)
+		}
+	case "compaction.failed":
+		var p event.CompactionFailed
+		if p, err = decode[event.CompactionFailed](e); err == nil {
+			err = setCompactState(tx, chatID, p.RequestSeq, compactStats{State: "failed", Error: &p.Error})
+		}
+	case "compaction.skipped":
+		var p event.CompactionSkipped
+		if p, err = decode[event.CompactionSkipped](e); err == nil {
+			err = setCompactState(tx, chatID, p.RequestSeq, compactStats{State: "skipped"})
 		}
 	}
 	if err != nil {
@@ -519,9 +542,24 @@ func applyRunEvent(tx *sql.Tx, runID string, e event.Event) error {
 
 // summaryStats is a summary row's stats: what its compaction saved and where the kept part starts.
 type summaryStats struct {
-	TokensBefore int   `json:"tokensBefore"`
-	TokensAfter  int   `json:"tokensAfter"`
-	FirstKeptSeq int64 `json:"firstKeptSeq"`
+	TokensBefore int    `json:"tokensBefore"`
+	TokensAfter  int    `json:"tokensAfter"`
+	FirstKeptSeq int64  `json:"firstKeptSeq"`
+	Focus        string `json:"focus,omitempty"`
+}
+
+// compactStats is a compact row's stats: how its request ended, or pending while it has not.
+type compactStats struct {
+	State string          `json:"state"`
+	Error *event.RunError `json:"error,omitempty"`
+}
+
+// setCompactState ends the compact row a request made; an unknown request seq updates nothing.
+func setCompactState(tx *sql.Tx, chatID string, requestSeq int64, s compactStats) error {
+	stats, _ := json.Marshal(s)
+	_, err := tx.Exec(`UPDATE messages SET stats = ? WHERE seq = ? AND chat_id = ? AND role = 'compact'`,
+		string(stats), requestSeq, chatID)
+	return err
 }
 
 func touchSeq(tx *sql.Tx, runID, chatID string, seq int64) error {
@@ -651,6 +689,11 @@ func applyRunFinished(tx *sql.Tx, runID string, e event.Event) error {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE chats SET updated_at = ? WHERE id = ?`, e.Time, p.ChatID); err != nil {
+		return err
+	}
+	// A request the run never answered is over with it.
+	if _, err := tx.Exec(`UPDATE messages SET stats = '{"state":"skipped"}'
+		WHERE run_id = ? AND role = 'compact' AND json_extract(stats, '$.state') = 'pending'`, runID); err != nil {
 		return err
 	}
 	if p.State != "failed" {

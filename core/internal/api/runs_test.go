@@ -498,7 +498,7 @@ func TestCompactChatSummarisesAllButTheLastTwoTurns(t *testing.T) {
 		f.say(first.ChatID, text, fmt.Sprintf("r%d", i+2))
 	}
 
-	rec := f.call(http.MethodPost, "/api/chats/"+first.ChatID+"/compact", "")
+	rec := f.call(http.MethodPost, "/api/chats/"+first.ChatID+"/compact", `{"focus":"dates"}`)
 	var ref RunRef
 	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &ref) != nil {
 		t.Fatalf("compact = %d %s", rec.Code, rec.Body)
@@ -540,6 +540,19 @@ func TestCompactChatSummarisesAllButTheLastTwoTurns(t *testing.T) {
 	if compactRun == nil || compactRun.Action != "compact" {
 		t.Errorf("runs = %+v, want the compact run with action compact", tr.Runs)
 	}
+	if summary.Focus != "dates" {
+		t.Errorf("summary focus = %q, want dates", summary.Focus)
+	}
+	var request *TranscriptItem
+	for i, it := range tr.Items {
+		if it.Kind == "compact" {
+			request = &tr.Items[i]
+		}
+	}
+	if request == nil || request.Text != "dates" || request.CompactState != "done" || request.Error != nil ||
+		request.RunID != ref.RunID || request.Seq >= summary.Seq {
+		t.Errorf("compact item = %+v, want done with focus dates before the summary %d", request, summary.Seq)
+	}
 }
 
 func TestCompactChatErrors(t *testing.T) {
@@ -548,6 +561,7 @@ func TestCompactChatErrors(t *testing.T) {
 	path := "/api/chats/" + first.ChatID + "/compact"
 	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "nothing_to_compact")
 	wantErrorCode(t, f.call(http.MethodPost, "/api/chats/missing/compact", ""), 404, "chat_not_found")
+	wantErrorCode(t, f.call(http.MethodPost, path, `{"focus":"`+strings.Repeat("x", 1001)+`"}`), 400, "bad_request")
 	f.say(first.ChatID, "two", "r2")
 	f.say(first.ChatID, "three", "r3")
 	answering := f.start(`{"requestId":"r4","chatId":"` + first.ChatID + `","text":"four"}`)

@@ -319,6 +319,9 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v reflect.Value, fields 
 		return invalidRequest("the request body could not be read")
 	}
 
+	if len(bytes.TrimSpace(data)) == 0 && !slices.ContainsFunc(fields, func(f bodyField) bool { return f.required }) {
+		data = []byte("{}") // a body whose fields are all optional may be left out
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v.Addr().Interface()); err != nil {

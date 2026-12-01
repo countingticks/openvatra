@@ -1075,6 +1075,60 @@ func TestBranchCopiesASummaryWithItsKeptMessageAndTheSameContext(t *testing.T) {
 	}
 }
 
+func TestBranchCopiesNoCompactRowAndStillRemapsTheSummary(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	_, kept := f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	compact := store.NewID()
+	f.write("run:"+compact,
+		event.RunQueued{ChatID: src, Profile: "chat", Model: "m1", Origin: "user", RequestID: compact, Action: "compact"})
+	req := f.write("run:"+compact, event.CompactRequested{ChatID: src, Focus: "dates"})[0]
+	f.write("run:"+compact,
+		event.CompactionCompleted{ChatID: src, Summary: "they said one", FirstKeptSeq: kept[0], TokensBefore: 300,
+			TokensAfter: 40, RequestSeq: req.Seq, Focus: "dates"},
+		event.RunFinished{ChatID: src, State: "done"})
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+
+	if msgs, _ := f.transcript(src); !slices.ContainsFunc(msgs, func(m store.MessageRow) bool { return m.Role == "compact" }) {
+		t.Fatal("the source has no compact row")
+	}
+	msgs, _ := f.transcript(f.branch(src, seqs[1]))
+
+	var roles []string
+	for _, m := range msgs {
+		roles = append(roles, m.Role)
+	}
+	if want := []string{"user", "assistant", "user", "assistant", "summary", "user", "assistant"}; !slices.Equal(roles, want) {
+		t.Fatalf("roles = %v, want %v", roles, want)
+	}
+	var stats struct{ FirstKeptSeq int64 }
+	if err := json.Unmarshal(msgs[4].Stats, &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.FirstKeptSeq != msgs[2].Seq {
+		t.Errorf("firstKeptSeq = %d, want %d", stats.FirstKeptSeq, msgs[2].Seq)
+	}
+}
+
+func TestExportLeavesOutCompactRows(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	compact := store.NewID()
+	f.write("run:"+compact,
+		event.RunQueued{ChatID: src, Profile: "chat", Model: "m1", Origin: "user", RequestID: compact, Action: "compact"},
+		event.CompactRequested{ChatID: src, Focus: "secretfocus"}, event.RunFinished{ChatID: src, State: "done"})
+
+	got, err := f.svc.Export(bg, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "# Trip\n\n## You\n\none\n\n## m1\n\na1\n"; got != want {
+		t.Errorf("export =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestBranchFromAStoppedAnswer(t *testing.T) {
 	f := newFixture(t, installed)
 	src := f.seedChat("Trip")

@@ -69,7 +69,8 @@ const injectedRtkApi = api
       compactChat: build.mutation<CompactChatApiResponse, CompactChatApiArg>({
         query: (queryArg) => ({
           url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/compact`,
-          method: 'POST'
+          method: 'POST',
+          body: queryArg.body
         }),
         invalidatesTags: ['chats']
       }),
@@ -309,6 +310,10 @@ export type BranchChatApiArg = {
 export type CompactChatApiResponse = /** status 202 Accepted */ RunRef
 export type CompactChatApiArg = {
   id: string
+  body: {
+    /** what the summary should keep; at most 1,000 characters */
+    focus?: string
+  }
 }
 export type ExportChatApiResponse = /** status 200 OK */ string
 export type ExportChatApiArg = {
@@ -598,10 +603,16 @@ export type MessageStats = {
   tokensPerSecond: number
 }
 export type TranscriptItem = {
+  /** compact */
+  compactState?: 'pending' | 'done' | 'failed' | 'skipped'
+  /** compact: why it failed */
+  error?: RunError | null
   failed?: boolean
   /** summary: the first message it did not summarise */
   firstKeptSeq?: number
-  kind: 'input' | 'answer' | 'summary'
+  /** summary: the focus it was asked for */
+  focus?: string
+  kind: 'input' | 'answer' | 'summary' | 'compact'
   /** the answer was cut off by a stop or a failure */
   partial?: boolean
   /** answer */
@@ -612,7 +623,7 @@ export type TranscriptItem = {
   seq: number
   /** answer */
   stats?: MessageStats | null
-  /** input and summary */
+  /** input and summary; compact: its focus */
   text?: string
   /** Unix ms when the message was written */
   time: number

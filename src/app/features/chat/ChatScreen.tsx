@@ -215,7 +215,7 @@ function ChatView(): React.JSX.Element {
 
   function compact(): void {
     if (chatId === undefined) return
-    compactChat({ id: chatId })
+    compactChat({ id: chatId, body: {} })
       .unwrap()
       .catch((error: unknown) => console.error('Could not compact the chat', error))
   }
