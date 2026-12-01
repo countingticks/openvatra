@@ -1381,6 +1381,31 @@ func TestCompactNow(t *testing.T) {
 		f.checkLog("compact_now")
 	})
 
+	t.Run("a compact row is no message: the next prompt and the context count leave it out", func(t *testing.T) {
+		f, chatID := fourTurns(t, answer("a5"))
+		before, err := f.eng.ContextUse(bg, chatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The request alone (nothing summarised yet) leaves a compact row in the transcript.
+		last := f.storedOf("run.queued")
+		if _, err := f.store.Log().Append(bg, last[len(last)-1].Stream, event.CompactRequested{ChatID: chatID, Focus: "dates"}); err != nil {
+			t.Fatal(err)
+		}
+		after, err := f.eng.ContextUse(bg, chatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Parts.MessageCount != before.Parts.MessageCount || after.Used != before.Used {
+			t.Fatalf("context before %+v, after %+v", before, after)
+		}
+		f.say(chatID, "q5")
+		want := []string{"user:q1", "assistant:a1", "user:q2", "assistant:a2", "user:q3", "assistant:a3", "user:q4", "assistant:a4", "user:q5"}
+		if got := f.prompt(4); !slices.Equal(got, want) {
+			t.Fatalf("prompt = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("three turns are ErrNothingToCompact and nothing is appended", func(t *testing.T) {
 		f := newFixture(t, answer("a1"), answer("a2"), answer("a3"))
 		first, _ := f.say("", "q1")
