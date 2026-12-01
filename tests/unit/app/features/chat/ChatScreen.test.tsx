@@ -1266,6 +1266,84 @@ describe('ChatScreen', () => {
   })
 })
 
+describe('ChatScreen find', () => {
+  const open = async (): Promise<ReturnType<typeof show>> => {
+    const shown = show({
+      open: { transcript: transcript({ seq: 2, items: [input(1, 'a question'), answer(2, 'an answer')] }) }
+    })
+    await within(conversation()).findByText('an answer')
+    return shown
+  }
+  const ctrlF = (target: Element = message()): void => {
+    fireEvent.keyDown(target, { key: 'f', ctrlKey: true })
+  }
+  const findBox = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Find in chat' })
+
+  it('opens on Ctrl+F in the message box with its input focused', async () => {
+    await open()
+    message().focus()
+
+    ctrlF()
+
+    expect(screen.getByRole('search', { name: 'Find in chat' })).toBeInTheDocument()
+    expect(findBox()).toHaveFocus()
+  })
+
+  it('focuses and selects the input again on Ctrl+F with the bar open', async () => {
+    await open()
+    ctrlF()
+    fireEvent.change(findBox(), { target: { value: 'answer' } })
+    message().focus()
+
+    ctrlF()
+
+    expect(findBox()).toHaveFocus()
+    expect([findBox().selectionStart, findBox().selectionEnd]).toEqual([0, 6])
+  })
+
+  it('closes on Esc and returns focus to the message box', async () => {
+    await open()
+    message().focus()
+    ctrlF()
+
+    fireEvent.keyDown(findBox(), { key: 'Escape' })
+
+    expect(screen.queryByRole('search')).not.toBeInTheDocument()
+    expect(message()).toHaveFocus()
+  })
+
+  it('does not open from inside a dialog', async () => {
+    await open()
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const field = document.createElement('input')
+    dialog.append(field)
+    document.body.append(dialog)
+
+    ctrlF(field)
+
+    expect(screen.queryByRole('search')).not.toBeInTheDocument()
+    dialog.remove()
+  })
+
+  it('closes when another chat opens', async () => {
+    const { coreHttp, store } = await open()
+    ctrlF()
+    coreHttp.answer('/api/chats/c2', {
+      seq: 0,
+      chat: { id: 'c2', title: 'Second chat', titleSource: 'auto', model: 'tiny', updatedAt: 0 }
+    })
+    coreHttp.answer('/api/chats/c2/messages', transcript({ seq: 1, items: [input(1, 'other question')] }))
+
+    act(() => {
+      store.dispatch(navigated({ tab: 'chat', chatId: 'c2' }))
+    })
+
+    await within(conversation()).findByText('other question')
+    expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  })
+})
+
 describe('ChatScreen with a long chat', () => {
   let nearTop = (): void => {}
   beforeEach(() => {

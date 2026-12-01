@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import {
   useBranchChatMutation,
@@ -13,7 +13,15 @@ import {
   type RunSnapshot
 } from '@app/core/generated'
 import { ModelButton, WelcomeCard } from '@app/features/models'
-import { answerState, Transcript, useLiveAnswer, useRunView, type RunView } from '@app/features/runs'
+import {
+  answerState,
+  FindBar,
+  Transcript,
+  useLiveAnswer,
+  useRunView,
+  type FindBarHandle,
+  type RunView
+} from '@app/features/runs'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { navigated, routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
@@ -109,6 +117,41 @@ function ChatView(): React.JSX.Element {
   const { storage } = usePlatform()
   const { showLatest, jumpToLatest } = useFollowEnd(scroller, chatId)
 
+  // Find belongs to the chat it was opened in: another chat closes it (focus stays where the switch put it).
+  const [find, setFind] = useState<{ chatId: string | undefined } | null>(null)
+  const [reveal, setReveal] = useState<string | null>(null)
+  if (find !== null && find.chatId !== chatId) {
+    setFind(null)
+    setReveal(null)
+  }
+  const findBar = useRef<FindBarHandle>(null)
+  const beforeFind = useRef<Element | null>(null)
+  const findOpen = find !== null
+  const hasView = view !== null
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return
+      if (event.key.toLowerCase() !== 'f' || !hasView) return
+      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return
+      event.preventDefault()
+      if (findOpen) findBar.current?.focus()
+      else {
+        beforeFind.current = document.activeElement
+        setFind({ chatId })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [chatId, findOpen, hasView])
+
+  function closeFind(): void {
+    setFind(null)
+    setReveal(null)
+    const back = beforeFind.current
+    if (back instanceof HTMLElement && back.isConnected) back.focus()
+  }
+
   // A saved route to a chat that is gone (deleted elsewhere): open a new chat in its place.
   useEffect(() => {
     if (status === 'notFound') dispatch(routeReplaced({ tab: 'chat' }))
@@ -200,6 +243,17 @@ function ChatView(): React.JSX.Element {
   return (
     <div className="relative h-full overflow-hidden">
       <PixelBackdrop />
+      {find !== null && view !== null && (
+        <div className="absolute top-11 right-7 z-10">
+          <FindBar
+            ref={findBar}
+            entries={view.entries}
+            scroller={scroller}
+            onReveal={setReveal}
+            onClose={closeFind}
+          />
+        </div>
+      )}
       <QuoteButton container={scroller} onQuote={(quote) => composer.current?.quote(chatId, quote)} />
       <div className="relative flex h-full flex-col">
         {/* A div, not <header>: the title bar is the window's one banner landmark, and it keeps the drag region. */}
@@ -246,6 +300,7 @@ function ChatView(): React.JSX.Element {
               <Transcript
                 key={chatId ?? 'new'}
                 scroller={scroller}
+                reveal={reveal}
                 view={view}
                 model={model ?? ''}
                 modelLoading={loading}
