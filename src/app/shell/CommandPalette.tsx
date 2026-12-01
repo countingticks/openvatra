@@ -1,0 +1,212 @@
+// The Ctrl+K palette: one search box over chats, actions, the open chat's models and Settings. Rows come from here
+// and from screens through the command registry; choosing one closes the palette first, then runs it.
+import { useId, useRef, useState } from 'react'
+import { CheckIcon } from 'lucide-react'
+import { useAppDispatch, useAppSelector } from '@app/store/hooks'
+import {
+  navigated,
+  paletteClosed,
+  selectPaletteOpen,
+  settingsOpened,
+  sidebarToggled
+} from '@app/store/uiSlice'
+import { selectSettings, settingsChanged } from '@app/store/settingsSlice'
+import type { Settings } from '@shared/settings'
+import { useCommands } from '@app/ui/commands'
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList
+} from '@app/ui/combobox'
+import { Dialog, DialogContent } from '@app/ui/dialog'
+import { shortcutLabel } from '@app/ui/Hint'
+import { cn } from 'cn'
+
+const groupNames = ['Chats', 'Actions', 'Models', 'Settings'] as const
+type GroupName = (typeof groupNames)[number]
+
+interface Row {
+  key: string
+  group: GroupName
+  label: string
+  shortcut?: string
+  /** Why it can't run now, or null. */
+  disabled: string | null
+  current?: boolean
+  run(): void
+}
+
+const themes: { value: Settings['theme']; label: string }[] = [
+  { value: 'light', label: 'Theme: Light' },
+  { value: 'dark', label: 'Theme: Dark' },
+  { value: 'system', label: 'Theme: System' }
+]
+
+function matches(label: string, query: string): boolean {
+  return label.toLowerCase().includes(query.toLowerCase())
+}
+
+export function CommandPalette(): React.JSX.Element {
+  const open = useAppSelector(selectPaletteOpen)
+  const dispatch = useAppDispatch()
+  // A chosen row waits here until the dialog has closed and focus is back, so what it does with focus sticks.
+  const pending = useRef<(() => void) | null>(null)
+  const opener = useRef<Element | null>(null)
+
+  function choose(row: Row): void {
+    if (row.disabled !== null) return
+    // The row already marked current has nothing to do but close.
+    pending.current = row.current ? null : () => row.run()
+    dispatch(paletteClosed())
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => !next && dispatch(paletteClosed())}
+      onOpenChangeComplete={(next) => {
+        if (next) return
+        const run = pending.current
+        pending.current = null
+        run?.()
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        aria-label="Command palette"
+        data-command-palette=""
+        className="top-[15%] max-w-[560px] translate-y-0 gap-0 p-0 sm:max-w-[560px]"
+        initialFocus={() => {
+          opener.current = document.activeElement
+          return true
+        }}
+        finalFocus={() =>
+          opener.current instanceof HTMLElement && opener.current.isConnected ? opener.current : true
+        }
+      >
+        <PaletteBody onChoose={choose} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Mounted only while the palette is open, so every opening starts with an empty input. */
+function PaletteBody({ onChoose }: { onChoose: (row: Row) => void }): React.JSX.Element {
+  const dispatch = useAppDispatch()
+  const theme = useAppSelector(selectSettings).theme
+  const registered = useCommands()
+  const [input, setInput] = useState('')
+  const reasonId = useId()
+  const query = input.trim()
+
+  const all: Row[] = [
+    {
+      key: 'new-chat',
+      group: 'Actions',
+      label: 'New chat',
+      shortcut: 'Control+N',
+      disabled: null,
+      run: () => dispatch(navigated({ tab: 'chat' }))
+    },
+    {
+      key: 'toggle-sidebar',
+      group: 'Actions',
+      label: 'Toggle sidebar',
+      shortcut: 'Control+B',
+      disabled: null,
+      run: () => dispatch(sidebarToggled())
+    },
+    ...registered.map((command): Row => {
+      return {
+        key: `${command.group}:${command.id}`,
+        group: command.group === 'models' ? 'Models' : 'Actions',
+        label: command.label,
+        shortcut: command.shortcut,
+        disabled: command.disabled,
+        current: command.current,
+        run: () => command.run()
+      }
+    }),
+    ...(['general', 'models', 'chat'] as const).map((section): Row => ({
+      key: `settings:${section}`,
+      group: 'Settings',
+      label: `Settings: ${section[0].toUpperCase()}${section.slice(1)}`,
+      shortcut: section === 'general' ? 'Control+,' : undefined,
+      disabled: null,
+      run: () => dispatch(settingsOpened({ section }))
+    })),
+    ...themes.map((entry): Row => ({
+      key: `theme:${entry.value}`,
+      group: 'Settings',
+      label: entry.label,
+      disabled: null,
+      current: entry.value === theme,
+      run: () => dispatch(settingsChanged({ theme: entry.value }))
+    }))
+  ]
+  const rows = all.filter((row) => query === '' || matches(row.label, query))
+  const groups = groupNames
+    .map((name) => ({ name, rows: rows.filter((row) => row.group === name) }))
+    .filter((group) => group.rows.length > 0)
+  const ordered = groups.flatMap((group) => group.rows)
+
+  return (
+    <Combobox
+      inline
+      open
+      // Base UI accepts 'always' (highlight on open and after every change) but types the prop as boolean.
+      autoHighlight={'always' as unknown as boolean}
+      filter={null}
+      items={ordered}
+      value={null}
+      inputValue={input}
+      onInputValueChange={(next, details) => {
+        // Choosing a row would fill the box with its label; the box is only ever what the person typed.
+        if (details.reason === 'input-change') setInput(next)
+      }}
+    >
+      <ComboboxInput aria-label="Search commands" placeholder="Type a command or search chats…" />
+      <ComboboxList aria-label="Commands" className="max-h-[360px] border-t">
+        {groups.map((group) => (
+          <ComboboxGroup key={group.name}>
+            <ComboboxGroupLabel>{group.name}</ComboboxGroupLabel>
+            {group.rows.map((row) => {
+              const describedBy = row.disabled === null ? undefined : `${reasonId}-${row.key}`
+              return (
+                <ComboboxItem
+                  key={row.key}
+                  value={row}
+                  aria-disabled={row.disabled === null ? undefined : true}
+                  aria-describedby={describedBy}
+                  onClick={() => onChoose(row)}
+                  className={cn('flex-wrap', row.disabled !== null && 'opacity-50')}
+                >
+                  <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                  {row.current ? (
+                    <>
+                      <CheckIcon aria-hidden />
+                      <span className="sr-only">Current</span>
+                    </>
+                  ) : null}
+                  {row.shortcut ? (
+                    <span className="text-xs text-muted-foreground">{shortcutLabel(row.shortcut)}</span>
+                  ) : null}
+                  {row.disabled !== null ? (
+                    <span id={describedBy} className="basis-full text-xs text-muted-foreground">
+                      {row.disabled}
+                    </span>
+                  ) : null}
+                </ComboboxItem>
+              )
+            })}
+          </ComboboxGroup>
+        ))}
+      </ComboboxList>
+      <ComboboxEmpty>No results</ComboboxEmpty>
+    </Combobox>
+  )
+}

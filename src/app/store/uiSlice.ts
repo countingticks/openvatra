@@ -37,6 +37,8 @@ export interface UiState {
   settingsSection: SettingsSection
   /** Which tab Settings › Models shows. */
   modelsTab: ModelsTab
+  /** The command palette (Ctrl+K) is open. Not saved. */
+  paletteOpen: boolean
 }
 
 /** Enough to go back a long way, small enough that the history never grows without bound. */
@@ -50,7 +52,8 @@ export const initialUiState: UiState = {
   tabRoutes: { chat: { tab: 'chat' }, code: { tab: 'code' }, automations: { tab: 'automations' } },
   settingsOpen: false,
   settingsSection: 'general',
-  modelsTab: 'installed'
+  modelsTab: 'installed',
+  paletteOpen: false
 }
 
 /** Moves to a route: the old one goes on the Back stack, and the tab remembers where it was left. */
@@ -110,6 +113,12 @@ export const uiSlice = createSlice({
     settingsSectionSelected(state, action: PayloadAction<SettingsSection>) {
       state.settingsSection = action.payload
     },
+    paletteToggled(state) {
+      state.paletteOpen = !state.paletteOpen
+    },
+    paletteClosed(state) {
+      state.paletteOpen = false
+    },
     settingsClosed(state) {
       state.settingsOpen = false
     }
@@ -122,7 +131,8 @@ export const uiSlice = createSlice({
     selectCanGoForward: (state) => state.forward.length > 0,
     selectSettingsOpen: (state) => state.settingsOpen,
     selectSettingsSection: (state) => state.settingsSection,
-    selectModelsTab: (state) => state.modelsTab
+    selectModelsTab: (state) => state.modelsTab,
+    selectPaletteOpen: (state) => state.paletteOpen
   }
 })
 
@@ -136,7 +146,9 @@ export const {
   settingsOpened,
   settingsSectionSelected,
   settingsClosed,
-  modelsTabSelected
+  modelsTabSelected,
+  paletteToggled,
+  paletteClosed
 } = uiSlice.actions
 export const {
   selectRoute,
@@ -146,5 +158,6 @@ export const {
   selectCanGoForward,
   selectSettingsOpen,
   selectSettingsSection,
-  selectModelsTab
+  selectModelsTab,
+  selectPaletteOpen
 } = uiSlice.selectors

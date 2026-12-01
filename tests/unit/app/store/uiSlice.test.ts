@@ -13,6 +13,8 @@ import {
   settingsOpened,
   settingsSectionSelected,
   modelsTabSelected,
+  paletteClosed,
+  paletteToggled,
   sidebarToggled,
   tabSelected,
   uiSlice,
@@ -46,7 +48,8 @@ describe('ui slice', () => {
       tabRoutes: { chat: { tab: 'chat' }, code: { tab: 'code' }, automations: { tab: 'automations' } },
       settingsOpen: false,
       settingsSection: 'general',
-      modelsTab: 'installed'
+      modelsTab: 'installed',
+      paletteOpen: false
     })
   })
 
@@ -54,6 +57,15 @@ describe('ui slice', () => {
     const open = reduce(visit('code'), settingsOpened())
     expect(open).toMatchObject({ settingsOpen: true, route: { tab: 'code' } })
     expect(reduce(open, settingsClosed()).settingsOpen).toBe(false)
+  })
+
+  it('toggles and closes the command palette without touching the route or history', () => {
+    const start = visit('code')
+    const open = reduce(start, paletteToggled())
+    expect(open.paletteOpen).toBe(true)
+    expect(reduce(open, paletteToggled()).paletteOpen).toBe(false)
+    expect(reduce(open, paletteClosed()).paletteOpen).toBe(false)
+    expect(open).toMatchObject({ route: start.route, back: start.back, forward: start.forward })
   })
 
   it('opens Settings on General unless a section is named, and switches sections', () => {
@@ -69,7 +81,8 @@ describe('ui slice', () => {
 
     expect(reduce(target, settingsOpened())).toMatchObject({
       settingsSection: 'general',
-      modelsTab: 'installed'
+      modelsTab: 'installed',
+      paletteOpen: false
     })
     expect(reduce(target, modelsTabSelected('installed')).modelsTab).toBe('installed')
   })
