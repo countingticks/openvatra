@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { Event, RunSnapshot, SchedState, Transcript } from '@app/core/generated'
+import type { Event, RunSnapshot, SchedState, Transcript, TranscriptItem } from '@app/core/generated'
 import {
   answerState,
   applyRunEvent,
@@ -16,6 +16,7 @@ import {
   runView,
   waitingLine,
   type LiveAnswer,
+  type RunView,
   type TranscriptEntry
 } from '@app/features/runs'
 
@@ -464,6 +465,9 @@ describe('event routing', () => {
     [event('input.received', 'run:r1', { chatId: 'c1' }), 'c1', 'r1'],
     [event('message.completed', 'run:r1', { chatId: 'c1' }), 'c1', 'r1'],
     [event('compaction.completed', 'run:r1', { chatId: 'c1' }), 'c1', 'r1'],
+    [event('compact.requested', 'run:r1', { chatId: 'c1' }), 'c1', 'r1'],
+    [event('compaction.failed', 'run:r1', { chatId: 'c1' }), 'c1', 'r1'],
+    [event('compaction.skipped', 'run:r1', { chatId: 'c1' }), 'c1', 'r1'],
     [event('message.delta', 'run:r1', { text: 'x', n: 1 }), null, 'r1'],
     [event('chat.model', 'chat:c2', { model: 'tiny' }), 'c2', null],
     [event('turn.retracted', 'chat:c2', { runId: 'r1' }), 'c2', null],
@@ -559,7 +563,10 @@ describe('compact runs', () => {
     const transcript: Transcript = {
       ...base(),
       seq: 2,
-      items: [{ kind: 'input', seq: 2, runId: 'r1', time: 0, text: 'more' }],
+      items: [
+        { kind: 'compact', seq: 1, runId: 'r1', time: 0, compactState: 'pending' },
+        { kind: 'input', seq: 2, runId: 'r1', time: 0, text: 'more' }
+      ],
       runs: [run({ action: 'compact' })],
       activeRun: run({ action: 'compact' })
     }
@@ -585,7 +592,7 @@ describe('compact runs', () => {
     expect(runView(transcript).entries.at(-1)).toMatchObject({ kind: 'notice', notice: 'failed', compact })
   })
 
-  it('a failed compact run without items stays before the later ask run', () => {
+  it('a compact-only run with no items shows nothing, failed or not', () => {
     const failed = run({
       id: 'r1',
       seq: 1,
@@ -603,7 +610,7 @@ describe('compact runs', () => {
       runs: [failed, ask]
     }
 
-    expect(shown(runView(transcript).entries)).toEqual(['failed backend_failed', 'input ag', 'answer a'])
+    expect(shown(runView(transcript).entries)).toEqual(['input ag', 'answer a'])
   })
 
   const inputs = (n: number, from = 1): Transcript['items'] =>
@@ -632,5 +639,171 @@ describe('compact runs', () => {
     const view = runView({ ...base(), items, runs: [run({ state: 'done' })], activeRun: null })
 
     expect(compactable(view)).toBe(expected)
+  })
+})
+
+describe('compact requests in the transcript', () => {
+  const input = (seq: number, text: string): TranscriptItem => ({
+    kind: 'input',
+    seq,
+    runId: 'r1',
+    time: 0,
+    text
+  })
+  const answer = (seq: number, text: string): TranscriptItem => ({
+    kind: 'answer',
+    seq,
+    runId: 'r1',
+    time: 0,
+    parts: [{ kind: 'text', text }]
+  })
+  const request = (
+    seq: number,
+    compactState: 'pending' | 'done' | 'failed' | 'skipped',
+    error?: { code: string; message: string }
+  ): TranscriptItem => ({
+    kind: 'compact',
+    seq,
+    runId: 'r1',
+    time: 0,
+    compactState,
+    ...(error ? { error } : {})
+  })
+  const view = (items: TranscriptItem[], runs: RunSnapshot[]): RunView =>
+    runView({ ...emptyTranscript, items, runs, activeRun: null })
+  const at = (seq: number, type: string, data: object): Event =>
+    ({ type, stream: 'run:r1', seq, v: 1, time: 0, data }) as Event
+  const run5 = (t: Transcript): string[] =>
+    shown(runView(t).entries.filter((entry) => entry.runId === 'run5'))
+
+  it('compact_queued: the request waits after the answered input, and q6 follows it', () => {
+    const events = fixture('compact_queued')
+    const requested = events.findIndex((e) => e.type === 'compact.requested')
+    const q6 = events.findIndex((e) => e.type === 'input.received' && (e.seq ?? 0) > requested + 1)
+
+    expect(run5(fold(events.slice(0, requested + 1)))).toEqual(['input q5', 'live', 'summarising'])
+    expect(run5(fold(events.slice(0, q6 + 1)))).toEqual([
+      'input q5',
+      'live',
+      'summarising',
+      'input q6 (queued)'
+    ])
+  })
+
+  it('compact_queued, folded fully: the summary lands after a5, with no summarising line and no focus', () => {
+    const entries = runView(fold(fixture('compact_queued'))).entries.filter((e) => e.runId === 'run5')
+
+    expect(shown(entries)).toEqual(['input q5', 'answer a5', 'summary', 'input q6', 'answer a6'])
+    expect(entries[2]).toMatchObject({ kind: 'summary', focus: null })
+  })
+
+  it('compact_now, folded to run.started of run5, still ends with summarising', () => {
+    const events = fixture('compact_now')
+    const started = events.findIndex((e) => e.type === 'run.started' && e.stream === 'run:run5')
+
+    expect(runView(fold(events.slice(0, started + 1))).entries.at(-1)).toMatchObject({ kind: 'summarising' })
+  })
+
+  it('an automatic summary inside a run of inputs q1, q2 sits after a1 and before q2', () => {
+    const summary: TranscriptItem = { kind: 'summary', seq: 3, runId: 'r1', time: 0, text: 's' }
+    const items = [input(1, 'q1'), answer(2, 'a1'), summary, input(4, 'q2'), answer(5, 'a2')]
+
+    expect(shown(view(items, [run({ state: 'done' })]).entries)).toEqual([
+      'input q1',
+      'answer a1',
+      'summary',
+      'input q2',
+      'answer a2'
+    ])
+  })
+
+  it('a failed request with an input behind it shows one failed notice between the pairs', () => {
+    const failure = { code: 'summary_failed', message: "The earlier messages couldn't be summarised." }
+    const items = [
+      input(1, 'q1'),
+      answer(2, 'a1'),
+      request(3, 'failed', failure),
+      input(4, 'q2'),
+      answer(5, 'a2')
+    ]
+    const entries = view(items, [run({ state: 'done' })]).entries
+
+    expect(shown(entries)).toEqual([
+      'input q1',
+      'answer a1',
+      'failed summary_failed',
+      'input q2',
+      'answer a2'
+    ])
+    expect(entries[2]).toMatchObject({ notice: 'failed', compact: true })
+  })
+
+  it('a run that finished failed on its last request shows exactly one failed notice', () => {
+    const failure = { code: 'summary_failed', message: 'x' }
+    const items = [input(1, 'q1'), answer(2, 'a1'), request(3, 'failed', failure)]
+    const failed = run({ state: 'failed', error: failure })
+
+    expect(shown(view(items, [failed]).entries)).toEqual(['input q1', 'answer a1', 'failed summary_failed'])
+  })
+
+  it('a pending request in a run that is stopped shows no summarising line afterwards', () => {
+    const queued = at(1, 'run.queued', {
+      chatId: 'c1',
+      model: 'tiny',
+      origin: 'user',
+      profile: 'chat',
+      requestId: 'q'
+    })
+    const folded = fold([
+      queued,
+      at(2, 'input.received', { chatId: 'c1', requestId: 'q', text: 'hi' }),
+      at(3, 'compact.requested', { chatId: 'c1' })
+    ])
+    expect(runView(folded).entries.some((e) => e.kind === 'summarising')).toBe(true)
+
+    const stopped = applyRunEvent(folded, at(4, 'run.finished', { chatId: 'c1', state: 'stopped' }))
+
+    expect(runView(stopped).entries.some((e) => e.kind === 'summarising')).toBe(false)
+  })
+
+  it('a compaction.completed without requestSeq leaves a pending request pending', () => {
+    const folded = fold([
+      at(1, 'compact.requested', { chatId: 'c1' }),
+      at(2, 'compaction.completed', {
+        chatId: 'c1',
+        firstKeptSeq: 1,
+        summary: 's',
+        tokensBefore: 10,
+        tokensAfter: 5
+      })
+    ])
+
+    expect(folded.items[0]).toMatchObject({ kind: 'compact', compactState: 'pending' })
+  })
+
+  it('a request settles by its requestSeq: done with the focus on the summary, failed with its error', () => {
+    const error = { code: 'summary_failed', message: 'x' }
+    const done = fold([
+      at(1, 'compact.requested', { chatId: 'c1', focus: 'dates' }),
+      at(2, 'compaction.completed', {
+        chatId: 'c1',
+        firstKeptSeq: 1,
+        requestSeq: 1,
+        focus: 'dates',
+        summary: 's',
+        tokensBefore: 10,
+        tokensAfter: 5
+      })
+    ])
+    const failed = fold([
+      at(1, 'compact.requested', { chatId: 'c1' }),
+      at(2, 'compaction.failed', { chatId: 'c1', requestSeq: 1, error })
+    ])
+
+    expect(done.items).toMatchObject([
+      { kind: 'compact', compactState: 'done', text: 'dates' },
+      { kind: 'summary', focus: 'dates' }
+    ])
+    expect(failed.items[0]).toMatchObject({ compactState: 'failed', error })
   })
 })

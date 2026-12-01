@@ -39,6 +39,7 @@ export type TranscriptEntry =
       runId: string
       seq: number
       text: string
+      focus: string | null
       tokensBefore: number | null
       tokensAfter: number | null
       firstKeptSeq: number | null
@@ -96,32 +97,67 @@ const answerEntry = (item: TranscriptItem): TranscriptEntry => ({
   failed: item.failed ?? false
 })
 
-/** One run's entries: its summaries, then each input followed by its answer (the n-th answer is the n-th input's). */
+/** The index of the last item of `list` with a seq below `seq`; -1 when none. */
+const lastBefore = (list: TranscriptItem[], seq: number): number => list.findLastIndex((x) => x.seq < seq)
+
+/**
+ * One run's entries: each input followed by its answer (the n-th answer is the n-th input's). A summary sits after
+ * the run's last answer before it, a compact request after the entries of the run's last input before it
+ * (decision 100); either goes at the run's top when there is none.
+ */
 function runEntries(
   runId: string,
   items: TranscriptItem[],
   active: RunSnapshot | null,
   run: RunSnapshot | undefined
 ): TranscriptEntry[] {
-  const summaries = items.filter((item) => item.kind === 'summary').sort((a, b) => a.seq - b.seq)
   const inputs = items.filter((item) => item.kind === 'input')
   const answers = items.filter((item) => item.kind === 'answer')
   const answering = active?.id === runId && (active.state === 'queued' || active.state === 'running')
   const interrupted = active?.id === runId && active.state === 'interrupted'
   const compact = (run ?? (active?.id === runId ? active : undefined))?.action === 'compact'
 
-  const out: TranscriptEntry[] = summaries.map((item) => ({
-    kind: 'summary',
-    key: `seq:${item.seq}`,
-    runId,
-    seq: item.seq,
-    text: item.text ?? '',
-    tokensBefore: item.tokensBefore ?? null,
-    tokensAfter: item.tokensAfter ?? null,
-    firstKeptSeq: item.firstKeptSeq ?? null
-  }))
-  const summarising = compact && answering && summaries.length === 0
-  if (summarising) out.push({ kind: 'summarising', key: `summarising:${runId}`, runId })
+  // Markers by the group (an input with its answer) they follow; -1 is the run's top.
+  const markers = new Map<number, { seq: number; entry: TranscriptEntry }[]>()
+  const mark = (at: number, seq: number, entry: TranscriptEntry | null): void => {
+    if (entry !== null) markers.set(at, [...(markers.get(at) ?? []), { seq, entry }])
+  }
+  let requesting = false
+  for (const item of items) {
+    if (item.kind === 'summary') {
+      mark(lastBefore(answers, item.seq), item.seq, {
+        kind: 'summary',
+        key: `seq:${item.seq}`,
+        runId,
+        seq: item.seq,
+        text: item.text ?? '',
+        focus: item.focus ?? null,
+        tokensBefore: item.tokensBefore ?? null,
+        tokensAfter: item.tokensAfter ?? null,
+        firstKeptSeq: item.firstKeptSeq ?? null
+      })
+    } else if (item.kind === 'compact') {
+      let entry: TranscriptEntry | null = null
+      if (item.compactState === 'pending') {
+        requesting = true
+        entry = { kind: 'summarising', key: `seq:${item.seq}`, runId }
+      } else if (item.compactState === 'failed' && item.error) {
+        entry = {
+          kind: 'notice',
+          key: `compact:${item.seq}`,
+          runId,
+          notice: 'failed',
+          error: item.error,
+          compact: true
+        }
+      }
+      mark(lastBefore(inputs, item.seq), item.seq, entry)
+    }
+  }
+  const after = (at: number): TranscriptEntry[] =>
+    (markers.get(at) ?? []).sort((a, b) => a.seq - b.seq).map((marker) => marker.entry)
+
+  const out: TranscriptEntry[] = after(-1)
   let waiting = false
   inputs.forEach((input, i) => {
     out.push(inputEntry(input, waiting))
@@ -132,14 +168,22 @@ function runEntries(
       waiting = true
       if (answering) out.push({ kind: 'live', key: `live:${runId}`, runId })
     }
+    out.push(...after(i))
   })
-  answers.slice(inputs.length).forEach((answer) => out.push(answerEntry(answer)))
+  answers.slice(inputs.length).forEach((answer, i) => {
+    out.push(answerEntry(answer), ...after(inputs.length + i))
+  })
   // Before its input arrives the run shows a live answer; once every input is answered the run is only
   // finishing (a title step), so nothing live follows the last answer.
-  if (answering && inputs.length === 0 && !summarising)
-    out.push({ kind: 'live', key: `live:${runId}`, runId })
+  if (answering && inputs.length === 0 && !requesting) out.push({ kind: 'live', key: `live:${runId}`, runId })
   if (interrupted) out.push({ kind: 'notice', key: `notice:${runId}`, runId, notice: 'interrupted', compact })
-  if (run?.state === 'failed' && run.error) {
+  // A run that ended failed on its last compact request shows that request's notice only (decision 98).
+  const last = items.reduce<TranscriptItem | null>(
+    (best, item) => (best && best.seq > item.seq ? best : item),
+    null
+  )
+  const endedOnRequest = last?.kind === 'compact' && last.compactState === 'failed'
+  if (run?.state === 'failed' && run.error && !endedOnRequest) {
     out.push({ kind: 'notice', key: `notice:${runId}`, runId, notice: 'failed', error: run.error, compact })
   }
   return out
@@ -155,16 +199,7 @@ export function runView(transcript: Transcript): RunView {
     else byRun.set(item.runId, [item])
   }
   const runs = new Map(transcript.runs.map((run) => [run.id, run]))
-  const groups = [...byRun]
-  // A compact run may have no item yet (still summarising) or ever (failed): it shows from its snapshot, in
-  // transcript order: before the first run whose items come after the run was queued.
-  for (const run of transcript.runs) {
-    const shows = run.id === activeRun?.id || run.state === 'failed'
-    if (run.action !== 'compact' || !shows || byRun.has(run.id)) continue
-    const at = groups.findIndex(([, items]) => Math.min(...items.map((item) => item.seq)) > run.seq)
-    groups.splice(at < 0 ? groups.length : at, 0, [run.id, []])
-  }
-  const entries = groups.flatMap(([runId, items]) => runEntries(runId, items, activeRun, runs.get(runId)))
+  const entries = [...byRun].flatMap(([runId, items]) => runEntries(runId, items, activeRun, runs.get(runId)))
   return { seq: transcript.seq, entries, activeRun }
 }
 
@@ -199,6 +234,24 @@ function withRunState(
     ...transcript,
     runs: transcript.runs.map((run) => (run.id === runId ? change(run) : run)),
     activeRun: active?.id === runId ? change(active) : active
+  }
+}
+
+/** The transcript with the compact request at `requestSeq` settled; unchanged without one. */
+function settleRequest(
+  transcript: Transcript,
+  requestSeq: number | undefined,
+  state: 'done' | 'failed' | 'skipped',
+  error?: RunError
+): Transcript {
+  if (requestSeq === undefined) return transcript
+  return {
+    ...transcript,
+    items: transcript.items.map((item) =>
+      item.kind === 'compact' && item.seq === requestSeq
+        ? { ...item, compactState: state, ...(error ? { error } : {}) }
+        : item
+    )
   }
 }
 
@@ -259,15 +312,35 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
         }
       }
     }
+    case 'compact.requested':
+      return {
+        ...next,
+        items: [
+          ...next.items,
+          {
+            kind: 'compact',
+            seq,
+            runId,
+            time: event.time,
+            compactState: 'pending',
+            ...(event.data.focus ? { text: event.data.focus } : {})
+          }
+        ]
+      }
+    case 'compaction.failed':
+      return settleRequest(next, event.data.requestSeq, 'failed', event.data.error)
+    case 'compaction.skipped':
+      return settleRequest(next, event.data.requestSeq, 'skipped')
     case 'compaction.completed': {
       const items: TranscriptItem[] = [
-        ...next.items,
+        ...settleRequest(next, event.data.requestSeq, 'done').items,
         {
           kind: 'summary',
           seq,
           runId,
           time: event.time,
           text: event.data.summary,
+          ...(event.data.focus ? { focus: event.data.focus } : {}),
           tokensBefore: event.data.tokensBefore,
           tokensAfter: event.data.tokensAfter,
           firstKeptSeq: event.data.firstKeptSeq
@@ -291,6 +364,12 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
     }
     case 'run.finished': {
       const finished = withRunState(next, runId, event.data.state, event.data.error ?? null)
+      // A request still pending when its run ends will never run (decision 99).
+      finished.items = finished.items.map((item) =>
+        item.kind === 'compact' && item.runId === runId && item.compactState === 'pending'
+          ? { ...item, compactState: 'skipped' }
+          : item
+      )
       if (finished.activeRun?.id === runId) finished.activeRun = null
       if (event.data.state !== 'failed') return finished
       // Only the answer the failure cut off is failed; a complete earlier answer of the run stays (decision 23).
@@ -329,6 +408,9 @@ export function chatIdOf(event: Event): string | null {
     case 'input.received':
     case 'message.completed':
     case 'compaction.completed':
+    case 'compact.requested':
+    case 'compaction.failed':
+    case 'compaction.skipped':
     case 'chat.deleted':
       return event.data.chatId
     case 'chat.created':
