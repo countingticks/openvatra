@@ -1141,6 +1141,90 @@ func TestBranchFromAStoppedAnswer(t *testing.T) {
 	}
 }
 
+func TestBranchWithNoSeqCopiesUpToTheNewestAnswer(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	f.seedRun(src, "m1", runDone, seedInput(src, "three"), seedAnswer(src, "a3", false))
+	srcMsgs, srcRuns := f.transcript(src)
+
+	msgs, runs := f.transcript(f.branch(src, 0))
+
+	if got, want := messageViews(msgs, runs), messageViews(srcMsgs, srcRuns); !slices.Equal(got, want) {
+		t.Errorf("messages =\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestBranchWithNoSeqSkipsAFailedAndARetractedLastAnswer(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	gone, _ := f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+	f.write("chat:"+src, event.TurnRetracted{RunID: gone})
+	f.seedRun(src, "m1", runFailed, seedInput(src, "three"), seedAnswer(src, "cut", true))
+
+	msgs, runs := f.transcript(f.branch(src, 0))
+
+	if len(runs) != 1 || len(msgs) != 2 || !strings.Contains(string(msgs[1].Parts), "a1") {
+		t.Errorf("runs %d, messages %+v; want the first turn only", len(runs), msgs)
+	}
+}
+
+func TestBranchWithNoSeqTakesAStoppedAnswer(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runStopped, seedInput(src, "one"), seedAnswer(src, "half", true))
+
+	msgs, runs := f.transcript(f.branch(src, 0))
+
+	if len(runs) != 1 || len(msgs) != 2 || !msgs[1].Partial {
+		t.Errorf("runs %+v, messages %+v", runs, msgs)
+	}
+}
+
+func TestBranchWithNoSeqOnAChatWithNoAnswerWritesNothing(t *testing.T) {
+	f := newFixture(t, installed)
+	failedOnly := f.seedChat("Failed")
+	f.seedRun(failedOnly, "m1", runFailed, seedInput(failedOnly, "one"), seedAnswer(failedOnly, "cut", true))
+	empty := f.seedChat("Empty")
+	before := f.logLen()
+
+	for name, id := range map[string]string{"only a failed turn": failedOnly, "no runs": empty} {
+		if _, _, err := f.svc.Branch(bg, id, 0); !errors.Is(err, ErrBadBranch) {
+			t.Errorf("%s: err = %v, want ErrBadBranch", name, err)
+		}
+	}
+	if n := f.logLen(); n != before {
+		t.Errorf("log has %d events, want %d", n, before)
+	}
+}
+
+func TestBranchWithNoSeqRecordsTheAnswerItPicked(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "two"), seedAnswer(src, "a2", false))
+
+	id := f.branch(src, 0)
+
+	events, _ := f.store.Log().Read(bg, 0, event.Filter{Streams: []string{"chat:" + id}}, 100)
+	for _, e := range events {
+		if e.Type != "chat.branched" {
+			continue
+		}
+		var b event.ChatBranched
+		if err := json.Unmarshal(e.Data, &b); err != nil {
+			t.Fatal(err)
+		}
+		if b.FromSeq != seqs[1] {
+			t.Errorf("fromSeq = %d, want %d", b.FromSeq, seqs[1])
+		}
+		return
+	}
+	t.Error("no chat.branched event")
+}
+
 func TestBranchFromABadSeqWritesNothing(t *testing.T) {
 	f := newFixture(t, installed)
 	src := f.seedChat("Trip")

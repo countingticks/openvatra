@@ -303,8 +303,8 @@ export type BranchChatApiResponse = /** status 201 Created */ Branched
 export type BranchChatApiArg = {
   id: string
   body: {
-    /** the answer to branch from */
-    seq: number
+    /** the answer to branch from; left out = the newest answer that can be branched */
+    seq?: number
   }
 }
 export type CompactChatApiResponse = /** status 202 Accepted */ RunRef
