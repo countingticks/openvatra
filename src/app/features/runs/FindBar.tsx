@@ -190,7 +190,7 @@ export function FindBar({ ref, entries, scroller, onReveal, onClose }: FindBarPr
         value={text}
         spellCheck={false}
         autoComplete="off"
-        className="h-7 w-44 rounded-md bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="h-7 w-44 rounded-md bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
         onChange={(event) => typed(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== 'Enter') return
