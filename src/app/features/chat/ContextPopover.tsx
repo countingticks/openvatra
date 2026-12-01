@@ -1,6 +1,6 @@
 import { Hint } from '@app/ui/Hint'
 import { Popover, PopoverContent, PopoverTrigger } from '@app/ui/popover'
-import { formatTokens } from './formatTokens'
+import { formatTokens } from '@app/lib/formatTokens'
 import { contextRows, type ContextRow } from './contextRows'
 import { cn } from '@app/lib/utils'
 import type { ContextUse } from '@app/core/generated'
