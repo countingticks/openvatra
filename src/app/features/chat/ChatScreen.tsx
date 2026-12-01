@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import {
   useBranchChatMutation,
@@ -12,7 +12,8 @@ import {
   type Quote,
   type RunSnapshot
 } from '@app/core/generated'
-import { ModelButton, WelcomeCard } from '@app/features/models'
+import { ModelButton, WelcomeCard, useModels } from '@app/features/models'
+import { useCoreState } from '@app/core/useCoreState'
 import {
   answerState,
   FindBar,
@@ -26,6 +27,7 @@ import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { navigated, routeReplaced, selectRoute, selectSidebarOpen, settingsOpened } from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
+import { useRegisterCommands, type Command } from '@app/ui/commands'
 import { Ember } from '@app/ui/Ember'
 import { Hint } from '@app/ui/Hint'
 import { OverlayScroll } from '@app/ui/OverlayScroll'
@@ -129,21 +131,26 @@ function ChatView(): React.JSX.Element {
   const findOpen = find !== null
   const hasView = view !== null
 
+  // Shared by Ctrl+F and the command palette (which runs it once focus is back where it was).
+  const openFind = useCallback((): void => {
+    if (findOpen) findBar.current?.focus()
+    else {
+      beforeFind.current = document.activeElement
+      setFind({ chatId })
+    }
+  }, [chatId, findOpen])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return
       if (event.key.toLowerCase() !== 'f' || !hasView) return
       if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return
       event.preventDefault()
-      if (findOpen) findBar.current?.focus()
-      else {
-        beforeFind.current = document.activeElement
-        setFind({ chatId })
-      }
+      openFind()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [chatId, findOpen, hasView])
+  }, [hasView, openFind])
 
   function closeFind(): void {
     setFind(null)
@@ -212,6 +219,48 @@ function ChatView(): React.JSX.Element {
       .unwrap()
       .catch((error: unknown) => console.error('Could not compact the chat', error))
   }
+
+  // The palette's rows for this chat. The registry only tells the palette when a label, reason or mark changes,
+  // so rebuilding the list each render costs nothing.
+  const chatModels = useModels().filter((entry) => entry.kind === 'chat')
+  const coreReady = useCoreState()?.status === 'ready'
+  const commands: Command[] = []
+  if (view !== null) {
+    // run() fires from an event, never during render, so the find bar ref that openFind reads is safe.
+    // eslint-disable-next-line react-hooks/refs
+    commands.push({
+      id: 'find',
+      group: 'actions',
+      label: 'Find in chat',
+      shortcut: 'Control+F',
+      disabled: null,
+      run: () => openFind()
+    })
+    if (chatId !== undefined) {
+      commands.push({
+        id: 'compact',
+        group: 'actions',
+        label: 'Compact now',
+        disabled: compactReason(compactState(view)),
+        run: () => compact()
+      })
+    }
+  }
+  if (coreReady) {
+    for (const entry of chatModels) {
+      commands.push({
+        id: `model:${entry.id}`,
+        group: 'models',
+        label: entry.name,
+        current: entry.id === model,
+        disabled: null,
+        run: () => {
+          pick(entry.id).catch((error: unknown) => console.error('Could not switch the model', error))
+        }
+      })
+    }
+  }
+  useRegisterCommands(commands)
 
   async function rewind(runId: string): Promise<void> {
     if (chatId === undefined) return
@@ -336,7 +385,7 @@ function ChatView(): React.JSX.Element {
                         name: 'compact',
                         description: 'Summarise earlier messages to free context',
                         disabled: compactReason(compactState(view)),
-                        run: compact
+                        run: () => compact()
                       }
                     ]
                   : undefined

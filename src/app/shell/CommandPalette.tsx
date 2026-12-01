@@ -70,16 +70,7 @@ export function CommandPalette(): React.JSX.Element {
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => !next && dispatch(paletteClosed())}
-      onOpenChangeComplete={(next) => {
-        if (next) return
-        const run = pending.current
-        pending.current = null
-        run?.()
-      }}
-    >
+    <Dialog open={open} onOpenChange={(next) => !next && dispatch(paletteClosed())}>
       <DialogContent
         showCloseButton={false}
         aria-label="Command palette"
@@ -89,9 +80,20 @@ export function CommandPalette(): React.JSX.Element {
           opener.current = document.activeElement
           return true
         }}
-        finalFocus={() =>
-          opener.current instanceof HTMLElement && opener.current.isConnected ? opener.current : true
-        }
+        finalFocus={() => {
+          // Base UI calls this as the dialog finishes closing. Focus goes back first, then the chosen row runs,
+          // so Find's Esc returns here and an action that moves focus keeps it.
+          const run = pending.current
+          pending.current = null
+          const back = opener.current
+          if (back instanceof HTMLElement && back.isConnected) {
+            back.focus()
+            if (run) queueMicrotask(run)
+            return false
+          }
+          if (run) setTimeout(run, 0)
+          return true
+        }}
       >
         <PaletteBody onChoose={choose} />
       </DialogContent>
