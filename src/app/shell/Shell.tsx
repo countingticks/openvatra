@@ -11,6 +11,7 @@ import { useTabShortcuts } from './useTabShortcuts'
 import { useAppSelector } from '@app/store/hooks'
 import { selectActiveTab, selectSidebarOpen } from '@app/store/uiSlice'
 import { sidebarId } from './tabs'
+import { CommandsProvider } from '@app/ui/commands'
 
 export function Shell(): React.JSX.Element {
   useTabShortcuts()
@@ -30,16 +31,18 @@ export function Shell(): React.JSX.Element {
   }, [sidebarOpen])
 
   return (
-    <div className="relative flex h-full">
-      <TitleBar toggleRef={sidebarToggle} />
-      <Sidebar />
-      <main className="relative min-w-0 flex-1">
-        {/* Keyed by tab: switching tabs starts a fresh boundary, so a broken page doesn't follow you around. */}
-        <ErrorBoundary key={activeTab}>
-          <Routes />
-        </ErrorBoundary>
-      </main>
-      <DialogHost />
-    </div>
+    <CommandsProvider>
+      <div className="relative flex h-full">
+        <TitleBar toggleRef={sidebarToggle} />
+        <Sidebar />
+        <main className="relative min-w-0 flex-1">
+          {/* Keyed by tab: switching tabs starts a fresh boundary, so a broken page doesn't follow you around. */}
+          <ErrorBoundary key={activeTab}>
+            <Routes />
+          </ErrorBoundary>
+        </main>
+        <DialogHost />
+      </div>
+    </CommandsProvider>
   )
 }
