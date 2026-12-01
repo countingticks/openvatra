@@ -5,13 +5,14 @@ import { groupChats, nextLocalMidnight } from '@app/features/chat/chatGroups'
 const at = (y: number, m: number, d: number, h = 0, min = 0, s = 0): number =>
   new Date(y, m, d, h, min, s).getTime()
 
-const chat = (id: string, updatedAt: number): ChatItem => ({
+const chat = (id: string, updatedAt: number, branchedFrom?: string): ChatItem => ({
   id,
   title: id,
   titleSource: 'auto',
   model: 'tiny',
   updatedAt,
-  activeRun: null
+  activeRun: null,
+  ...(branchedFrom === undefined ? {} : { branchedFrom: { chatId: branchedFrom, title: branchedFrom } })
 })
 
 const now = at(2026, 10, 18, 15, 30)
@@ -34,9 +35,42 @@ describe('groupChats', () => {
       [chat('a', at(2026, 10, 18, 9)), chat('b', 0), chat('c', at(2026, 10, 18, 8)), chat('d', 1)],
       now
     )
-    expect(groups.map((g) => [g.id, g.label, g.chats.map((c) => c.id)])).toEqual([
+    expect(groups.map((g) => [g.id, g.label, g.families.map((f) => f.chat.id)])).toEqual([
       ['today', 'Today', ['a', 'c']],
       ['older', 'Older', ['b', 'd']]
+    ])
+  })
+})
+
+describe('groupChats families', () => {
+  const today = at(2026, 10, 18, 9)
+  const shape = (chats: ChatItem[]): [string, string, string[]][] =>
+    groupChats(chats, now).flatMap((g) =>
+      g.families.map((f): [string, string, string[]] => [g.id, f.chat.id, f.branches.map((b) => b.id)])
+    )
+
+  it('puts a branch in its source family, not on its own', () => {
+    expect(shape([chat('b', today, 'a'), chat('a', today - 1)])).toEqual([['today', 'a', ['b']]])
+  })
+
+  it('puts a branch of a branch in the top source family, newest first', () => {
+    expect(shape([chat('c', today, 'b'), chat('b', today - 1, 'a'), chat('a', today - 2)])).toEqual([
+      ['today', 'a', ['c', 'b']]
+    ])
+  })
+
+  it('files a family by its newest member', () => {
+    expect(shape([chat('b', today, 'a'), chat('a', 0)])).toEqual([['today', 'a', ['b']]])
+  })
+
+  it('makes a branch whose source is not in the list its own family', () => {
+    expect(shape([chat('b', today, 'gone')])).toEqual([['today', 'b', []]])
+  })
+
+  it('shows two chats naming each other as source once each', () => {
+    expect(shape([chat('a', today, 'b'), chat('b', today - 1, 'a')])).toEqual([
+      ['today', 'a', []],
+      ['today', 'b', []]
     ])
   })
 })

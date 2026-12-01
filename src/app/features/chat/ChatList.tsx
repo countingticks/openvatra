@@ -5,7 +5,7 @@ import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { navigated, selectRoute } from '@app/store/uiSlice'
 import { usePlatform } from '@app/platform/usePlatform'
 import { ChatGroupHeader } from './ChatGroupHeader'
-import { chatGroupIds, groupChats, type ChatGroupId } from './chatGroups'
+import { chatGroupIds, groupChats, type ChatFamily, type ChatGroupId } from './chatGroups'
 import { ChatRow } from './ChatRow'
 import { Hint } from '@app/ui/Hint'
 import { useLocalDay } from './useLocalDay'
@@ -128,7 +128,21 @@ export function ChatList(): React.JSX.Element {
               ))
             : groupChats(data.chats, now).map((group) => {
                 const isFolded = folded.includes(group.id)
-                const rows = isFolded ? group.chats.filter((chat) => chat.id === openChat) : group.chats
+                // A folded group keeps only the open chat, under its source when it is a branch.
+                const rows = isFolded
+                  ? group.families.flatMap((family): ChatFamily[] =>
+                      family.chat.id === openChat
+                        ? [{ chat: family.chat, branches: [] }]
+                        : family.branches.some((b) => b.id === openChat)
+                          ? [
+                              {
+                                chat: family.chat,
+                                branches: family.branches.filter((b) => b.id === openChat)
+                              }
+                            ]
+                          : []
+                    )
+                  : group.families
                 const innerId = `${listId}-${group.id}`
                 return (
                   <li key={group.id}>
@@ -140,8 +154,29 @@ export function ChatList(): React.JSX.Element {
                     />
                     {rows.length > 0 && (
                       <ul id={innerId} aria-label={group.label} className="flex flex-col gap-0.5">
-                        {rows.map((chat) => (
-                          <ChatRow key={chat.id} chat={chat} current={chat.id === openChat} />
+                        {rows.map(({ chat, branches }) => (
+                          <ChatRow
+                            key={chat.id}
+                            chat={chat}
+                            current={chat.id === openChat}
+                            branches={
+                              branches.length > 0 && (
+                                <ul
+                                  aria-label={`Branches of ${chat.title}`}
+                                  className="flex flex-col gap-0.5"
+                                >
+                                  {branches.map((branch) => (
+                                    <ChatRow
+                                      key={branch.id}
+                                      chat={branch}
+                                      current={branch.id === openChat}
+                                      nested
+                                    />
+                                  ))}
+                                </ul>
+                              )
+                            }
+                          />
                         ))}
                       </ul>
                     )}

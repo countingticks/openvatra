@@ -34,6 +34,10 @@ interface ChatRowProps {
   current: boolean
   /** Where a search matched this chat's messages. */
   snippet?: SnippetPart[]
+  /** The chats branched from this one, rendered as a nested list under its row. */
+  branches?: React.ReactNode
+  /** A branch listed under its source: indented one step. */
+  nested?: boolean
 }
 
 interface Action {
@@ -44,7 +48,7 @@ interface Action {
 }
 
 /** One chat in the sidebar: opens it, shows whether it is answering or was cut off, and holds its actions. */
-export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Element {
+export function ChatRow({ chat, current, snippet, branches, nested }: ChatRowProps): React.JSX.Element {
   const dispatch = useAppDispatch()
   const platform = usePlatform()
   const [updateChat] = useUpdateChatMutation()
@@ -142,7 +146,8 @@ export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Ele
               aria-current={current ? 'page' : undefined}
               onClick={() => dispatch(navigated({ tab: 'chat', chatId: chat.id }))}
               className={cn(
-                'flex w-full items-center gap-2 rounded-sm py-1.5 pr-8 pl-2.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+                'flex w-full items-center gap-2 rounded-sm py-1.5 pr-8 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+                nested ? 'pl-6' : 'pl-2.5',
                 current
                   ? sidebarCurrent
                   : 'text-muted-foreground group-hover:bg-sidebar-accent/60 group-hover:text-sidebar-foreground'
@@ -229,6 +234,7 @@ export function ChatRow({ chat, current, snippet }: ChatRowProps): React.JSX.Ele
             })
         }}
       />
+      {branches}
     </li>
   )
 }

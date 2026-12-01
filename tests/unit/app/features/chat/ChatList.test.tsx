@@ -76,6 +76,23 @@ async function push(rendered: ReturnType<typeof renderWithStore>, ...events: Eve
 }
 
 describe('ChatList', () => {
+  it('lists a branch under its source, and as a top-level row once the source is deleted', async () => {
+    const rendered = show([
+      chat('c2', 'Trip (branch)', { branchedFrom: { chatId: 'c1', title: 'Trip' } }),
+      chat('c1', 'Trip')
+    ])
+    await screen.findByRole('list', { name: 'Chats' })
+
+    expect(rowNames()).toEqual(['Trip', 'Trip (branch)'])
+    const branches = screen.getByRole('list', { name: 'Branches of Trip' })
+    expect(within(branches).getByTitle('Trip (branch)')).toBeInTheDocument()
+
+    await push(rendered, event('chat.deleted', 2, { chatId: 'c1' }, 'chat:c1'))
+
+    await waitFor(() => expect(rowNames()).toEqual(['Trip (branch)']))
+    expect(screen.queryByRole('list', { name: /^Branches of/ })).not.toBeInTheDocument()
+  })
+
   it('lists the chats newest first under Chats', async () => {
     show([chat('c2', 'Rust lifetimes, again'), chat('c1', 'Trip to Cluj')])
 
@@ -239,6 +256,27 @@ describe('date groups', () => {
     fireEvent.click(header('Previous 7 days'))
 
     expect(rowNames()).toEqual(['Fresh chat', 'Mid week', 'Ancient'])
+  })
+
+  it('shows a folded group only the source and the open branch', async () => {
+    const week = (id: string, title: string, days: number, from?: string): ChatItem =>
+      chat(id, title, {
+        updatedAt: now - days * day,
+        ...(from === undefined ? {} : { branchedFrom: { chatId: from, title: 'Plan' } })
+      })
+    const chats = [
+      chat('c0', 'Fresh chat', { updatedAt: now - 3_600_000 }),
+      week('c4', 'Plan (branch 2)', 2, 'c1'),
+      week('c3', 'Plan (branch)', 3, 'c1'),
+      week('c2', 'Other', 4),
+      week('c1', 'Plan', 5)
+    ]
+    showDated(chats, { lastRoute: 'chat/c3' })
+    await screen.findByRole('list', { name: 'Chats' })
+
+    fireEvent.click(header('Previous 7 days'))
+
+    expect(rowNames()).toEqual(['Fresh chat', 'Plan', 'Plan (branch)'])
   })
 
   it.each([
@@ -462,7 +500,10 @@ describe('chat actions', () => {
                   { text: 'quant', match: true },
                   { text: 'ization', match: false }
                 ]),
-                hit('c3', 'Escapes', [{ text: 'use <b>x</b> here', match: false }])
+                {
+                  ...hit('c3', 'Escapes', [{ text: 'use <b>x</b> here', match: false }]),
+                  branchedFrom: { chatId: 'c1', title: 'Models' }
+                }
               ]
             }
           }
@@ -529,6 +570,18 @@ describe('chat actions', () => {
       act(() => vi.advanceTimersByTime(200))
       await vi.waitFor(() => expect(rowNames()).toEqual(['Rust lifetimes, again']))
       expect(searches(rendered).slice(before)).not.toContain('')
+    })
+
+    it('lists a hit that is a branch as a top-level row', async () => {
+      showSearch()
+      await screen.findByRole('list', { name: 'Chats' })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+      typeQuery('quant')
+      act(() => vi.advanceTimersByTime(200))
+
+      await vi.waitFor(() => expect(rowNames()).toEqual(['Models', 'Escapes']))
+      expect(screen.queryByRole('list', { name: /^Branches of/ })).not.toBeInTheDocument()
     })
 
     it('closes with Esc and returns focus to the search button', async () => {
