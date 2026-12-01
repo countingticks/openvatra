@@ -578,7 +578,7 @@ func TestVersion6DatabaseWithChatsMigratesTo7AndFindsThemByTitleAndText(t *testi
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 12 {
+	if v, _ := s.Version(); v != 13 {
 		t.Fatalf("version = %d", v)
 	}
 	for q, want := range map[string]int{"cluj": 1, "eat": 1, "the bistro": 1, "zebras": 0, "walrus": 0, "penguin": 0} {
@@ -607,7 +607,7 @@ func TestVersion5DatabaseWithOldChatsMigratesAndHasNoChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 12 {
+	if v, _ := s.Version(); v != 13 {
 		t.Fatalf("version = %d", v)
 	}
 	for _, table := range viewTables {
@@ -850,6 +850,62 @@ func TestMigration0012BackfillsSummaryStatsAndRunActions(t *testing.T) {
 	}
 	if r, _, err := s.Run(ctx, runID); err != nil || r.Action != "ask" {
 		t.Errorf("Run = %+v, %v", r, err)
+	}
+}
+
+func TestMigration0013BackfillsCompactRowsAndKeepsEarlierRows(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 12), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	done, failed, queued, asked := NewID(), NewID(), NewID(), NewID()
+	data := `{"chatId":"` + chatID + `","summary":"sum","firstKeptSeq":7,"tokensBefore":1800,"tokensAfter":210}`
+	run := func(id, action, state string, seq int, errCols string) string {
+		return fmt.Sprintf(`INSERT INTO runs (id, chat_id, profile, model, state, origin, action, first_seq, last_seq,
+			created_at, error_code, error_message) VALUES ('%s', '%s', 'chat', 'm1', '%s', 'user', '%s', %d, %d, %d, %s)`,
+			id, chatID, state, action, seq, seq, seq*10, errCols)
+	}
+	for _, q := range []string{
+		run(done, "compact", "done", 10, "NULL, NULL"),
+		run(failed, "compact", "failed", 20, "'summary_failed', 'no summary'"),
+		run(queued, "compact", "queued", 30, "NULL, NULL"),
+		run(asked, "ask", "done", 40, "NULL, NULL"),
+		`INSERT INTO events (seq, time, stream, type, v, data)
+			VALUES (11, 1, 'run:` + done + `', 'compaction.completed', 1, '` + data + `')`,
+		`INSERT INTO messages (seq, chat_id, run_id, role, parts, stats, created_at)
+			VALUES (11, '` + chatID + `', '` + done + `', 'summary', '[]', '{"tokensBefore":1800}', 1)`,
+		`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
+			VALUES (41, '` + chatID + `', '` + asked + `', 'user', '[{"kind":"text","text":"zebra"}]', 1)`,
+		`INSERT INTO messages_fts (rowid, chat_id, body) VALUES (41, '` + chatID + `', 'zebra')`,
+	} {
+		if _, err := old.writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s := openPicksStore(t, dir)
+	defer s.Close()
+	got := tableRows(t, s, `SELECT seq, run_id, stats, parts FROM messages WHERE role = 'compact' ORDER BY seq`)
+	want := []string{
+		fmt.Sprintf(`[10 %s {"state":"done"} []]`, done),
+		fmt.Sprintf(`[20 %s {"state":"failed","error":{"code":"summary_failed","message":"no summary"}} []]`, failed),
+		fmt.Sprintf(`[30 %s {"state":"skipped"} []]`, queued),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("compact rows = %v, want %v", got, want)
+	}
+	if got := row(t, s, "SELECT stats FROM messages WHERE role = 'summary'"); got != `[{"tokensBefore":1800}]` {
+		t.Errorf("summary stats = %s", got)
+	}
+	if got := row(t, s, "SELECT seq FROM messages WHERE role = 'user'"); got != "[41]" {
+		t.Errorf("user row = %s", got)
+	}
+	if hits, _, err := s.SearchChats(ctx, "zebra"); err != nil || len(hits) != 1 {
+		t.Errorf("search = %v, %v", hits, err)
 	}
 }
 
