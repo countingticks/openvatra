@@ -2828,6 +2828,27 @@
       },
       "TranscriptItem": {
         "properties": {
+          "compactState": {
+            "description": "compact",
+            "enum": [
+              "pending",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "description": "compact: why it failed",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "failed": {
             "type": "boolean"
           },
@@ -2835,11 +2856,16 @@
             "description": "summary: the first message it did not summarise",
             "type": "integer"
           },
+          "focus": {
+            "description": "summary: the focus it was asked for",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "input",
               "answer",
-              "summary"
+              "summary",
+              "compact"
             ],
             "type": "string"
           },
@@ -2879,7 +2905,7 @@
             ]
           },
           "text": {
-            "description": "input and summary",
+            "description": "input and summary; compact: its focus",
             "type": "string"
           },
           "time": {
@@ -3334,6 +3360,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "focus": {
+                    "description": "what the summary should keep; at most 1,000 characters",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -3353,7 +3395,7 @@
                 }
               }
             },
-            "description": "Error. Codes: chat_not_found, compact_pending, nothing_to_compact, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, compact_pending, nothing_to_compact, chat_unavailable."
           }
         },
         "summary": "Summarise the chat's earlier messages now, keeping the last two turns",

@@ -115,26 +115,43 @@ type ChatBody struct {
 
 type TranscriptItem struct {
 	Seq     int64               `json:"seq"`
-	Kind    string              `json:"kind" enum:"input,answer,summary"`
+	Kind    string              `json:"kind" enum:"input,answer,summary,compact"`
 	RunID   string              `json:"runId"`
 	Time    int64               `json:"time" doc:"Unix ms when the message was written"`
-	Text    string              `json:"text,omitempty" doc:"input and summary"`
+	Text    string              `json:"text,omitempty" doc:"input and summary; compact: its focus"`
 	Quotes  []event.Quote       `json:"quotes,omitempty" doc:"input: its quotes, each with an optional reply"`
 	Parts   []event.MessagePart `json:"parts,omitempty" doc:"answer"`
 	Stats   *event.MessageStats `json:"stats,omitempty" doc:"answer"`
 	Partial bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
 	Failed  bool                `json:"failed,omitempty"`
 
-	TokensBefore int   `json:"tokensBefore,omitempty" doc:"summary"`
-	TokensAfter  int   `json:"tokensAfter,omitempty" doc:"summary"`
-	FirstKeptSeq int64 `json:"firstKeptSeq,omitempty" doc:"summary: the first message it did not summarise"`
+	TokensBefore int    `json:"tokensBefore,omitempty" doc:"summary"`
+	TokensAfter  int    `json:"tokensAfter,omitempty" doc:"summary"`
+	FirstKeptSeq int64  `json:"firstKeptSeq,omitempty" doc:"summary: the first message it did not summarise"`
+	Focus        string `json:"focus,omitempty" doc:"summary: the focus it was asked for"`
+
+	CompactState string          `json:"compactState,omitempty" enum:"pending,done,failed,skipped" doc:"compact"`
+	Error        *event.RunError `json:"error,omitempty" doc:"compact: why it failed"`
 }
 
 // summaryStats is a summary row's stats: what its compaction saved and where the kept part starts.
 type summaryStats struct {
-	TokensBefore int   `json:"tokensBefore"`
-	TokensAfter  int   `json:"tokensAfter"`
-	FirstKeptSeq int64 `json:"firstKeptSeq"`
+	TokensBefore int    `json:"tokensBefore"`
+	TokensAfter  int    `json:"tokensAfter"`
+	FirstKeptSeq int64  `json:"firstKeptSeq"`
+	Focus        string `json:"focus"`
+}
+
+// compactStats is a compact row's stats: how its request stands.
+type compactStats struct {
+	State string          `json:"state"`
+	Error *event.RunError `json:"error"`
+}
+
+// CompactChat is a request to summarise a chat now.
+type CompactChat struct {
+	ID    string `path:"id"`
+	Focus string `json:"focus,omitempty" doc:"what the summary should keep; at most 1,000 characters"`
 }
 
 type ContextParts struct {
@@ -227,15 +244,16 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 				"chat_unavailable"),
 		JSON(http.MethodPost, "/api/chats/{id}/compact", UI, "compactChat",
 			"Summarise the chat's earlier messages now, keeping the last two turns",
-			func(ctx context.Context, in ChatPath) (RunRef, error) {
+			func(ctx context.Context, in CompactChat) (RunRef, error) {
 				if err := ready(); err != nil {
 					return RunRef{}, err
 				}
-				ref, err := engine.Compact(ctx, in.ID, "")
+				ref, err := engine.Compact(ctx, in.ID, in.Focus)
 				return RunRef{RunID: ref.RunID, ChatID: ref.ChatID, Seq: ref.Seq}, err
 			}).
 			WithStatus(http.StatusAccepted).
-			WithErrors("chat_not_found", "compact_pending", "nothing_to_compact", "chat_unavailable"),
+			WithErrors("invalid_request", "bad_request", "chat_not_found", "compact_pending", "nothing_to_compact",
+				"chat_unavailable"),
 		JSON(http.MethodPost, "/api/chats/{id}/branch", UI, "branchChat",
 			"Branch the chat from a finished answer: a new chat with the conversation up to it",
 			func(ctx context.Context, in BranchChat) (Branched, error) {
@@ -407,6 +425,16 @@ func transcript(msgs []store.MessageRow, runs []store.RunRow, seq int64) (Transc
 			}
 			item.Kind, item.Text = "summary", textOf(parts)
 			item.TokensBefore, item.TokensAfter, item.FirstKeptSeq = stats.TokensBefore, stats.TokensAfter, stats.FirstKeptSeq
+			item.Focus = stats.Focus
+		case "compact":
+			var stats compactStats
+			if err := json.Unmarshal(m.Stats, &stats); err != nil {
+				return Transcript{}, fmt.Errorf("message %d stats: %w", m.Seq, err)
+			}
+			item.Kind, item.Text, item.CompactState = "compact", textOf(parts), stats.State
+			if stats.State == "failed" {
+				item.Error = stats.Error
+			}
 		case "assistant":
 			var stats event.MessageStats
 			if err := json.Unmarshal(m.Stats, &stats); err != nil {
