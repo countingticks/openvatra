@@ -43,6 +43,13 @@ func TestFoldAndNext(t *testing.T) {
 		st.Answers = 1
 		return st
 	}
+	compactQueued := event.RunQueued{ChatID: "c1", Profile: "chat", Model: "m1", Origin: "user", Action: "compact",
+		RequestID: "compact:r1"}
+	compactCompleted := event.CompactionCompleted{ChatID: "c1", Summary: "s", FirstKeptSeq: 1}
+	compact := func(st State, compacted bool) State {
+		st.Compact, st.Compacted = true, compacted
+		return st
+	}
 
 	cases := []struct {
 		name   string
@@ -71,6 +78,17 @@ func TestFoldAndNext(t *testing.T) {
 			[]event.Payload{queued(), input("hi"), started, paused, resumed}, with(Queued, []string{"hi"}, 5), AskModel},
 		{"unknown event types only move LastSeq",
 			[]event.Payload{queued(), input("hi"), unknownType{}}, with(Queued, []string{"hi"}, 3), AskModel},
+		{"a compact run summarises",
+			[]event.Payload{compactQueued}, compact(with(Queued, nil, 1), false), Summarise},
+		{"a compact run with an input received too still summarises first",
+			[]event.Payload{compactQueued, input("hi")}, compact(with(Queued, []string{"hi"}, 2), false), Summarise},
+		{"after its summary a compact run answers the input",
+			[]event.Payload{compactQueued, started, input("hi"), compactCompleted},
+			compact(with(Running, []string{"hi"}, 4), true), AskModel},
+		{"after its summary a compact run with no input finishes",
+			[]event.Payload{compactQueued, started, compactCompleted}, compact(with(Running, nil, 3), true), Finish},
+		{"a paused compact run is idle",
+			[]event.Payload{compactQueued, started, paused}, compact(with(Interrupted, nil, 3), false), Idle},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

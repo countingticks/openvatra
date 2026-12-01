@@ -577,7 +577,7 @@ func TestVersion6DatabaseWithChatsMigratesTo7AndFindsThemByTitleAndText(t *testi
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 11 {
+	if v, _ := s.Version(); v != 12 {
 		t.Fatalf("version = %d", v)
 	}
 	for q, want := range map[string]int{"cluj": 1, "eat": 1, "the bistro": 1, "zebras": 0, "walrus": 0, "penguin": 0} {
@@ -606,7 +606,7 @@ func TestVersion5DatabaseWithOldChatsMigratesAndHasNoChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 11 {
+	if v, _ := s.Version(); v != 12 {
 		t.Fatalf("version = %d", v)
 	}
 	for _, table := range viewTables {
@@ -695,7 +695,9 @@ func TestMigration0011GivesEarlierChatsDefaultOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chatID, _ := newChat(t, old, "hi")
+	// Only the chat: today's projector cannot queue a run before 0012's action column.
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
 	old.Close()
 
 	s := openPicksStore(t, dir)
@@ -706,6 +708,72 @@ func TestMigration0011GivesEarlierChatsDefaultOptions(t *testing.T) {
 	}
 	if c.Options != event.DefaultChatOptions() {
 		t.Errorf("options = %+v, want the defaults", c.Options)
+	}
+}
+
+func TestRunsReadBackTheirAction(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, asked := newChat(t, s, "hi")
+	appendTo(t, s, "run:"+asked, answer(chatID, "a", false), event.RunFinished{ChatID: chatID, State: "done"})
+	compacted := NewID()
+	appendTo(t, s, "run:"+compacted, event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user",
+		Action: "compact", RequestID: "compact:" + compacted})
+
+	for id, want := range map[string]string{asked: "ask", compacted: "compact"} {
+		if r, _, err := s.Run(ctx, id); err != nil || r.Action != want {
+			t.Errorf("Run(%s) = %+v, %v; want action %s", want, r, err, want)
+		}
+	}
+	_, runs, _, err := s.Transcript(ctx, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].Action != "ask" || runs[1].Action != "compact" {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
+func TestCompactionCompletedKeepsItsSavingsInTheSummaryStats(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, runID := newChat(t, s, "hi")
+	appendTo(t, s, "run:"+runID, event.CompactionCompleted{ChatID: chatID, Summary: "sum", FirstKeptSeq: 7,
+		TokensBefore: 1800, TokensAfter: 210})
+	if got := row(t, s, "SELECT stats FROM messages WHERE role = 'summary'"); got != `[{"tokensBefore":1800,"tokensAfter":210,"firstKeptSeq":7}]` {
+		t.Errorf("stats = %s", got)
+	}
+}
+
+func TestMigration0012BackfillsSummaryStatsAndRunActions(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 11), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Today's projector writes the action column, so the rows a core before 0012 made are written by hand.
+	chatID, runID := NewID(), NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	data := `{"chatId":"` + chatID + `","summary":"sum","firstKeptSeq":7,"tokensBefore":1800,"tokensAfter":210}`
+	for _, q := range []string{
+		`INSERT INTO runs (id, chat_id, profile, model, state, origin, first_seq, last_seq, created_at)
+			VALUES ('` + runID + `', '` + chatID + `', 'chat', 'm1', 'done', 'user', 2, 2, 1)`,
+		`INSERT INTO events (seq, time, stream, type, v, data)
+			VALUES (2, 1, 'run:` + runID + `', 'compaction.completed', 1, '` + data + `')`,
+		`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
+			VALUES (2, '` + chatID + `', '` + runID + `', 'summary', '[]', 1)`,
+	} {
+		if _, err := old.writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s := openPicksStore(t, dir)
+	defer s.Close()
+	if got := row(t, s, "SELECT stats FROM messages WHERE role = 'summary'"); got != `[{"tokensBefore":1800,"tokensAfter":210,"firstKeptSeq":7}]` {
+		t.Errorf("stats = %s", got)
+	}
+	if r, _, err := s.Run(ctx, runID); err != nil || r.Action != "ask" {
+		t.Errorf("Run = %+v, %v", r, err)
 	}
 }
 

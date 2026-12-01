@@ -74,6 +74,7 @@ var errorTable = []mapped{
 	{run.ErrRunNotFound, http.StatusNotFound, "run_not_found", "no run with that id"},
 	{run.ErrChatBusy, http.StatusConflict, "chat_busy", "the chat is answering; stop it first"},
 	{run.ErrNotInterrupted, http.StatusConflict, "run_not_interrupted", "only a run a restart cut off can be resumed"},
+	{run.ErrNothingToCompact, http.StatusConflict, "nothing_to_compact", "Nothing to summarise yet."},
 	{chats.ErrBadOptions, http.StatusBadRequest, "bad_request",
 		"options: effort low, medium, high, xhigh or max; preset default, precise or creative; instructions at most 4,000 characters"},
 	{chats.ErrNoChatModel, http.StatusConflict, "no_chat_model", "no chat model is installed"},

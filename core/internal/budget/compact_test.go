@@ -86,6 +86,40 @@ func TestPieces(t *testing.T) {
 	})
 }
 
+func TestNowCut(t *testing.T) {
+	retracted := msg(5, "user", "q3 gone")
+	retracted.Retracted = true
+	failed := msg(4, "assistant", "a2")
+	failed.Failed = true
+	cases := []struct {
+		name string
+		msgs []Message
+		cut  int64
+		ok   bool
+	}{
+		{"three turns", chat(3, 5), 0, false},
+		{"four turns", chat(4, 5), 5, true},
+		{"six turns", chat(6, 5), 9, true},
+		{"a leading assistant message belongs to the first turn", append([]Message{msg(0, "assistant", "a0")}, chat(4, 5)...), 5, true},
+		{"a retracted user message starts no turn", []Message{
+			msg(1, "user", "q1"), msg(2, "assistant", "a1"), msg(3, "user", "q2"), msg(4, "assistant", "a2"),
+			retracted, msg(6, "user", "q3"), msg(7, "assistant", "a3"),
+		}, 0, false},
+		{"a failed answer stays in its turn", []Message{
+			msg(1, "user", "q1"), msg(2, "assistant", "a1"), msg(3, "user", "q2"), failed,
+			msg(5, "user", "q3"), msg(6, "assistant", "a3"), msg(7, "user", "q4"), msg(8, "assistant", "a4"),
+		}, 5, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cut, ok := NowCut(c.msgs)
+			if cut != c.cut || ok != c.ok {
+				t.Fatalf("NowCut = %d, %v; want %d, %v", cut, ok, c.cut, c.ok)
+			}
+		})
+	}
+}
+
 func TestCompactRequest(t *testing.T) {
 	w := NewWindow(8192)
 	piece := []Message{msg(1, "user", "hi"), msg(2, "assistant", "hello"), msg(3, "tool", "result")}

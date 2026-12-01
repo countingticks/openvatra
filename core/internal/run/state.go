@@ -29,6 +29,8 @@ type State struct {
 	Inbox                      []string // input texts received and not yet answered, oldest first
 	Answers                    int      // message.completed events so far
 	LastSeq                    int64
+	Compact                    bool // a compact-only run (run.queued action compact)
+	Compacted                  bool // this run wrote a compaction.completed, or found nothing to cut
 
 	// WantTitle is never folded: the engine sets it when the run should title its chat after the first answer.
 	WantTitle bool
@@ -43,7 +45,10 @@ func Fold(s State, e event.Event) State {
 		if json.Unmarshal(e.Data, &p) == nil {
 			s.ID, _ = strings.CutPrefix(e.Stream, "run:")
 			s.ChatID, s.Profile, s.Model, s.Status = p.ChatID, p.Profile, p.Model, Queued
+			s.Compact = p.Action == "compact"
 		}
+	case "compaction.completed":
+		s.Compacted = true
 	case "input.received":
 		var p event.InputReceived
 		if json.Unmarshal(e.Data, &p) == nil {
@@ -74,10 +79,11 @@ func Fold(s State, e event.Event) State {
 type Action int
 
 const (
-	Idle     Action = iota // nothing to do: the worker exits
-	AskModel               // answer the oldest input in the inbox
-	Finish                 // every input is answered: end the run
-	Title                  // ask the model for the chat's title, once, after the run's first answer
+	Idle      Action = iota // nothing to do: the worker exits
+	AskModel                // answer the oldest input in the inbox
+	Finish                  // every input is answered: end the run
+	Title                   // ask the model for the chat's title, once, after the run's first answer
+	Summarise               // a compact-only run summarises before anything else
 )
 
 // Next picks the action for s under profile p. It is pure.
@@ -85,6 +91,9 @@ func Next(s State, p profile.Profile) Action {
 	switch s.Status {
 	case Done, Stopped, Failed, Interrupted:
 		return Idle
+	}
+	if s.Compact && !s.Compacted {
+		return Summarise
 	}
 	if p.Title && s.WantTitle && s.Answers > 0 {
 		return Title

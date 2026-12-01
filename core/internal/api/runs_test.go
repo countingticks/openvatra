@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -473,6 +474,95 @@ func TestRewindChatErrors(t *testing.T) {
 	f.start(`{"requestId":"r2","chatId":"` + first.ChatID + `","text":"two"}`)
 	f.answering()
 	wantErrorCode(t, f.call(http.MethodPost, path, `{"runId":"`+first.RunID+`"}`), 409, "chat_busy")
+}
+
+// say sends text to the chat (a new one when chatID is "") and waits for its run to finish.
+func (f *runsFixture) say(chatID, text, requestID string) RunRef {
+	f.t.Helper()
+	body := `{"requestId":"` + requestID + `","text":"` + text + `"}`
+	if chatID != "" {
+		body = `{"requestId":"` + requestID + `","chatId":"` + chatID + `","text":"` + text + `"}`
+	}
+	ref := f.start(body)
+	f.waitFor("run.finished", ref.RunID)
+	return ref
+}
+
+func TestCompactChatSummarisesAllButTheLastTwoTurns(t *testing.T) {
+	// Estimated answers: hiTurn's exact 5-token prompt is below the system prompt alone, so tokensBefore would be too.
+	hi := providertest.Turn{Text: []string{"hi"}}
+	f := newRunsFixture(t, chatModels, hi, hi, hi, hi, providertest.Turn{Text: []string{"SUMMARY"}})
+	first := f.say("", "one", "r1")
+	for i, text := range []string{"two", "three", "four"} {
+		f.say(first.ChatID, text, fmt.Sprintf("r%d", i+2))
+	}
+
+	rec := f.call(http.MethodPost, "/api/chats/"+first.ChatID+"/compact", "")
+	var ref RunRef
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &ref) != nil {
+		t.Fatalf("compact = %d %s", rec.Code, rec.Body)
+	}
+	if ref.RunID == "" || ref.ChatID != first.ChatID || ref.Seq == 0 {
+		t.Fatalf("ref = %+v", ref)
+	}
+	var queued event.RunQueued
+	if err := json.Unmarshal(f.waitFor("run.queued", ref.RunID).Data, &queued); err != nil || queued.Action != "compact" {
+		t.Errorf("run.queued = %+v (%v), want action compact", queued, err)
+	}
+	f.waitFor("run.finished", ref.RunID)
+
+	var tr Transcript
+	f.get("/api/chats/"+first.ChatID+"/messages", &tr)
+	var third int64
+	inputs := 0
+	var summary *TranscriptItem
+	for i, it := range tr.Items {
+		if it.Kind == "input" {
+			if inputs++; inputs == 3 {
+				third = it.Seq
+			}
+		}
+		if it.Kind == "summary" {
+			summary = &tr.Items[i]
+		}
+	}
+	if summary == nil || summary.Text != "SUMMARY" || summary.TokensAfter <= 0 ||
+		summary.TokensBefore <= summary.TokensAfter || summary.FirstKeptSeq != third {
+		t.Fatalf("summary = %+v, want its savings and first kept seq %d", summary, third)
+	}
+	var compactRun *RunSnapshot
+	for i, r := range tr.Runs {
+		if r.ID == ref.RunID {
+			compactRun = &tr.Runs[i]
+		}
+	}
+	if compactRun == nil || compactRun.Action != "compact" {
+		t.Errorf("runs = %+v, want the compact run with action compact", tr.Runs)
+	}
+}
+
+func TestCompactChatErrors(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn, providertest.Turn{Text: []string{"so far"}, Hang: true})
+	first := f.say("", "one", "r1")
+	path := "/api/chats/" + first.ChatID + "/compact"
+	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "nothing_to_compact")
+	wantErrorCode(t, f.call(http.MethodPost, "/api/chats/missing/compact", ""), 404, "chat_not_found")
+	f.start(`{"requestId":"r2","chatId":"` + first.ChatID + `","text":"two"}`)
+	f.answering()
+	wantErrorCode(t, f.call(http.MethodPost, path, ""), 409, "chat_busy")
+}
+
+func TestAnAskRunsSnapshotHasNoAction(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	ref := f.say("", "one", "r1")
+	rec := f.call(http.MethodGet, "/api/runs/"+ref.RunID, "")
+	var body map[string]any
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		t.Fatalf("getRun = %d %s", rec.Code, rec.Body)
+	}
+	if _, ok := body["action"]; ok {
+		t.Errorf("snapshot = %s, want no action", rec.Body)
+	}
 }
 
 func TestListChatsWithQFindsMatchingChatsWithASnippet(t *testing.T) {

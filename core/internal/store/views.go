@@ -24,6 +24,7 @@ type ChatRow struct {
 // RunRow is one row of the runs view. FinishedAt is 0 while the run is open.
 type RunRow struct {
 	ID, ChatID, Profile, Model, State, Origin string
+	Action                                    string // "ask" or "compact", never empty
 	FirstSeq, LastSeq, CreatedAt              int64
 	FinishedAt                                int64
 	ErrorCode, ErrorMessage                   string
@@ -45,7 +46,7 @@ type RequestRef struct{ RunID, ChatID string }
 const chatColumns = `id, title, title_source, model, profile, created_at, updated_at, COALESCE(active_run, ''),
 	COALESCE(active_state, ''), last_seq, options`
 
-const runColumns = `id, chat_id, profile, model, state, origin, first_seq, last_seq, created_at,
+const runColumns = `id, chat_id, profile, model, state, origin, action, first_seq, last_seq, created_at,
 	COALESCE(finished_at, 0), COALESCE(error_code, ''), COALESCE(error_message, '')`
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -68,8 +69,8 @@ func scanChat(r rowScanner) (ChatRow, error) {
 
 func scanRun(r rowScanner) (RunRow, error) {
 	var x RunRow
-	err := r.Scan(&x.ID, &x.ChatID, &x.Profile, &x.Model, &x.State, &x.Origin, &x.FirstSeq, &x.LastSeq, &x.CreatedAt,
-		&x.FinishedAt, &x.ErrorCode, &x.ErrorMessage)
+	err := r.Scan(&x.ID, &x.ChatID, &x.Profile, &x.Model, &x.State, &x.Origin, &x.Action, &x.FirstSeq, &x.LastSeq,
+		&x.CreatedAt, &x.FinishedAt, &x.ErrorCode, &x.ErrorMessage)
 	return x, err
 }
 
@@ -491,14 +492,22 @@ func applyRunEvent(tx *sql.Tx, runID string, e event.Event) error {
 	case "compaction.completed":
 		var p event.CompactionCompleted
 		if p, err = decode[event.CompactionCompleted](e); err == nil {
-			_, err = tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
-				VALUES (?, ?, ?, 'summary', ?, ?)`, e.Seq, chatID, runID, textParts(p.Summary), e.Time)
+			stats, _ := json.Marshal(summaryStats{p.TokensBefore, p.TokensAfter, p.FirstKeptSeq})
+			_, err = tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, stats, created_at)
+				VALUES (?, ?, ?, 'summary', ?, ?, ?)`, e.Seq, chatID, runID, textParts(p.Summary), string(stats), e.Time)
 		}
 	}
 	if err != nil {
 		return err
 	}
 	return touchSeq(tx, runID, chatID, e.Seq)
+}
+
+// summaryStats is a summary row's stats: what its compaction saved and where the kept part starts.
+type summaryStats struct {
+	TokensBefore int   `json:"tokensBefore"`
+	TokensAfter  int   `json:"tokensAfter"`
+	FirstKeptSeq int64 `json:"firstKeptSeq"`
 }
 
 func touchSeq(tx *sql.Tx, runID, chatID string, seq int64) error {
@@ -514,10 +523,14 @@ func applyRunQueued(tx *sql.Tx, runID string, e event.Event) error {
 	if err != nil {
 		return err
 	}
-	res, err := tx.Exec(`INSERT OR IGNORE INTO runs (id, chat_id, profile, model, state, origin, first_seq, last_seq,
-			created_at)
-		SELECT ?, ?, ?, ?, 'queued', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chats WHERE id = ?)`,
-		runID, p.ChatID, p.Profile, p.Model, p.Origin, e.Seq, e.Seq, e.Time, p.ChatID)
+	action := p.Action
+	if action == "" {
+		action = "ask"
+	}
+	res, err := tx.Exec(`INSERT OR IGNORE INTO runs (id, chat_id, profile, model, state, origin, action, first_seq,
+			last_seq, created_at)
+		SELECT ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chats WHERE id = ?)`,
+		runID, p.ChatID, p.Profile, p.Model, p.Origin, action, e.Seq, e.Seq, e.Time, p.ChatID)
 	if err != nil {
 		return err
 	}

@@ -2007,6 +2007,13 @@
       },
       "RunQueued": {
         "properties": {
+          "action": {
+            "description": "compact: a compact-only run; absent = ask",
+            "enum": [
+              "compact"
+            ],
+            "type": "string"
+          },
           "chatId": {
             "type": "string"
           },
@@ -2136,6 +2143,13 @@
       },
       "RunSnapshot": {
         "properties": {
+          "action": {
+            "description": "compact: a compact-only run",
+            "enum": [
+              "compact"
+            ],
+            "type": "string"
+          },
           "chatId": {
             "type": "string"
           },
@@ -2547,6 +2561,10 @@
           "failed": {
             "type": "boolean"
           },
+          "firstKeptSeq": {
+            "description": "summary: the first message it did not summarise",
+            "type": "integer"
+          },
           "kind": {
             "enum": [
               "input",
@@ -2596,6 +2614,14 @@
           },
           "time": {
             "description": "Unix ms when the message was written",
+            "type": "integer"
+          },
+          "tokensAfter": {
+            "description": "summary",
+            "type": "integer"
+          },
+          "tokensBefore": {
+            "description": "summary",
             "type": "integer"
           }
         },
@@ -2958,6 +2984,48 @@
           }
         },
         "summary": "Rename a chat or change its model",
+        "tags": [
+          "chats"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/chats/{id}/compact": {
+      "post": {
+        "operationId": "compactChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRef"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: chat_not_found, chat_busy, nothing_to_compact, chat_unavailable."
+          }
+        },
+        "summary": "Summarise the chat's earlier messages now, keeping the last two turns",
         "tags": [
           "chats"
         ],

@@ -741,6 +741,8 @@ func TestNewChatSentWithOptionsStartsWithThemAndRemembersThem(t *testing.T) {
 		t.Errorf("lastOptions = %+v", last)
 	}
 
+	// The first run still appends events until it finishes.
+	f.waitFor("run.finished", "run:"+ref.RunID)
 	bad := event.ChatOptions{Effort: "extreme", Preset: "default"}
 	before := f.logLen()
 	if _, err := f.svc.Send(bg, SendInput{RequestID: "r2", Text: "x", Options: &bad}); !errors.Is(err, ErrBadOptions) {

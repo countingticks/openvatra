@@ -58,6 +58,13 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ['chats']
       }),
+      compactChat: build.mutation<CompactChatApiResponse, CompactChatApiArg>({
+        query: (queryArg) => ({
+          url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/compact`,
+          method: 'POST'
+        }),
+        invalidatesTags: ['chats']
+      }),
       exportChat: build.query<ExportChatApiResponse, ExportChatApiArg>({
         query: (queryArg) => ({ url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/export` }),
         providesTags: ['chats']
@@ -283,6 +290,10 @@ export type UpdateChatApiArg = {
     title?: string | null
   }
 }
+export type CompactChatApiResponse = /** status 202 Accepted */ RunRef
+export type CompactChatApiArg = {
+  id: string
+}
 export type ExportChatApiResponse = /** status 200 OK */ string
 export type ExportChatApiArg = {
   id: string
@@ -500,11 +511,19 @@ export type ChatBody = {
   chat: ChatItem
   seq: number
 }
+export type RunRef = {
+  chatId: string
+  runId: string
+  /** read the run's events on /api/events from after this seq */
+  seq: number
+}
 export type RunError = {
   code: string
   message: string
 }
 export type RunSnapshot = {
+  /** compact: a compact-only run */
+  action?: 'compact'
   chatId: string
   error?: RunError | null
   id: string
@@ -552,6 +571,8 @@ export type MessageStats = {
 }
 export type TranscriptItem = {
   failed?: boolean
+  /** summary: the first message it did not summarise */
+  firstKeptSeq?: number
   kind: 'input' | 'answer' | 'summary'
   /** the answer was cut off by a stop or a failure */
   partial?: boolean
@@ -567,6 +588,10 @@ export type TranscriptItem = {
   text?: string
   /** Unix ms when the message was written */
   time: number
+  /** summary */
+  tokensAfter?: number
+  /** summary */
+  tokensBefore?: number
 }
 export type Transcript = {
   activeRun?: RunSnapshot | null
@@ -815,6 +840,8 @@ export type ChatDeletedEvent = {
   v: number
 }
 export type RunQueued = {
+  /** compact: a compact-only run; absent = ask */
+  action?: 'compact'
   chatId: string
   model: string
   origin: 'user'
@@ -1067,12 +1094,6 @@ export type HfSearchBody = {
   page: number
   repos: Repo[]
 }
-export type RunRef = {
-  chatId: string
-  runId: string
-  /** read the run's events on /api/events from after this seq */
-  seq: number
-}
 export type StartRun = {
   /** omit to start a new chat */
   chatId?: string
@@ -1101,6 +1122,7 @@ export const {
   useDeleteChatMutation,
   useGetChatQuery,
   useUpdateChatMutation,
+  useCompactChatMutation,
   useExportChatQuery,
   useGetTranscriptQuery,
   useRewindChatMutation,
