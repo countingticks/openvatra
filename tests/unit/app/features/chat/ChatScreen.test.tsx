@@ -733,12 +733,37 @@ describe('ChatScreen', () => {
             action: 'compact'
           },
           'run:r9'
-        )
+        ),
+        event('compact.requested', 10, { chatId: 'c1' }, 'run:r9')
       )
       fireEvent.change(field, { target: { value: '/' } })
       const row = await screen.findByRole('option', { name: /compact/ })
-      expect(row).toHaveAttribute('aria-disabled', 'true')
+      await waitFor(() => expect(row).toHaveAttribute('aria-disabled', 'true'))
       expect(row).toHaveTextContent('Summarising…')
+    })
+
+    it('is enabled while an answer runs, and Enter queues the request with an empty body', async () => {
+      const running = run({ state: 'running' })
+      const { coreHttp } = show({
+        open: { transcript: { ...turns(4), runs: [running], activeRun: running } }
+      })
+      coreHttp.respond('POST', '/api/chats/c1/compact', () => ({
+        status: 202,
+        body: { runId: 'r1', time: 0, chatId: 'c1', seq: 9 }
+      }))
+      const field = await box()
+
+      fireEvent.change(field, { target: { value: '/' } })
+      const row = await screen.findByRole('option', { name: /compact/ })
+      expect(row).not.toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('Summarise after this answer')
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      await waitFor(() =>
+        expect(coreWrites(coreHttp).filter((write) => write.path === '/api/chats/c1/compact')).toMatchObject([
+          { body: {} }
+        ])
+      )
     })
 
     it('shows the row disabled with a reason in a chat of three turns', async () => {
