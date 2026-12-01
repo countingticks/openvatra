@@ -58,6 +58,14 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ['chats']
       }),
+      branchChat: build.mutation<BranchChatApiResponse, BranchChatApiArg>({
+        query: (queryArg) => ({
+          url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/branch`,
+          method: 'POST',
+          body: queryArg.body
+        }),
+        invalidatesTags: ['chats']
+      }),
       compactChat: build.mutation<CompactChatApiResponse, CompactChatApiArg>({
         query: (queryArg) => ({
           url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/compact`,
@@ -290,6 +298,14 @@ export type UpdateChatApiArg = {
     title?: string | null
   }
 }
+export type BranchChatApiResponse = /** status 201 Created */ Branched
+export type BranchChatApiArg = {
+  id: string
+  body: {
+    /** the answer to branch from */
+    seq: number
+  }
+}
 export type CompactChatApiResponse = /** status 202 Accepted */ RunRef
 export type CompactChatApiArg = {
   id: string
@@ -479,6 +495,11 @@ export type ActiveRun = {
   id: string
   state: 'queued' | 'running' | 'interrupted'
 }
+export type BranchedFrom = {
+  chatId: string
+  /** null once the source chat is deleted */
+  title: string | null
+}
 export type ChatOptions = {
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   /** this chat's instructions, at most 4,000 characters once trimmed */
@@ -492,6 +513,8 @@ export type SnippetPart = {
 }
 export type ChatItem = {
   activeRun?: ActiveRun | null
+  /** getChat and updateChat only: the chat this one was branched from */
+  branchedFrom?: BranchedFrom | null
   id: string
   model: string
   /** getChat and updateChat only */
@@ -509,6 +532,11 @@ export type ChatList = {
 }
 export type ChatBody = {
   chat: ChatItem
+  seq: number
+}
+export type Branched = {
+  chatId: string
+  /** read the new chat's events on /api/events from after this seq */
   seq: number
 }
 export type RunRef = {
@@ -1137,6 +1165,7 @@ export const {
   useDeleteChatMutation,
   useGetChatQuery,
   useUpdateChatMutation,
+  useBranchChatMutation,
   useCompactChatMutation,
   useExportChatQuery,
   useGetTranscriptQuery,
