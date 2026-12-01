@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import { Download, MoreHorizontal, PenLine, Trash2, type LucideIcon } from 'lucide-react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { ChevronRight, Download, MoreHorizontal, PenLine, Trash2, type LucideIcon } from 'lucide-react'
 import {
   useDeleteChatMutation,
   useUpdateChatMutation,
@@ -34,10 +34,13 @@ interface ChatRowProps {
   current: boolean
   /** Where a search matched this chat's messages. */
   snippet?: SnippetPart[]
-  /** The chats branched from this one, rendered as a nested list under its row. */
+  /** The rows of the chats branched from this one, listed under its row. */
   branches?: React.ReactNode
-  /** A branch listed under its source: indented one step. */
-  nested?: boolean
+  /** How far a branch is indented (0 = a top-level chat); undefined for a search hit, which has no gutter. */
+  depth?: number
+  /** Whether the branches are listed; undefined when this chat has none (no chevron). */
+  expanded?: boolean
+  onToggleBranches?(): void
 }
 
 interface Action {
@@ -48,7 +51,15 @@ interface Action {
 }
 
 /** One chat in the sidebar: opens it, shows whether it is answering or was cut off, and holds its actions. */
-export function ChatRow({ chat, current, snippet, branches, nested }: ChatRowProps): React.JSX.Element {
+export function ChatRow({
+  chat,
+  current,
+  snippet,
+  branches,
+  depth,
+  expanded,
+  onToggleBranches
+}: ChatRowProps): React.JSX.Element {
   const dispatch = useAppDispatch()
   const platform = usePlatform()
   const [updateChat] = useUpdateChatMutation()
@@ -58,11 +69,14 @@ export function ChatRow({ chat, current, snippet, branches, nested }: ChatRowPro
   const [saving, setSaving] = useState<{ title: string; over: string } | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [renameNext, setRenameNext] = useState(false)
+  const branchesId = useId()
   const rowButton = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
   // The rename ended by Enter or Esc rather than by leaving the field: focus goes back to the row.
   const refocusRow = useRef(false)
   const state = chat.activeRun?.state
+  // The text starts 24px in, plus 12px per branch level: the chevron sits in that gutter.
+  const gutter = depth === undefined ? undefined : 24 + 12 * depth
   const title = saving !== null && saving.over === chat.title ? saving.title : chat.title
 
   useEffect(() => {
@@ -143,11 +157,12 @@ export function ChatRow({ chat, current, snippet, branches, nested }: ChatRowPro
               ref={rowButton}
               type="button"
               title={title}
+              style={gutter === undefined ? undefined : { paddingLeft: gutter }}
               aria-current={current ? 'page' : undefined}
               onClick={() => dispatch(navigated({ tab: 'chat', chatId: chat.id }))}
               className={cn(
                 'flex w-full items-center gap-2 rounded-sm py-1.5 pr-8 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
-                nested ? 'pl-6' : 'pl-2.5',
+                gutter === undefined && 'pl-2.5',
                 current
                   ? sidebarCurrent
                   : 'text-muted-foreground group-hover:bg-sidebar-accent/60 group-hover:text-sidebar-foreground'
@@ -174,6 +189,22 @@ export function ChatRow({ chat, current, snippet, branches, nested }: ChatRowPro
                   <span className="sr-only">cut off</span>
                 </span>
               )}
+            </button>
+          )}
+          {!editing && gutter !== undefined && expanded !== undefined && (
+            <button
+              type="button"
+              aria-label={`Branches of ${title}`}
+              aria-expanded={expanded}
+              aria-controls={branches ? branchesId : undefined}
+              onClick={onToggleBranches}
+              style={{ left: gutter - 20 }}
+              className="absolute top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn('size-3 transition-transform duration-[160ms]', expanded && 'rotate-90')}
+              />
             </button>
           )}
           {!editing && (
@@ -234,7 +265,11 @@ export function ChatRow({ chat, current, snippet, branches, nested }: ChatRowPro
             })
         }}
       />
-      {branches}
+      {branches && (
+        <ul id={branchesId} aria-label={`Branches of ${title}`} className="flex flex-col gap-0.5">
+          {branches}
+        </ul>
+      )}
     </li>
   )
 }
