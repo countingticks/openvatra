@@ -618,6 +618,37 @@ func TestBranchedFromIsOnlyOnABranchAndItsTitleIsNullOnceTheSourceIsDeleted(t *t
 	}
 }
 
+func TestChatListSaysWhichChatABranchCameFrom(t *testing.T) {
+	f := newRunsFixture(t, chatModels, twoAnswers...)
+	src, _, answer := f.branchable()
+	rec := f.call(http.MethodPost, "/api/chats/"+src+"/branch", fmt.Sprintf(`{"seq":%d}`, answer))
+	var out Branched
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		t.Fatalf("branch = %d %s", rec.Code, rec.Body)
+	}
+	var list struct{ Chats []map[string]any }
+	f.get("/api/chats", &list)
+	found := 0
+	for _, c := range list.Chats {
+		from, has := c["branchedFrom"].(map[string]any)
+		switch c["id"] {
+		case out.ChatID:
+			found++
+			if !has || from["chatId"] != src {
+				t.Errorf("branch item = %v, want branchedFrom %s", c, src)
+			}
+		case src:
+			found++
+			if _, ok := c["branchedFrom"]; ok {
+				t.Errorf("source item = %v, want no branchedFrom", c)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("list = %v, want both chats", list.Chats)
+	}
+}
+
 func TestBranchChatErrors(t *testing.T) {
 	f := newRunsFixture(t, chatModels, twoAnswers...)
 	src, input, answer := f.branchable()

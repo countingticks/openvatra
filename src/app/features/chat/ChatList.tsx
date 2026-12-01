@@ -5,13 +5,14 @@ import { useAppDispatch, useAppSelector } from '@app/store/hooks'
 import { navigated, selectRoute } from '@app/store/uiSlice'
 import { usePlatform } from '@app/platform/usePlatform'
 import { ChatGroupHeader } from './ChatGroupHeader'
-import { chatGroupIds, groupChats, type ChatGroupId } from './chatGroups'
+import { chatGroupIds, groupChats, maxBranchDepth, type ChatGroupId, type ChatNode } from './chatGroups'
 import { ChatRow } from './ChatRow'
 import { Hint } from '@app/ui/Hint'
 import { useLocalDay } from './useLocalDay'
 
 const searchDelayMs = 200
 const foldedKey = 'chat.groups.folded'
+const collapsedKey = 'chat.branches.collapsed'
 const iconButton =
   'grid size-6 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring'
 
@@ -24,6 +25,18 @@ function loadFolded(raw: string | null): ChatGroupId[] {
   }
 }
 
+function loadCollapsed(raw: string | null): string[] {
+  try {
+    const value: unknown = raw === null ? [] : JSON.parse(raw)
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+const holdsChat = (node: ChatNode, id: string | undefined): boolean =>
+  node.chat.id === id || node.branches.some((branch) => holdsChat(branch, id))
+
 /** The sidebar's chats, newest first (kept current by registerChatList), or the hits of a search. */
 export function ChatList(): React.JSX.Element {
   const [searching, setSearching] = useState(false)
@@ -32,6 +45,7 @@ export function ChatList(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const { storage } = usePlatform()
   const [folded, setFolded] = useState(() => loadFolded(storage.get(foldedKey)))
+  const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage.get(collapsedKey)))
   const now = useLocalDay()
   const listId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
@@ -64,6 +78,35 @@ export function ChatList(): React.JSX.Element {
     const next = chatGroupIds.filter((g) => (g === id ? !folded.includes(g) : folded.includes(g)))
     setFolded(next)
     storage.set(foldedKey, next.length === 0 ? null : JSON.stringify(next))
+  }
+
+  function toggleBranches(id: string): void {
+    const next = collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id]
+    setCollapsed(next)
+    const known = new Set(all.data?.chats.map((c) => c.id))
+    const kept = next.filter((c) => known.has(c))
+    storage.set(collapsedKey, kept.length === 0 ? null : JSON.stringify(kept))
+  }
+
+  // pathOnly: show only the branches that lead to the open chat (a folded group, or under a collapsed chat).
+  function renderNode(node: ChatNode, depth: number, pathOnly: boolean): React.JSX.Element {
+    const { chat } = node
+    const isCollapsed = collapsed.includes(chat.id)
+    const only = pathOnly || isCollapsed
+    const shown = only ? node.branches.filter((branch) => holdsChat(branch, openChat)) : node.branches
+    return (
+      <ChatRow
+        key={chat.id}
+        chat={chat}
+        current={chat.id === openChat}
+        depth={Math.min(depth, maxBranchDepth)}
+        expanded={node.branches.length > 0 ? !isCollapsed : undefined}
+        onToggleBranches={() => toggleBranches(chat.id)}
+        branches={
+          shown.length > 0 ? shown.map((branch) => renderNode(branch, depth + 1, pathOnly)) : undefined
+        }
+      />
+    )
   }
 
   return (
@@ -128,7 +171,10 @@ export function ChatList(): React.JSX.Element {
               ))
             : groupChats(data.chats, now).map((group) => {
                 const isFolded = folded.includes(group.id)
-                const rows = isFolded ? group.chats.filter((chat) => chat.id === openChat) : group.chats
+                // A folded group keeps only the path from a source to the open chat.
+                const rows = isFolded
+                  ? group.families.filter((node) => holdsChat(node, openChat))
+                  : group.families
                 const innerId = `${listId}-${group.id}`
                 return (
                   <li key={group.id}>
@@ -140,9 +186,7 @@ export function ChatList(): React.JSX.Element {
                     />
                     {rows.length > 0 && (
                       <ul id={innerId} aria-label={group.label} className="flex flex-col gap-0.5">
-                        {rows.map((chat) => (
-                          <ChatRow key={chat.id} chat={chat} current={chat.id === openChat} />
-                        ))}
+                        {rows.map((node) => renderNode(node, 0, isFolded))}
                       </ul>
                     )}
                   </li>

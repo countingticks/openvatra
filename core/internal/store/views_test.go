@@ -712,6 +712,50 @@ func TestBranchedChatReadsItsSourceAndKeepsTheIDAfterTheSourceIsDeleted(t *testi
 	}
 }
 
+func TestChatsAndSearchSayWhichChatABranchCameFrom(t *testing.T) {
+	s, _ := newEventStore(t)
+	source, _ := newChat(t, s, "hi")
+	appendTo(t, s, "chat:"+source, event.ChatTitled{Title: "Source", Source: "user"})
+	branch, _ := newChat(t, s, "hi again")
+	appendTo(t, s, "chat:"+branch, event.ChatBranched{FromChatID: source, FromSeq: 3})
+
+	byID := func(rows []ChatRow) map[string]ChatRow {
+		m := map[string]ChatRow{}
+		for _, r := range rows {
+			m[r.ID] = r
+		}
+		return m
+	}
+	check := func(what string, rows map[string]ChatRow) {
+		t.Helper()
+		b := rows[branch]
+		if b.BranchedFrom != source || b.BranchedFromTitle == nil || *b.BranchedFromTitle != "Source" {
+			t.Errorf("%s: branch = %q, %v", what, b.BranchedFrom, b.BranchedFromTitle)
+		}
+		if src, ok := rows[source]; ok && (src.BranchedFrom != "" || src.BranchedFromTitle != nil) {
+			t.Errorf("%s: source = %q, %v", what, src.BranchedFrom, src.BranchedFromTitle)
+		}
+	}
+	rows, _, err := s.Chats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("Chats", byID(rows))
+	hits, _, err := s.SearchChats(ctx, "again")
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("search = %v, %v", hits, err)
+	}
+	check("SearchChats", map[string]ChatRow{hits[0].Chat.ID: hits[0].Chat})
+
+	if err := s.DeleteChat(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err = s.Chats(ctx)
+	if err != nil || len(rows) != 1 || rows[0].BranchedFrom != source || rows[0].BranchedFromTitle != nil {
+		t.Fatalf("after delete = %v, %v", rows, err)
+	}
+}
+
 func readChat(t *testing.T, s *Store, id string) ChatRow {
 	t.Helper()
 	c, _, err := s.Chat(ctx, id)

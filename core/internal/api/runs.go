@@ -100,7 +100,7 @@ type ChatItem struct {
 	ActiveRun    *ActiveRun         `json:"activeRun,omitempty"`
 	Snippet      []SnippetPart      `json:"snippet,omitempty" doc:"search only: the best matching message"`
 	Options      *event.ChatOptions `json:"options,omitempty" doc:"getChat and updateChat only"`
-	BranchedFrom *BranchedFrom      `json:"branchedFrom,omitempty" doc:"getChat and updateChat only: the chat this one was branched from"`
+	BranchedFrom *BranchedFrom      `json:"branchedFrom,omitempty" doc:"the chat this one was branched from"`
 }
 
 type ChatList struct {
@@ -367,9 +367,6 @@ func searchChats(ctx context.Context, svc *chats.Service, q string) (ChatList, e
 func chatBody(seq int64, c store.ChatRow) ChatBody {
 	item := chatItem(c)
 	item.Options = &c.Options
-	if c.BranchedFrom != "" {
-		item.BranchedFrom = &BranchedFrom{ChatID: c.BranchedFrom, Title: c.BranchedFromTitle}
-	}
 	return ChatBody{Seq: seq, Chat: item}
 }
 
@@ -377,6 +374,9 @@ func chatItem(c store.ChatRow) ChatItem {
 	item := ChatItem{ID: c.ID, Title: c.Title, TitleSource: c.TitleSource, Model: c.Model, UpdatedAt: c.UpdatedAt}
 	if c.ActiveRun != "" {
 		item.ActiveRun = &ActiveRun{ID: c.ActiveRun, State: c.ActiveState}
+	}
+	if c.BranchedFrom != "" {
+		item.BranchedFrom = &BranchedFrom{ChatID: c.BranchedFrom, Title: c.BranchedFromTitle}
 	}
 	return item
 }

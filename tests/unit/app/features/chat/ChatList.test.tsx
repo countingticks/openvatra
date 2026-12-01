@@ -76,6 +76,94 @@ async function push(rendered: ReturnType<typeof renderWithStore>, ...events: Eve
 }
 
 describe('ChatList', () => {
+  it('lists a branch under its source, and as a top-level row once the source is deleted', async () => {
+    const rendered = show([
+      chat('c2', 'Trip (branch)', { branchedFrom: { chatId: 'c1', title: 'Trip' } }),
+      chat('c1', 'Trip')
+    ])
+    await screen.findByRole('list', { name: 'Chats' })
+
+    expect(rowNames()).toEqual(['Trip', 'Trip (branch)'])
+    const branches = screen.getByRole('list', { name: 'Branches of Trip' })
+    expect(within(branches).getByTitle('Trip (branch)')).toBeInTheDocument()
+
+    await push(rendered, event('chat.deleted', 2, { chatId: 'c1' }, 'chat:c1'))
+
+    await waitFor(() => expect(rowNames()).toEqual(['Trip (branch)']))
+    expect(screen.queryByRole('list', { name: /^Branches of/ })).not.toBeInTheDocument()
+  })
+
+  describe('branch tree', () => {
+    const from = (id: string): Partial<ChatItem> => ({ branchedFrom: { chatId: id, title: id } })
+    const chain = (n: number): ChatItem[] =>
+      Array.from({ length: n }, (_, i) =>
+        chat(`c${n - i}`, `Level ${n - i}`, i === n - 1 ? {} : from(`c${n - i - 1}`))
+      )
+    const toggle = (title: string): HTMLElement =>
+      screen.getByRole('button', { name: `Branches of ${title}` })
+    const stored = (rendered: ReturnType<typeof renderWithStore>): unknown =>
+      rendered.platform.storage.set.mock.calls.at(-1)?.[1]
+
+    it('nests each branch in its own parent list', async () => {
+      show(chain(3))
+      await screen.findByRole('list', { name: 'Chats' })
+
+      expect(rowNames()).toEqual(['Level 1', 'Level 2', 'Level 3'])
+      const first = screen.getByRole('list', { name: 'Branches of Level 1' })
+      expect(within(first).getByTitle('Level 2')).toBeInTheDocument()
+      const second = within(first).getByRole('list', { name: 'Branches of Level 2' })
+      expect(within(second).getByTitle('Level 3')).toBeInTheDocument()
+      expect(
+        within(screen.getByRole('list', { name: 'Branches of Level 2' })).queryByTitle('Level 1')
+      ).toBeNull()
+    })
+
+    it('collapses and expands a chat branches from its chevron, remembers it, and leaves the route alone', async () => {
+      const rendered = show(chain(2), { lastRoute: 'chat/c1' })
+      await screen.findByRole('list', { name: 'Chats' })
+      const route = (): string => routePath(selectRoute(rendered.store.getState()))
+
+      fireEvent.click(toggle('Level 1'))
+      expect(rowNames()).toEqual(['Level 1'])
+      expect(toggle('Level 1')).toHaveAttribute('aria-expanded', 'false')
+      expect(stored(rendered)).toBe('["c1"]')
+      expect(route()).toBe('chat/c1')
+
+      fireEvent.click(toggle('Level 1'))
+      expect(rowNames()).toEqual(['Level 1', 'Level 2'])
+      expect(toggle('Level 1')).toHaveAttribute('aria-expanded', 'true')
+      expect(stored(rendered)).toBeNull()
+      expect(route()).toBe('chat/c1')
+    })
+
+    it('applies a stored collapsed id on first render', async () => {
+      show(chain(2), {}, [], { 'chat.branches.collapsed': '["c1"]' })
+      await screen.findByRole('list', { name: 'Chats' })
+
+      expect(rowNames()).toEqual(['Level 1'])
+      expect(toggle('Level 1')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('still shows the open branch under a collapsed source', async () => {
+      show([...chain(2), chat('c9', 'Other branch', from('c1'))], { lastRoute: 'chat/c2' }, [], {
+        'chat.branches.collapsed': '["c1"]'
+      })
+      await screen.findByRole('list', { name: 'Chats' })
+
+      expect(rowNames()).toEqual(['Level 1', 'Level 2'])
+    })
+
+    it('stops indenting after the third level', async () => {
+      show(chain(5))
+      await screen.findByRole('list', { name: 'Chats' })
+
+      const padding = (title: string): string => row(title).style.paddingLeft
+      expect(padding('Level 3')).not.toBe(padding('Level 2'))
+      expect(padding('Level 4')).not.toBe(padding('Level 3'))
+      expect(padding('Level 5')).toBe(padding('Level 4'))
+    })
+  })
+
   it('lists the chats newest first under Chats', async () => {
     show([chat('c2', 'Rust lifetimes, again'), chat('c1', 'Trip to Cluj')])
 
@@ -239,6 +327,27 @@ describe('date groups', () => {
     fireEvent.click(header('Previous 7 days'))
 
     expect(rowNames()).toEqual(['Fresh chat', 'Mid week', 'Ancient'])
+  })
+
+  it('shows a folded group only the source and the open branch', async () => {
+    const week = (id: string, title: string, days: number, from?: string): ChatItem =>
+      chat(id, title, {
+        updatedAt: now - days * day,
+        ...(from === undefined ? {} : { branchedFrom: { chatId: from, title: 'Plan' } })
+      })
+    const chats = [
+      chat('c0', 'Fresh chat', { updatedAt: now - 3_600_000 }),
+      week('c4', 'Plan (branch 2)', 2, 'c1'),
+      week('c3', 'Plan (branch)', 3, 'c1'),
+      week('c2', 'Other', 4),
+      week('c1', 'Plan', 5)
+    ]
+    showDated(chats, { lastRoute: 'chat/c3' })
+    await screen.findByRole('list', { name: 'Chats' })
+
+    fireEvent.click(header('Previous 7 days'))
+
+    expect(rowNames()).toEqual(['Fresh chat', 'Plan', 'Plan (branch)'])
   })
 
   it.each([
@@ -462,7 +571,10 @@ describe('chat actions', () => {
                   { text: 'quant', match: true },
                   { text: 'ization', match: false }
                 ]),
-                hit('c3', 'Escapes', [{ text: 'use <b>x</b> here', match: false }])
+                {
+                  ...hit('c3', 'Escapes', [{ text: 'use <b>x</b> here', match: false }]),
+                  branchedFrom: { chatId: 'c1', title: 'Models' }
+                }
               ]
             }
           }
@@ -529,6 +641,18 @@ describe('chat actions', () => {
       act(() => vi.advanceTimersByTime(200))
       await vi.waitFor(() => expect(rowNames()).toEqual(['Rust lifetimes, again']))
       expect(searches(rendered).slice(before)).not.toContain('')
+    })
+
+    it('lists a hit that is a branch as a top-level row', async () => {
+      showSearch()
+      await screen.findByRole('list', { name: 'Chats' })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+      typeQuery('quant')
+      act(() => vi.advanceTimersByTime(200))
+
+      await vi.waitFor(() => expect(rowNames()).toEqual(['Models', 'Escapes']))
+      expect(screen.queryByRole('list', { name: /^Branches of/ })).not.toBeInTheDocument()
     })
 
     it('closes with Esc and returns focus to the search button', async () => {
