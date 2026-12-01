@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -451,10 +452,7 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 // ErrBadBranch is a branch seq that is not a finished, visible answer of the chat.
 var ErrBadBranch = errors.New("seq is not a finished answer of this chat")
 
-const (
-	branchSuffix         = " (branch)"
-	maxBranchSourceRunes = maxTitleRunes - len(branchSuffix)
-)
+const branchSuffix = " (branch)"
 
 // branchMessage is one source message a branch copies.
 type branchMessage struct {
@@ -625,16 +623,40 @@ func textOf(parts []event.MessagePart) string {
 	return text.String()
 }
 
-// branchTitle is a branch's title: the source's, cut so the whole stays within maxTitleRunes, plus " (branch)".
+// branchTitle is a branch's title: the source's title plus " (branch)". A source that already ends in " (branch)"
+// or " (branch N)" (N digits, first 1-9) is counted up instead: " (branch 2)", " (branch 3)". The base is cut so the
+// whole stays within maxTitleRunes. Only the source's own title is read.
 func branchTitle(source string) string {
 	t := strings.TrimRightFunc(source, unicode.IsSpace)
 	if t == "" {
 		return "Branch"
 	}
-	if r := []rune(t); len(r) > maxBranchSourceRunes {
-		t = strings.TrimRightFunc(string(r[:maxBranchSourceRunes]), unicode.IsSpace)
+	base, n := t, 0
+	if b, ok := strings.CutSuffix(t, branchSuffix); ok {
+		base, n = b, 1
+	} else if i := strings.LastIndex(t, " (branch "); i >= 0 && strings.HasSuffix(t, ")") {
+		digits := t[i+len(" (branch ") : len(t)-1]
+		if v, err := strconv.Atoi(digits); err == nil && digits[0] >= '1' && digits[0] <= '9' && isDigits(digits) {
+			base, n = t[:i], v
+		}
 	}
-	return t + branchSuffix
+	suffix := branchSuffix
+	if n > 0 {
+		suffix = " (branch " + strconv.Itoa(n+1) + ")"
+	}
+	if keep := maxTitleRunes - utf8.RuneCountInString(suffix); utf8.RuneCountInString(base) > keep {
+		base = strings.TrimRightFunc(string([]rune(base)[:keep]), unicode.IsSpace)
+	}
+	return base + suffix
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // Delete stops the chat's active run, waiting for it to end, then deletes the chat with its runs.

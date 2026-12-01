@@ -932,6 +932,46 @@ func TestBranchOfALongTitleStaysWithin200Runes(t *testing.T) {
 	}
 }
 
+func TestBranchTitleCountsUp(t *testing.T) {
+	for in, want := range map[string]string{
+		"Trip":             "Trip (branch)",
+		"Trip (branch)":    "Trip (branch 2)",
+		"Trip (branch 2)":  "Trip (branch 3)",
+		"Trip (branch 9)":  "Trip (branch 10)",
+		"Trip (branch)  ":  "Trip (branch 2)",
+		"Trip (branch 02)": "Trip (branch 02) (branch)",
+		"Trip (branchy)":   "Trip (branchy) (branch)",
+		"":                 "Branch",
+		"(branch)":         "(branch) (branch)",
+	} {
+		if got := branchTitle(in); got != want {
+			t.Errorf("branchTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+	got := branchTitle(strings.Repeat("é", 189) + " (branch 7)")
+	if n := utf8.RuneCountInString(got); n != 200 || !strings.HasSuffix(got, " (branch 8)") {
+		t.Errorf("a long counted title has %d runes, ends %q", n, got[len(got)-11:])
+	}
+	long := branchTitle(strings.Repeat("é", 200))
+	if n := utf8.RuneCountInString(long); n != 200 {
+		t.Errorf("a long title has %d runes", n)
+	}
+}
+
+func TestBranchingABranchCountsUpItsTitle(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+	first := f.branch(src, seqs[1])
+	msgs, _ := f.transcript(first)
+
+	second := f.branch(first, msgs[len(msgs)-1].Seq)
+
+	if chat, _, err := f.svc.Get(bg, second); err != nil || chat.Title != "Trip (branch 2)" {
+		t.Errorf("title = %q, %v; want Trip (branch 2)", chat.Title, err)
+	}
+}
+
 func TestBranchLeavesOutARetractedRun(t *testing.T) {
 	f := newFixture(t, installed)
 	src := f.seedChat("Trip")
