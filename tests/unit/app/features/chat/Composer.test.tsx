@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Quote } from '@app/core/generated'
 import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
+import type { SlashCommand } from '@app/features/chat/slashCommands'
 import { renderWithStore } from '../../../renderWithStore'
 import { showHint } from '../../../showHint'
 
@@ -214,5 +215,124 @@ describe('Composer quote', () => {
 
     act(() => handle.current?.fill('c1', 'text'))
     expect(screen.queryByRole('group', { name: 'Quote' })).toBeNull()
+  })
+})
+
+describe('Composer slash commands', () => {
+  function showCommands(withCommands = true): {
+    onSend: ReturnType<typeof vi.fn>
+    run: ReturnType<typeof vi.fn>
+    runOff: ReturnType<typeof vi.fn>
+    storage: Map<string, string>
+  } {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const run = vi.fn()
+    const runOff = vi.fn()
+    const commands: SlashCommand[] = [
+      { name: 'compact', description: 'Summarise earlier messages', disabled: null, run },
+      { name: 'clear', description: 'Clear it', disabled: 'Nothing to clear', run: runOff }
+    ]
+    const { platform } = renderWithStore(
+      <Composer
+        chatId="c1"
+        answering={false}
+        onSend={onSend}
+        onStop={vi.fn()}
+        footer={null}
+        commands={withCommands ? commands : undefined}
+      />
+    )
+    return { onSend, run, runOff, storage: platform.storage.values }
+  }
+  const type = (text: string): void => {
+    fireEvent.change(box(), { target: { value: text } })
+  }
+  const options = (): HTMLElement[] =>
+    within(screen.getByRole('listbox', { name: 'Commands' })).getAllByRole('option')
+
+  it('opens a listbox with every command on "/", and filters as you type', () => {
+    showCommands()
+
+    type('/')
+    expect(options()).toHaveLength(2)
+    expect(options()[0]).toHaveTextContent('/compact')
+    expect(options()[1]).toHaveTextContent('Nothing to clear')
+
+    type('/c')
+    expect(options()).toHaveLength(2)
+    type('/co')
+    expect(options()).toHaveLength(1)
+  })
+
+  it('ArrowDown moves the active row, and the textbox points at it', () => {
+    showCommands()
+    type('/')
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true')
+    expect(box()).toHaveAttribute('aria-activedescendant', options()[0].id)
+
+    fireEvent.keyDown(box(), { key: 'ArrowDown' })
+
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true')
+    expect(box()).toHaveAttribute('aria-activedescendant', options()[1].id)
+  })
+
+  it('Enter runs the enabled row once, empties the box and sends nothing', () => {
+    const { onSend, run, storage } = showCommands()
+    type('/compact')
+
+    fireEvent.keyDown(box(), { key: 'Enter' })
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(box()).toHaveValue('')
+    expect(storage.get('chat.draft:c1')).toBeUndefined()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('Enter on a disabled row does nothing and keeps the text', () => {
+    const { onSend, runOff } = showCommands()
+    type('/clear')
+
+    fireEvent.keyDown(box(), { key: 'Enter' })
+
+    expect(runOff).not.toHaveBeenCalled()
+    expect(box()).toHaveValue('/clear')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('a click runs a row', () => {
+    const { run } = showCommands()
+    type('/')
+
+    fireEvent.click(options()[0])
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(box()).toHaveValue('')
+  })
+
+  it('Esc closes the listbox, and the next Enter sends the text', async () => {
+    const { onSend } = showCommands()
+    type('/compact')
+
+    fireEvent.keyDown(box(), { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.keyDown(box(), { key: 'Enter' })
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('/compact', expect.any(String), []))
+  })
+
+  it('shows no listbox when nothing matches', () => {
+    showCommands()
+
+    type('/zz')
+
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('shows no listbox without commands', () => {
+    showCommands(false)
+
+    type('/')
+
+    expect(screen.queryByRole('listbox')).toBeNull()
   })
 })

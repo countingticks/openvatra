@@ -676,7 +676,7 @@ describe('ChatScreen', () => {
     expect(screen.queryByRole('button', { name: /^Context:/ })).not.toBeInTheDocument()
   })
 
-  describe('Compact now', () => {
+  describe('/compact', () => {
     const turns = (n: number): Transcript =>
       transcript({
         seq: 2 * n,
@@ -691,23 +691,26 @@ describe('ChatScreen', () => {
           parts: { system: 0, messages: 0, messageCount: 0, search: 0, files: 0 }
         }
       })
-    const openContext = async (): Promise<HTMLElement> => {
-      fireEvent.click(await screen.findByRole('button', { name: /^Context: / }))
-      return screen.findByRole('dialog', { name: 'Context usage' })
+    // The chat has loaded once its context meter is there; the command needs the loaded transcript.
+    const box = async (): Promise<HTMLElement> => {
+      await screen.findByRole('button', { name: /^Context: / })
+      return screen.findByRole('textbox', { name: 'Message' })
     }
 
-    it('posts the compact request, and shows "Summarising…" once its run is queued', async () => {
+    it('runs /compact from the composer, and shows the row as "Summarising…" once its run is queued', async () => {
       const { coreHttp, push } = show({ open: { transcript: turns(4) } })
       coreHttp.respond('POST', '/api/chats/c1/compact', () => ({
         status: 202,
         body: { runId: 'r9', time: 0, chatId: 'c1', seq: 9 }
       }))
-      const dialog = await openContext()
+      const field = await box()
 
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Compact now' }))
+      fireEvent.change(field, { target: { value: '/compact' } })
+      fireEvent.keyDown(field, { key: 'Enter' })
       await waitFor(() =>
         expect(coreWrites(coreHttp).filter((write) => write.path === '/api/chats/c1/compact')).toHaveLength(1)
       )
+      expect(field).toHaveValue('')
 
       await push(
         event(
@@ -724,19 +727,20 @@ describe('ChatScreen', () => {
           'run:r9'
         )
       )
-      expect(await screen.findByRole('button', { name: 'Summarising…' })).toHaveAttribute(
-        'aria-disabled',
-        'true'
-      )
+      fireEvent.change(field, { target: { value: '/' } })
+      const row = await screen.findByRole('option', { name: /compact/ })
+      expect(row).toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('Summarising…')
     })
 
-    it('is disabled with a reason in a chat of three turns', async () => {
+    it('shows the row disabled with a reason in a chat of three turns', async () => {
       show({ open: { transcript: turns(3) } })
-      const dialog = await openContext()
 
-      const button = within(dialog).getByRole('button', { name: 'Compact now' })
-      expect(button).toHaveAttribute('aria-disabled', 'true')
-      expect(button).toHaveAttribute('aria-description', 'Nothing to summarise yet')
+      fireEvent.change(await box(), { target: { value: '/' } })
+
+      const row = await screen.findByRole('option', { name: /compact/ })
+      expect(row).toHaveAttribute('aria-disabled', 'true')
+      expect(row).toHaveTextContent('Nothing to summarise yet')
     })
   })
 

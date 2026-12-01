@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { ArrowDown } from 'lucide-react'
 import {
+  useCompactChatMutation,
   useGetChatQuery,
   useResumeRunMutation,
   useRewindChatMutation,
@@ -23,6 +24,7 @@ import { PixelBackdrop } from '@app/ui/PixelBackdrop'
 import { AnswerOptions } from './AnswerOptions'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
+import { compactReason, compactState } from './compactState'
 import { ContextPopover } from './ContextPopover'
 import { withLive } from './contextRows'
 import { useAnnouncer } from './useAnnouncer'
@@ -98,6 +100,7 @@ function ChatView(): React.JSX.Element {
   const [startRun] = useStartRunMutation()
   const [stopRun] = useStopRunMutation()
   const [resumeRun] = useResumeRunMutation()
+  const [compactChat] = useCompactChatMutation()
   const [rewindChat] = useRewindChatMutation()
   const composer = useRef<ComposerHandle>(null)
   const { storage } = usePlatform()
@@ -155,6 +158,13 @@ function ChatView(): React.JSX.Element {
       console.error('Could not send the edited message', error)
       throw error
     }
+  }
+
+  function compact(): void {
+    if (chatId === undefined) return
+    compactChat({ id: chatId })
+      .unwrap()
+      .catch((error: unknown) => console.error('Could not compact the chat', error))
   }
 
   async function rewind(runId: string): Promise<void> {
@@ -247,6 +257,18 @@ function ChatView(): React.JSX.Element {
               answering={answering}
               onSend={send}
               onStop={stop}
+              commands={
+                chatId !== undefined && view !== null
+                  ? [
+                      {
+                        name: 'compact',
+                        description: 'Summarise earlier messages to free context',
+                        disabled: compactReason(compactState(view)),
+                        run: compact
+                      }
+                    ]
+                  : undefined
+              }
               footer={
                 <div className="flex items-center justify-end gap-1 px-1.5">
                   <ModelButton
