@@ -243,7 +243,7 @@
             ]
           },
           "branchedFrom": {
-            "description": "getChat and updateChat only: the chat this one was branched from",
+            "description": "the chat this one was branched from",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BranchedFrom"

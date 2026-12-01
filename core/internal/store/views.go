@@ -19,7 +19,7 @@ type ChatRow struct {
 	ActiveRun, ActiveState                 string
 	LastSeq                                int64
 	Options                                event.ChatOptions
-	// Only Chat fills these two.
+	// Every chat read fills these two.
 	BranchedFrom      string  // the source chat's id; "" = not a branch
 	BranchedFromTitle *string // the source's title; nil when it was deleted or this is not a branch
 }
@@ -47,7 +47,8 @@ type MessageRow struct {
 type RequestRef struct{ RunID, ChatID string }
 
 const chatColumns = `id, title, title_source, model, profile, created_at, updated_at, COALESCE(active_run, ''),
-	COALESCE(active_state, ''), last_seq, options`
+	COALESCE(active_state, ''), last_seq, options, COALESCE(branched_from, ''),
+	(SELECT title FROM chats AS src WHERE src.id = chats.branched_from)`
 
 const runColumns = `id, chat_id, profile, model, state, origin, action, first_seq, last_seq, created_at,
 	COALESCE(finished_at, 0), COALESCE(error_code, ''), COALESCE(error_message, '')`
@@ -57,8 +58,12 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanChat(r rowScanner) (ChatRow, error) {
 	var c ChatRow
 	var options string
+	var from sql.NullString
 	err := r.Scan(&c.ID, &c.Title, &c.TitleSource, &c.Model, &c.Profile, &c.CreatedAt, &c.UpdatedAt, &c.ActiveRun,
-		&c.ActiveState, &c.LastSeq, &options)
+		&c.ActiveState, &c.LastSeq, &options, &c.BranchedFrom, &from)
+	if from.Valid {
+		c.BranchedFromTitle = &from.String
+	}
 	// '' is a chat that never had options; a column that does not decode must not fail a read.
 	c.Options = event.DefaultChatOptions()
 	if options != "" {
@@ -69,14 +74,6 @@ func scanChat(r rowScanner) (ChatRow, error) {
 	}
 	return c, err
 }
-
-// extraColumns scans the columns a query selects after a scan function's own into extra.
-type extraColumns struct {
-	r     rowScanner
-	extra []any
-}
-
-func (e extraColumns) Scan(dest ...any) error { return e.r.Scan(append(dest, e.extra...)...) }
 
 func scanRun(r rowScanner) (RunRow, error) {
 	var x RunRow
@@ -263,19 +260,8 @@ func (s *Store) SearchChats(ctx context.Context, q string) (hits []ChatHit, seq 
 func (s *Store) Chat(ctx context.Context, id string) (ChatRow, int64, error) {
 	var c ChatRow
 	seq, err := s.readAtHead(ctx, func(tx *sql.Tx) (err error) {
-		var from string
-		var title sql.NullString
-		row := tx.QueryRowContext(ctx, `SELECT `+chatColumns+`, COALESCE(branched_from, ''),
-			(SELECT title FROM chats AS src WHERE src.id = chats.branched_from) FROM chats WHERE id = ?`, id)
-		c, err = scanChat(extraColumns{row, []any{&from, &title}})
-		if err != nil {
-			return notFound(err)
-		}
-		c.BranchedFrom = from
-		if title.Valid {
-			c.BranchedFromTitle = &title.String
-		}
-		return nil
+		c, err = scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chats WHERE id = ?`, id))
+		return notFound(err)
 	})
 	return c, seq, err
 }

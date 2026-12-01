@@ -513,7 +513,7 @@ export type SnippetPart = {
 }
 export type ChatItem = {
   activeRun?: ActiveRun | null
-  /** getChat and updateChat only: the chat this one was branched from */
+  /** the chat this one was branched from */
   branchedFrom?: BranchedFrom | null
   id: string
   model: string
