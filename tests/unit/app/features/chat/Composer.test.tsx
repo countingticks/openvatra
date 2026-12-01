@@ -229,7 +229,14 @@ describe('Composer slash commands', () => {
     const run = vi.fn()
     const runOff = vi.fn()
     const commands: SlashCommand[] = [
-      { name: 'compact', description: 'Summarise earlier messages', disabled: null, run },
+      {
+        name: 'compact',
+        description: 'Summarise earlier messages',
+        hint: '[focus]',
+        disabled: null,
+        checkArgs: (args) => (args.includes('!') ? 'No shouting' : null),
+        run
+      },
       { name: 'clear', description: 'Clear it', disabled: 'Nothing to clear', run: runOff }
     ]
     const { platform } = renderWithStore(
@@ -283,8 +290,43 @@ describe('Composer slash commands', () => {
     fireEvent.keyDown(box(), { key: 'Enter' })
 
     expect(run).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledWith('')
     expect(box()).toHaveValue('')
     expect(storage.get('chat.draft:c1')).toBeUndefined()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('shows the hint and runs with the trimmed arguments for "/compact dates"', () => {
+    const { onSend, run } = showCommands()
+
+    type('/compact  dates ')
+
+    expect(options()).toHaveLength(1)
+    expect(options()[0]).toHaveTextContent('/compact[focus]')
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(run).toHaveBeenCalledExactlyOnceWith('dates')
+    expect(box()).toHaveValue('')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('shows no hint while only the name is typed', () => {
+    showCommands()
+
+    type('/compact')
+
+    expect(options()[0]).not.toHaveTextContent('[focus]')
+  })
+
+  it('dims a row whose arguments checkArgs refuses, and Enter does not run it', () => {
+    const { onSend, run } = showCommands()
+    type('/compact now!')
+
+    expect(options()[0]).toHaveAttribute('aria-disabled', 'true')
+    expect(options()[0]).toHaveTextContent('No shouting')
+    fireEvent.keyDown(box(), { key: 'Enter' })
+
+    expect(run).not.toHaveBeenCalled()
+    expect(box()).toHaveValue('/compact now!')
     expect(onSend).not.toHaveBeenCalled()
   })
 

@@ -384,8 +384,11 @@ function ChatView(): React.JSX.Element {
                       {
                         name: 'compact',
                         description: compactDescription(compactState(view)),
+                        hint: '[focus]',
                         disabled: compactReason(compactState(view)),
-                        run: () => compact('')
+                        checkArgs: (args) =>
+                          Array.from(args.trim()).length > 1000 ? 'Focus is too long' : null,
+                        run: (args) => compact(args)
                       }
                     ]
                   : undefined

@@ -4,7 +4,7 @@ import { usePlatform } from '@app/platform/usePlatform'
 import type { Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
 import { SlashMenu } from './SlashMenu'
-import { matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
+import { commandReason, matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
 import { Hint } from '@app/ui/Hint'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
 
@@ -95,7 +95,7 @@ export function Composer({
   const query = slashQuery(text)
   const matches = query === null ? [] : matchCommands(commands, query)
   const menuOpen = matches.length > 0 && closedFor !== text
-  const active = picked.query === (query ?? '') ? picked.index : 0
+  const active = picked.query === (query?.name ?? '') ? picked.index : 0
 
   /** Moves the send cycle of `forKey`'s chat; an event for a chat no longer shown starts from idle there too. */
   const fire = (forKey: string, event: ComposerEvent): ComposerState => {
@@ -194,8 +194,9 @@ export function Composer({
   }
 
   function runCommand(command: SlashCommand): void {
-    if (command.disabled !== null) return
-    command.run()
+    const args = query?.args ?? null
+    if (commandReason(command, args) !== null) return
+    command.run(args?.trim() ?? '')
     change('')
   }
 
@@ -205,7 +206,7 @@ export function Composer({
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
-        setPicked({ query: query ?? '', index: (active + step + matches.length) % matches.length })
+        setPicked({ query: query?.name ?? '', index: (active + step + matches.length) % matches.length })
         return
       }
       if (event.key === 'Enter' && !event.shiftKey) {
@@ -231,7 +232,15 @@ export function Composer({
   const sending = shown.status === 'sending'
   return (
     <div className="relative flex flex-col gap-2">
-      {menuOpen && <SlashMenu id={menuId} commands={matches} active={active} onPick={runCommand} />}
+      {menuOpen && (
+        <SlashMenu
+          id={menuId}
+          commands={matches}
+          active={active}
+          args={query?.args ?? null}
+          onPick={runCommand}
+        />
+      )}
       <div className="flex flex-col gap-1.5 rounded-[18px] border bg-popover p-2 shadow-[0_1px_2px_rgba(24,24,27,0.06)]">
         {quotes.length > 0 && (
           <div className="flex max-h-[148px] flex-col gap-1 overflow-y-auto">
