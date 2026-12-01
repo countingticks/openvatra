@@ -258,7 +258,8 @@ func (e *Engine) Compact(ctx context.Context, chatID string) (Ref, error) {
 	}
 	runID := store.NewID()
 	events, err := e.c.Log.Append(ctx, "run:"+runID, event.RunQueued{ChatID: chatID, Profile: chat.Profile,
-		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID})
+		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID},
+		event.CompactRequested{ChatID: chatID})
 	if err != nil {
 		return Ref{}, err
 	}
@@ -695,7 +696,13 @@ func (e *Engine) settle(w *worker, st *State, p profile.Profile) bool {
 		e.removeLocked(w)
 		return true
 	case Finish:
-		e.writeEnd(next, event.RunFinished{ChatID: next.ChatID, State: string(Done)}, nil)
+		// A failed compact request with nothing behind it fails the run; anything that landed since was answered
+		// first, because catchUp above made Next AskModel instead (decision 105).
+		fin := event.RunFinished{ChatID: next.ChatID, State: string(Done)}
+		if next.Failure != nil {
+			fin.State, fin.Error = string(Failed), next.Failure
+		}
+		e.writeEnd(next, fin, nil)
 		e.removeLocked(w)
 		return true
 	}
@@ -774,8 +781,9 @@ func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepare
 	return st, prepared{lease: lease, model: model, contextSize: contextSize, in: in, win: budget.NewWindow(contextSize)}, stepOutcome{}
 }
 
-// summarise is a compact-only run's step: it summarises everything before the last two turns under a lease. An
-// input sent meanwhile is not summarised; the loop answers it next, with the summary in place.
+// summarise serves the compact request at the head of the inbox under a lease: it summarises everything before the
+// last two turns as they stood when the request came. A failure, or nothing to summarise, ends the request, not the
+// run: the loop goes on to what follows, and settle decides whether a failure fails the run (decision 49).
 func (e *Engine) summarise(w *worker, st State, p profile.Profile) (State, stepOutcome) {
 	st, prep, out := e.prepare(w, st, p)
 	if out.end {
@@ -783,32 +791,37 @@ func (e *Engine) summarise(w *worker, st State, p profile.Profile) (State, stepO
 	}
 	defer prep.lease.Release()
 
+	h := st.Inbox[0]
 	in := prep.in
-	// Inputs sent while compacting are neither summarised nor turns for the cut (decision 38). The chat is busy with
-	// this run, so every message after its run.queued is one of them.
-	row, _, err := e.c.Views.Run(w.ctx, st.ID)
-	if err != nil {
-		return st, stepOutcome{end: true, err: w.ctxErr(err)}
-	}
+	// Inputs received after the request are neither summarised nor turns for the cut; answers to earlier inputs are,
+	// even when written after it (decision 38, generalised). Conversation puts each answer after its own input.
 	for i, m := range in.Messages {
-		if m.Seq > row.FirstSeq {
+		if m.Role == "user" && m.Seq > h.Seq {
 			in.Messages = in.Messages[:i]
 			break
 		}
 	}
+	var ending event.Payload
 	cut, ok := budget.NowCut(in.Messages)
-	if !ok { // the chat changed under a resumed run
-		e.log.Info("run had nothing to compact", "run", st.ID, "chat", st.ChatID)
-		st.Compacted = true
-		return st, stepOutcome{}
-	}
-	before := budget.Assemble(in, prep.win)
-	if _, err := e.compact(w, prep.lease, st, in, budget.Plan{CutAt: cut, Tokens: before.Tokens}, prep.win); err != nil {
-		if w.ctx.Err() != nil {
-			return st, stepOutcome{end: true}
+	if ok {
+		before := budget.Assemble(in, prep.win)
+		_, err := e.compact(w, prep.lease, st, in, budget.Plan{CutAt: cut, Tokens: before.Tokens}, prep.win, &h)
+		if err != nil {
+			if w.ctx.Err() != nil {
+				return st, stepOutcome{end: true}
+			}
+			e.log.Warn("run compaction failed", "run", st.ID, "chat", st.ChatID, "err", err)
+			ending = event.CompactionFailed{ChatID: st.ChatID, RequestSeq: h.Seq,
+				Error: *failure(fmt.Errorf("%w: %w", errSummaryFailed, err))}
 		}
-		e.log.Warn("run compaction failed", "run", st.ID, "chat", st.ChatID, "err", err)
-		return st, stepOutcome{end: true, err: fmt.Errorf("%w: %w", errSummaryFailed, err)}
+	} else { // the chat changed under a resumed run, or the request came before enough turns
+		e.log.Info("run had nothing to compact", "run", st.ID, "chat", st.ChatID)
+		ending = event.CompactionSkipped{ChatID: st.ChatID, RequestSeq: h.Seq}
+	}
+	if ending != nil {
+		if _, err := e.c.Log.Append(w.ctx, "run:"+st.ID, ending); err != nil {
+			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		}
 	}
 	next, err := e.catchUp(w.ctx, st, st.ID)
 	if err != nil {
@@ -848,7 +861,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 			if compacted { // Assemble keeps the compacted part whole, so this is a bug, not a long chat
 				return st, stepOutcome{end: true, err: errContextExceeded}
 			}
-			if in, err = e.compact(w, lease, st, in, plan, win); err != nil {
+			if in, err = e.compact(w, lease, st, in, plan, win, nil); err != nil {
 				if w.ctx.Err() != nil {
 					return st, stepOutcome{end: true}
 				}
@@ -1088,9 +1101,15 @@ const perMessageTokens = 8
 
 // compact summarises the messages before plan.CutAt, oldest piece first, each piece's summary carried into the next,
 // and records the result as compaction.completed. It streams nothing: the summary is not an answer. It returns the
-// input with the new summary and only the kept messages; on any error nothing is written.
+// input with the new summary and only the kept messages; on any error nothing is written. req is the compact
+// request it serves, nil for an automatic compaction.
 func (e *Engine) compact(w *worker, lease sched.Lease, st State, in budget.Input, plan budget.Plan,
-	win budget.Window) (budget.Input, error) {
+	win budget.Window, req *InboxItem) (budget.Input, error) {
+	var requestSeq int64
+	focus := ""
+	if req != nil {
+		requestSeq, focus = req.Seq, req.Focus
+	}
 	p, ok := e.c.Profiles.Get(compactionProfile)
 	if !ok {
 		return in, fmt.Errorf("no %q profile", compactionProfile)
@@ -1112,7 +1131,7 @@ func (e *Engine) compact(w *worker, lease sched.Lease, st State, in budget.Input
 		summary = in.Summary.Text
 	}
 	for i, piece := range pieces {
-		res, err := e.c.Chat.Complete(lease.Context(), budget.CompactRequest(st.Model, system, summary, "", piece, win),
+		res, err := e.c.Chat.Complete(lease.Context(), budget.CompactRequest(st.Model, system, summary, focus, piece, win),
 			func(provider.Delta) {})
 		if err != nil {
 			return in, fmt.Errorf("piece %d: %w", i+1, err)
@@ -1140,6 +1159,7 @@ func (e *Engine) compact(w *worker, lease sched.Lease, st State, in budget.Input
 	after := budget.Assemble(out, win).Tokens
 	events, err := e.c.Log.Append(w.ctx, "run:"+st.ID, event.CompactionCompleted{
 		ChatID: st.ChatID, Summary: summary, FirstKeptSeq: plan.CutAt, TokensBefore: plan.Tokens, TokensAfter: after,
+		RequestSeq: requestSeq, Focus: focus,
 	})
 	if err != nil {
 		return in, err

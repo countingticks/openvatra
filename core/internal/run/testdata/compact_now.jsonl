@@ -21,6 +21,7 @@
 {"type":"message.completed","stream":"run:run4","data":{"chatId":"chat1","model":"m1","partial":false,"parts":[{"kind":"text","text":"a4"}],"stats":{"answerTokens":1,"contextSize":8192,"durationMs":0,"exact":false,"firstTokenMs":0,"promptTokens":100,"reasoningMs":0,"tokensPerSecond":0}}}
 {"type":"run.finished","stream":"run:run4","data":{"chatId":"chat1","state":"done"}}
 {"type":"run.queued","stream":"run:run5","data":{"action":"compact","chatId":"chat1","model":"m1","origin":"user","profile":"chat","requestId":"compact:run5"}}
+{"type":"compact.requested","stream":"run:run5","data":{"chatId":"chat1"}}
 {"type":"run.started","stream":"run:run5","data":{"chatId":"chat1"}}
-{"type":"compaction.completed","stream":"run:run5","data":{"chatId":"chat1","firstKeptSeq":14,"summary":"SUMMARY","tokensAfter":87,"tokensBefore":109}}
+{"type":"compaction.completed","stream":"run:run5","data":{"chatId":"chat1","firstKeptSeq":14,"requestSeq":24,"summary":"SUMMARY","tokensAfter":87,"tokensBefore":109}}
 {"type":"run.finished","stream":"run:run5","data":{"chatId":"chat1","state":"done"}}
