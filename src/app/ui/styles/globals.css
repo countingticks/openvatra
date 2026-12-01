@@ -30,6 +30,8 @@
   --secondary-foreground: oklch(0.21 0.006 285.9); /* #18181B */
   --muted: oklch(0.967 0.001 286.4); /* #F4F4F5 */
   --bubble: oklch(0.967 0.001 286.4); /* #F4F4F5, the user's messages in a chat */
+  --find: oklch(0.92 0.12 95); /* find in chat: every match */
+  --find-current: oklch(0.8 0.16 70); /* find in chat: the current match */
   --muted-foreground: oklch(0.442 0.015 285.8); /* #52525B */
   --accent: oklch(0.92 0.004 286.3); /* #E4E4E7 */
   --accent-foreground: oklch(0.21 0.006 285.9); /* #18181B */
@@ -80,6 +82,8 @@
   --secondary-foreground: oklch(0.985 0 0); /* #FAFAFA */
   --muted: oklch(0.274 0.005 286); /* #27272A */
   --bubble: oklch(0.241 0.008 285.8); /* #1F1F23 */
+  --find: oklch(0.45 0.09 95);
+  --find-current: oklch(0.62 0.15 70);
   --muted-foreground: oklch(0.712 0.013 286.1); /* #A1A1AA */
   --accent: oklch(0.274 0.005 286); /* #27272A */
   --accent-foreground: oklch(0.985 0 0); /* #FAFAFA */
@@ -294,4 +298,12 @@
 }
 :root .katex-display > .katex {
   white-space: normal;
+}
+
+::highlight(find) {
+  background-color: var(--find);
+}
+
+::highlight(find-current) {
+  background-color: var(--find-current);
 }
