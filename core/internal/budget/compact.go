@@ -68,6 +68,23 @@ func Pieces(msgs []Message, w Window, systemTokens int) [][]Message {
 	return pieces
 }
 
+// NowCut is the seq of the first message kept when Compact now summarises everything before the last two turns; ok
+// is false when fewer than two turns would be summarised.
+func NowCut(msgs []Message) (cutAt int64, ok bool) {
+	// A turn starts at each sent user message; leading messages before the first belong to the first turn, so they
+	// add no turn of their own.
+	var starts []int64
+	for _, m := range msgs {
+		if m.Role == "user" && !m.Retracted {
+			starts = append(starts, m.Seq)
+		}
+	}
+	if len(starts) < 4 {
+		return 0, false
+	}
+	return starts[len(starts)-2], true
+}
+
 // CompactRequest is one compaction call: the previous summary ("" = none) and one piece.
 func CompactRequest(model, system, prev string, piece []Message, w Window) provider.Request {
 	if prev == "" {
