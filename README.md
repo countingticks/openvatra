@@ -18,10 +18,7 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/screenshots/chat-dark.png" />
-    <img src=".github/assets/screenshots/chat-light.png" alt="The OpenVatra Chat tab answering with a local model" width="900" />
-  </picture>
+  <img src=".github/assets/screenshots/chat.png" alt="The OpenVatra Chat tab" width="900" />
 </p>
 
 ## Overview
@@ -46,10 +43,6 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 
 ### Chat
 
-<p align="center">
-  <img src=".github/assets/screenshots/context.png" alt="The context popover showing where a chat's tokens go" width="600" />
-</p>
-
 - Streaming answers with visible reasoning, Markdown, code blocks and KaTeX math
 - Rewind, edit, regenerate or retry any turn
 - Quote parts of earlier messages and reply to each quote
@@ -60,8 +53,6 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 
 ### Models
 
-<img src=".github/assets/screenshots/models.png" alt="Settings, Get more models: Hugging Face results with a fit line for this PC" width="900" />
-
 - Search Hugging Face for GGUF models, with suggestions that fit this PC
 - Each quant shows how well it fits this PC before you download it
 - Resumable downloads that survive restarts
@@ -70,8 +61,6 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 - A live GPU memory bar and the memory each loaded model uses
 
 ### Desktop app
-
-<img src=".github/assets/screenshots/palette.png" alt="The Ctrl+K command palette" width="900" />
 
 - Command palette (Ctrl+K) for chats, actions, models and settings
 - Custom title bar, collapsible sidebar and keyboard shortcuts throughout
