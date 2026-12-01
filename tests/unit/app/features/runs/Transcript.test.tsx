@@ -96,6 +96,7 @@ function show(
     onEdit?: Mock<(runId: string, text: string, quotes: Quote[]) => Promise<void>>
     onRewind?: Mock<(runId: string) => Promise<void>>
     scroller?: React.RefObject<HTMLElement | null>
+    header?: React.ReactNode
   } = {}
 ): Shown {
   const onContinue = vi.fn<(runId: string) => void>()
@@ -117,6 +118,7 @@ function show(
       onEdit={onEdit}
       onRewind={onRewind}
       onBranch={onBranch}
+      header={options.header}
       scroller={options.scroller}
     />
   )
@@ -879,6 +881,20 @@ describe('Transcript of a long chat', () => {
     fireEvent.click(within(bubble).getByRole('button', { name: 'Edit message' }))
 
     expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue('Question 4')
+  })
+
+  it('shows the header only once the first entry is reached', () => {
+    show(long, { header: <p>Branched from Original</p> })
+    expect(screen.queryByText('Branched from Original')).toBeNull()
+
+    nearTop()
+    expect(screen.queryByText('Branched from Original')).toBeNull()
+    nearTop()
+
+    const header = screen.getByText('Branched from Original')
+    expect(header.compareDocumentPosition(screen.getByText('Question 1'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
   })
 
   it('renders everything where nothing could load more', () => {

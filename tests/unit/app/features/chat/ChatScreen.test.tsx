@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { Provider } from 'react-redux'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  BranchedFrom,
   ChatBody,
   Event,
   MessageStats,
@@ -94,9 +95,16 @@ const transcript = (overrides: Partial<Transcript> = {}): Transcript => ({
   ...overrides
 })
 
-const chatBody = (title = 'Quantization formats'): ChatBody => ({
+const chatBody = (title = 'Quantization formats', branchedFrom?: BranchedFrom | null): ChatBody => ({
   seq: 0,
-  chat: { id: 'c1', title, titleSource: 'auto', model: 'tiny', updatedAt: 0 }
+  chat: {
+    id: 'c1',
+    title,
+    titleSource: 'auto',
+    model: 'tiny',
+    updatedAt: 0,
+    ...(branchedFrom !== undefined ? { branchedFrom } : {})
+  }
 })
 
 const event = (type: string, seq: number | undefined, data: object, stream = 'run:r1'): Event =>
@@ -832,6 +840,40 @@ describe('ChatScreen', () => {
         body: undefined
       })
     )
+  })
+
+  describe('a branched chat', () => {
+    const open = (branchedFrom?: BranchedFrom): Options['open'] => ({
+      transcript: transcript({ seq: 2, items: [input(1, 'hi'), answer(2, 'hello')], runs: [run()] }),
+      chat: chatBody('Quantization formats', branchedFrom)
+    })
+
+    it('says where it came from and opens the source', async () => {
+      const { store } = show({ open: open({ chatId: 'c0', title: 'Original' }) })
+
+      const link = await within(await screen.findByRole('log', { name: 'Conversation' })).findByRole(
+        'button',
+        { name: 'Original' }
+      )
+      expect(conversation()).toHaveTextContent('Branched from')
+      fireEvent.click(link)
+
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c0' })
+    })
+
+    it('says so when the source is deleted', async () => {
+      show({ open: open({ chatId: 'c0', title: null }) })
+
+      expect(await within(conversation()).findByText('Branched from a deleted chat')).toBeInTheDocument()
+      expect(within(conversation()).queryByRole('button', { name: /deleted/ })).toBeNull()
+    })
+
+    it('shows nothing for a chat that is not a branch', async () => {
+      show({ open: open() })
+
+      await within(conversation()).findByText('hello')
+      expect(within(conversation()).queryByText(/Branched from/)).toBeNull()
+    })
   })
 
   describe('redoing the last turn', () => {

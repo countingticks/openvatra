@@ -23,6 +23,7 @@ import { Hint } from '@app/ui/Hint'
 import { OverlayScroll } from '@app/ui/OverlayScroll'
 import { PixelBackdrop } from '@app/ui/PixelBackdrop'
 import { AnswerOptions } from './AnswerOptions'
+import { BranchedFrom } from './BranchedFrom'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
 import { compactReason, compactState } from './compactState'
@@ -254,6 +255,9 @@ function ChatView(): React.JSX.Element {
                 onEdit={edit}
                 onRewind={rewind}
                 onBranch={(seq) => void branch(seq)}
+                header={
+                  chat?.chat.branchedFrom ? <BranchedFrom source={chat.chat.branchedFrom} /> : undefined
+                }
               />
             )}
           </div>

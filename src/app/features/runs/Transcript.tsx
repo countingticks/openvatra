@@ -39,6 +39,8 @@ interface TranscriptProps {
   onRewind(runId: string): Promise<void>
   /** Makes a new chat with the conversation up to this answer and opens it. */
   onBranch(seq: number): void
+  /** The transcript's first row, shown once the window reaches the first entry. */
+  header?: React.ReactNode
   /** The element the transcript scrolls in: earlier entries mount as it nears the top, keeping the reader's place. */
   scroller?: React.RefObject<HTMLElement | null>
 }
@@ -63,6 +65,7 @@ export function Transcript({
   onEdit,
   onRewind,
   onBranch,
+  header,
   scroller
 }: TranscriptProps): React.JSX.Element {
   const [editing, setEditing] = useState<string | null>(null)
@@ -211,6 +214,7 @@ export function Transcript({
     <>
       {start > 0 && <div ref={sentinel} aria-hidden />}
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
+        {start === 0 && header}
         {view.entries.slice(start).map((entry) => (
           // Off-screen turns skip layout and paint: the sidebar's slide and window resizes change the column's
           // width every frame, which would otherwise re-wrap and repaint the whole chat. `auto` keeps each turn's
