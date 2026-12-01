@@ -1,5 +1,6 @@
 import { ResumeDownloadsDialog, useModelSettingsReady } from '@app/features/models'
 import { SettingsDialog } from '@app/features/settings'
+import { CommandPalette } from './CommandPalette'
 import { ErrorBoundary } from './ErrorBoundary'
 
 /** The dialogs that open over any tab. */
@@ -10,6 +11,7 @@ export function DialogHost(): React.JSX.Element {
     <ErrorBoundary>
       <SettingsDialog />
       <ResumeDownloadsDialog />
+      <CommandPalette />
     </ErrorBoundary>
   )
 }
