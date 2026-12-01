@@ -676,6 +676,70 @@ describe('ChatScreen', () => {
     expect(screen.queryByRole('button', { name: /^Context:/ })).not.toBeInTheDocument()
   })
 
+  describe('Compact now', () => {
+    const turns = (n: number): Transcript =>
+      transcript({
+        seq: 2 * n,
+        items: Array.from({ length: n }, (_, i) => [
+          input(2 * i + 1, `q${i}`),
+          answer(2 * i + 2, `a${i}`)
+        ]).flat(),
+        runs: [run({ state: 'done' })],
+        context: {
+          used: 3000,
+          size: 32768,
+          parts: { system: 0, messages: 0, messageCount: 0, search: 0, files: 0 }
+        }
+      })
+    const openContext = async (): Promise<HTMLElement> => {
+      fireEvent.click(await screen.findByRole('button', { name: /^Context: / }))
+      return screen.findByRole('dialog', { name: 'Context usage' })
+    }
+
+    it('posts the compact request, and shows "Summarising…" once its run is queued', async () => {
+      const { coreHttp, push } = show({ open: { transcript: turns(4) } })
+      coreHttp.respond('POST', '/api/chats/c1/compact', () => ({
+        status: 202,
+        body: { runId: 'r9', time: 0, chatId: 'c1', seq: 9 }
+      }))
+      const dialog = await openContext()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Compact now' }))
+      await waitFor(() =>
+        expect(coreWrites(coreHttp).filter((write) => write.path === '/api/chats/c1/compact')).toHaveLength(1)
+      )
+
+      await push(
+        event(
+          'run.queued',
+          9,
+          {
+            chatId: 'c1',
+            model: 'tiny',
+            origin: 'user',
+            profile: 'chat',
+            requestId: 'compact:r9',
+            action: 'compact'
+          },
+          'run:r9'
+        )
+      )
+      expect(await screen.findByRole('button', { name: 'Summarising…' })).toHaveAttribute(
+        'aria-disabled',
+        'true'
+      )
+    })
+
+    it('is disabled with a reason in a chat of three turns', async () => {
+      show({ open: { transcript: turns(3) } })
+      const dialog = await openContext()
+
+      const button = within(dialog).getByRole('button', { name: 'Compact now' })
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).toHaveAttribute('aria-description', 'Nothing to summarise yet')
+    })
+  })
+
   it('closes the model popover when the context popover opens, and the other way round', async () => {
     show({
       open: {
