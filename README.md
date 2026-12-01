@@ -46,7 +46,9 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 
 ### Chat
 
-<img src=".github/assets/screenshots/context.png" alt="The context popover showing where a chat's tokens go" width="420" align="right" />
+<p align="center">
+  <img src=".github/assets/screenshots/context.png" alt="The context popover showing where a chat's tokens go" width="600" />
+</p>
 
 - Streaming answers with visible reasoning, Markdown, code blocks and KaTeX math
 - Rewind, edit, regenerate or retry any turn
@@ -55,8 +57,6 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 - A context meter that shows where the tokens go, with automatic and manual compaction (`/compact`)
 - Per-chat answer options and global instructions
 - Search across chats, find within a chat (Ctrl+F), rename and export
-
-<br clear="right" />
 
 ### Models
 
@@ -85,18 +85,19 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 ## Architecture
 
 ```mermaid
-flowchart LR
-  subgraph App["OpenVatra (Electron)"]
-    UI["UI<br/>React · Redux Toolkit<br/>sandboxed renderer"]
-    Main["Main process<br/>windows · tray · settings"]
+flowchart TB
+  subgraph App["Desktop app · Electron"]
+    direction LR
+    UI["React UI<br/>sandboxed renderer"]
+    Main["Main process"]
+    UI -- "typed IPC" --> Main
   end
-  Core["core.exe (Go)<br/>runs · chats · model management<br/>SQLite"]
-  Llama["llama-server<br/>(llama.cpp)"]
+  Core["core.exe · Go<br/>runs, chats, models, SQLite"]
+  Llama["llama-server<br/>llama.cpp"]
   HF[("Hugging Face")]
 
-  UI -- "HTTP + SSE on 127.0.0.1<br/>per-run token" --> Core
-  UI -- "typed IPC" --> Main
-  Main -- "starts, watches" --> Core
+  UI -- "HTTP + SSE · 127.0.0.1 · token" --> Core
+  Main -- "starts and watches" --> Core
   Core -- "OpenAI-compatible API" --> Llama
   Core -. "model downloads" .-> HF
 ```
