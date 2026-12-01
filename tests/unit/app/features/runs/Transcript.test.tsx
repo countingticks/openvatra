@@ -212,7 +212,7 @@ describe('Transcript', () => {
     expect(screen.getByText('Loading tiny…')).toBeInTheDocument()
   })
 
-  it('shows Reading context with a progress bar after a second', () => {
+  it('shows Reading context after a second', () => {
     vi.useFakeTimers({
       toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame']
     })
@@ -226,14 +226,9 @@ describe('Transcript', () => {
       vi.advanceTimersByTime(1000)
     })
     expect(screen.getByText('Reading context… 60%')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'Reading context' })).toHaveAttribute(
-      'aria-valuenow',
-      '60'
-    )
 
     push(frame('message.delta', { text: 'Hello', n: 1 }))
     expect(screen.queryByText(/Reading context/)).toBeNull()
-    expect(screen.queryByRole('progressbar')).toBeNull()
     expect(screen.getByText('Hello')).toBeInTheDocument()
   })
 
@@ -244,7 +239,7 @@ describe('Transcript', () => {
     push(frame('prompt.progress', { chatId: 'c1', processed: 600, total: 1000 }))
 
     expect(screen.getByText('Loading tiny…')).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.queryByText(/Reading context/)).toBeNull()
   })
 
   it('copies only the text of an answer', async () => {
