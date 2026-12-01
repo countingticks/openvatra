@@ -1038,6 +1038,10 @@ export type MessageCompletedEvent = {
 export type CompactionCompleted = {
   chatId: string
   firstKeptSeq: number
+  /** the request's focus; absent = none */
+  focus?: string
+  /** the compact.requested it ends; absent = an automatic compaction */
+  requestSeq?: number
   summary: string
   tokensAfter: number
   tokensBefore: number
@@ -1049,6 +1053,49 @@ export type CompactionCompletedEvent = {
   stream: string
   time: number
   type: 'compaction.completed'
+  v: number
+}
+export type CompactRequested = {
+  chatId: string
+  /** what the summary should focus on, at most 1,000 characters once trimmed */
+  focus?: string
+}
+export type CompactRequestedEvent = {
+  data: CompactRequested
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'compact.requested'
+  v: number
+}
+export type CompactionFailed = {
+  chatId: string
+  error: RunError
+  /** the compact.requested it ends */
+  requestSeq: number
+}
+export type CompactionFailedEvent = {
+  data: CompactionFailed
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'compaction.failed'
+  v: number
+}
+export type CompactionSkipped = {
+  chatId: string
+  /** the compact.requested it ends */
+  requestSeq: number
+}
+export type CompactionSkippedEvent = {
+  data: CompactionSkipped
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'compaction.skipped'
   v: number
 }
 export type SchedWaiting = {
@@ -1091,6 +1138,9 @@ export type Event =
   | MessagePartialEvent
   | MessageCompletedEvent
   | CompactionCompletedEvent
+  | CompactRequestedEvent
+  | CompactionFailedEvent
+  | CompactionSkippedEvent
   | SchedStateEvent
 export type Gpu = {
   freeBytes: number

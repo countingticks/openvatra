@@ -266,10 +266,43 @@ type CompactionCompleted struct {
 	FirstKeptSeq int64  `json:"firstKeptSeq"`
 	TokensBefore int    `json:"tokensBefore"`
 	TokensAfter  int    `json:"tokensAfter"`
+	RequestSeq   int64  `json:"requestSeq,omitempty" doc:"the compact.requested it ends; absent = an automatic compaction"`
+	Focus        string `json:"focus,omitempty" doc:"the request's focus; absent = none"`
 }
 
 func (CompactionCompleted) EventType() Type {
 	return Type{Name: "compaction.completed", V: 1, Class: Durable}
+}
+
+// CompactRequested asks the run to summarise the chat's earlier messages once the inputs before it are answered.
+type CompactRequested struct {
+	ChatID string `json:"chatId"`
+	Focus  string `json:"focus,omitempty" doc:"what the summary should focus on, at most 1,000 characters once trimmed"` // "" = none
+}
+
+func (CompactRequested) EventType() Type {
+	return Type{Name: "compact.requested", V: 1, Class: Durable}
+}
+
+// CompactionFailed is a compact request whose summary could not be written.
+type CompactionFailed struct {
+	ChatID     string   `json:"chatId"`
+	RequestSeq int64    `json:"requestSeq" doc:"the compact.requested it ends"`
+	Error      RunError `json:"error"`
+}
+
+func (CompactionFailed) EventType() Type {
+	return Type{Name: "compaction.failed", V: 1, Class: Durable}
+}
+
+// CompactionSkipped is a compact request that found nothing to summarise.
+type CompactionSkipped struct {
+	ChatID     string `json:"chatId"`
+	RequestSeq int64  `json:"requestSeq" doc:"the compact.requested it ends"`
+}
+
+func (CompactionSkipped) EventType() Type {
+	return Type{Name: "compaction.skipped", V: 1, Class: Durable}
 }
 
 // SchedWaiting is a run waiting for the lease and why.
@@ -292,5 +325,6 @@ var Types = []Payload{
 	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, ChatBranched{}, TurnRetracted{}, ChatDeleted{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
+	CompactRequested{}, CompactionFailed{}, CompactionSkipped{},
 	SchedState{},
 }
