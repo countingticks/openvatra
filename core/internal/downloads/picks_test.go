@@ -91,6 +91,21 @@ func (f *pickFixture) rows(t *testing.T) []store.HFPick {
 	return rows
 }
 
+func (f *pickFixture) waitNoRows(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rows := f.rows(t)
+		if len(rows) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("rows = %+v", rows)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func testPick() store.HFPick {
 	p := store.HFPick{ID: "hf:o/r:Q4_K_M", Repo: "o/r", Revision: pickRev, Quant: "Q4_K_M"}
 	for _, path := range pickOrder {
@@ -229,9 +244,8 @@ func TestPickCancelDeletesItsFilesFoldersAndRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitGone(t, filepath.Join(f.dir, "hf"))
-	if rows := f.rows(t); len(rows) != 0 {
-		t.Fatalf("rows = %+v", rows)
-	}
+	// The worker removes the folders before the row, so the row may still be there for a moment.
+	f.waitNoRows(t)
 	if it := item(f.m, p.ID); it.ID != "" {
 		t.Fatalf("item = %+v", it)
 	}

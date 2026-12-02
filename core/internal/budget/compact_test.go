@@ -75,6 +75,18 @@ func TestPieces(t *testing.T) {
 		}
 	})
 
+	t.Run("a cut message renders its attachments once and leaves the caller's message alone", func(t *testing.T) {
+		long := msg(1, "user", words(5000))
+		long.Files = []File{{Name: "notes.txt", Text: "FILEBODY"}}
+		p := Pieces([]Message{long}, w, 20)
+		if n := strings.Count(pieceLines(p[0]), "FILEBODY"); n != 1 {
+			t.Fatalf("file block appears %d times", n)
+		}
+		if len(long.Files) != 1 {
+			t.Fatalf("caller's files = %v", long.Files)
+		}
+	})
+
 	t.Run("reasoning, failed and retracted messages are left out", func(t *testing.T) {
 		failed := msg(3, "assistant", "FAILED")
 		failed.Failed = true
