@@ -755,13 +755,16 @@ describe('Transcript', () => {
     const withFiles = (text: string, files = [notes]): Wire =>
       transcript([{ ...input(1, text), attachments: files }, answer(2)])
 
-    it('lists the files by name under the text', () => {
+    it('lists the files by name above the text', () => {
       show(withFiles('Read this'))
       const list = screen.getByRole('list', { name: 'Attached files' })
       expect(within(list).getByText('notes.md')).toBeInTheDocument()
       expect(within(list).queryByText('2 KB')).toBeNull()
       expect(screen.getByText('Read this')).toHaveAttribute('data-quote')
       expect(list.closest('[data-quote]')).toBeNull()
+      expect(
+        list.compareDocumentPosition(screen.getByText('Read this')) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
     })
 
     it('a files-only message shows no text block', () => {
@@ -778,7 +781,8 @@ describe('Transcript', () => {
       await waitFor(() => expect(shown.store.getState().coreConnection).not.toBeNull())
       fireEvent.click(screen.getByRole('button', { name: 'Preview notes.md' }))
       const dialog = await screen.findByRole('dialog', { name: 'notes.md' })
-      expect(within(dialog).getByText('2 KB · 512 tokens')).toBeInTheDocument()
+      expect(within(dialog).getByText('2 KB')).toBeInTheDocument()
+      expect(within(dialog).queryByText(/tokens/)).toBeNull()
       expect(await within(dialog).findByText('# Notes')).toBeInTheDocument()
       fireEvent.keyDown(dialog, { key: 'Escape' })
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

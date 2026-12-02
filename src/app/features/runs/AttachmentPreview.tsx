@@ -1,7 +1,6 @@
 import type { Attachment } from '@app/core/generated'
 import { useAttachmentTextQuery } from '@app/core/attachments'
 import { formatFileSize } from '@app/lib/formatFileSize'
-import { formatTokens } from '@app/lib/formatTokens'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@app/ui/dialog'
 
 function Body({ id }: { id: string }): React.JSX.Element {
@@ -25,13 +24,16 @@ export function AttachmentPreview({
 }): React.JSX.Element {
   return (
     <Dialog open={attachment !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[640px]">
+      <DialogContent className="gap-3 sm:max-w-[640px]">
         {attachment && (
           <>
-            <DialogTitle className="truncate pr-8">{attachment.name}</DialogTitle>
-            <DialogDescription>
-              {formatFileSize(attachment.size)} · {formatTokens(attachment.tokens)} tokens
-            </DialogDescription>
+            {/* Name and size on one line; a long name is cut, the whole name is its tooltip. */}
+            <div className="flex min-w-0 items-baseline gap-2 pr-8">
+              <DialogTitle title={attachment.name} className="min-w-0 truncate leading-normal">
+                {attachment.name}
+              </DialogTitle>
+              <DialogDescription className="shrink-0">{formatFileSize(attachment.size)}</DialogDescription>
+            </div>
             <Body id={attachment.id} />
           </>
         )}

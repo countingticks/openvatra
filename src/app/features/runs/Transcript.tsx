@@ -103,6 +103,18 @@ export function Transcript({
         }
         return (
           <div className="flex flex-col items-end gap-1">
+            {entry.attachments.length > 0 && (
+              <ul
+                aria-label="Attached files"
+                className={cn('flex max-w-[80%] gap-2 overflow-x-auto pb-1', entry.queued && 'opacity-60')}
+              >
+                {entry.attachments.map((file) => (
+                  <li key={file.id} className="shrink-0">
+                    <AttachmentChip name={file.name} status="done" onOpen={() => setPreviewing(file)} />
+                  </li>
+                ))}
+              </ul>
+            )}
             {(entry.text.trim() !== '' || entry.quotes.length > 0) && (
               <div
                 data-find
@@ -119,18 +131,6 @@ export function Transcript({
                 ))}
                 {entry.text.trim() !== '' && <div data-quote>{entry.text}</div>}
               </div>
-            )}
-            {entry.attachments.length > 0 && (
-              <ul
-                aria-label="Attached files"
-                className={cn('flex max-w-[80%] gap-2 overflow-x-auto pb-1', entry.queued && 'opacity-60')}
-              >
-                {entry.attachments.map((file) => (
-                  <li key={file.id} className="shrink-0">
-                    <AttachmentChip name={file.name} status="done" onOpen={() => setPreviewing(file)} />
-                  </li>
-                ))}
-              </ul>
             )}
             {entry.queued && <span className="text-xs text-muted-foreground">Queued</span>}
             <MessageActions>
