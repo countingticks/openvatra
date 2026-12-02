@@ -7,11 +7,13 @@ import {
   _electron as electron,
   expect,
   test,
+  type ConsoleMessage,
   type ElectronApplication,
   type Locator,
   type Page
 } from '@playwright/test'
 import { ggufHeader } from './ggufHeader'
+import { minimalPdf } from './pdfFixture'
 import { appArgs, createUserDataDir, removeUserDataDir, seedCoreModels } from './testProfile'
 
 const run = promisify(execFile)
@@ -271,6 +273,40 @@ test('an attached text file reaches the model inside the message', async () => {
   expect(lastText(bodies[bodies.length - 1])).toContain(
     'File: notes.txt\n````\nalpha beta\n````\n\nsummarise'
   )
+})
+
+test('an attached PDF reaches the model as its text, read in a worker', async () => {
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const copies = conversation.getByRole('button', { name: 'Copy answer' })
+  const logs: string[] = []
+  const collect = (message: ConsoleMessage): void => {
+    logs.push(message.text())
+  }
+  mainWindow.on('console', collect)
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await expect(mainWindow.getByRole('heading', { level: 1 })).toHaveText('New chat')
+  await mainWindow.locator('input[type="file"]').setInputFiles({
+    name: 'paper.pdf',
+    mimeType: 'application/pdf',
+    buffer: minimalPdf(['first page of the paper itself', 'second page of the paper itself'])
+  })
+  await expect(mainWindow.getByRole('status', { name: 'Uploading paper.pdf' })).toHaveCount(0, {
+    timeout: 20_000
+  })
+  await box.fill('summarise')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(1, { timeout: 20_000 })
+  mainWindow.off('console', collect)
+
+  const bodies = await sent()
+  expect(lastText(bodies[bodies.length - 1])).toContain(
+    'File: paper.pdf\n````\n--- Page 1 ---\nfirst page of the paper itself\n\n--- Page 2 ---\nsecond page of the paper itself\n````\n\nsummarise'
+  )
+  // pdf.js falls back to the main thread when its worker doesn't start, and says so.
+  expect(logs.join('\n')).not.toContain('fake worker')
+  expect(logs.join('\n')).not.toContain('Content Security Policy')
 })
 
 test('Branch on the first answer opens a new chat with only the first turn, and Back returns', async () => {

@@ -13,6 +13,8 @@ export interface CoreRequest {
   authorization: string | null
   /** The JSON-parsed request body; undefined when there is none. A multipart body is its text fields. */
   body: unknown
+  /** The file parts of a multipart body; [] for any other body. */
+  files: { field: string; filename: string; text: string }[]
 }
 
 type Handler = (request: CoreRequest) => { status?: number; body?: unknown }
@@ -88,32 +90,43 @@ function bodyText(input: RequestInfo | URL, init?: RequestInit): string | Promis
   return null
 }
 
-/** The text fields of a multipart body; file parts (those with a filename) are left out. */
-function multipartFields(text: string, boundary: string): Record<string, string> {
+/** The parts of a multipart body: text fields by name, and the file parts (those with a filename) apart. */
+function multipartParts(
+  text: string,
+  boundary: string
+): { fields: Record<string, string>; files: CoreRequest['files'] } {
   const fields: Record<string, string> = {}
+  const files: CoreRequest['files'] = []
   for (const part of text.split(`--${boundary}`)) {
     const split = part.indexOf('\r\n\r\n')
     if (split < 0) continue
     const head = part.slice(0, split)
-    if (/filename=/i.test(head)) continue
     const name = /name="([^"]*)"/i.exec(head)?.[1]
     if (name === undefined) continue
-    fields[name] = part.slice(split + 4).replace(/\r\n$/, '')
+    const content = part.slice(split + 4).replace(/\r\n$/, '')
+    const filename = /filename="([^"]*)"/i.exec(head)?.[1]
+    if (filename === undefined) fields[name] = content
+    else files.push({ field: name, filename, text: content })
   }
-  return fields
+  return { fields, files }
 }
 
-const parseBody = (text: string | null, contentType: string | null): unknown => {
-  if (text === null || text === '') return undefined
+const parseBody = (
+  text: string | null,
+  contentType: string | null
+): { body: unknown; files: CoreRequest['files'] } => {
+  if (text === null || text === '') return { body: undefined, files: [] }
   const boundary = /^multipart\/form-data;.*boundary=("?)([^";]+)\1/i.exec(contentType ?? '')?.[2]
-  return boundary === undefined ? JSON.parse(text) : multipartFields(text, boundary)
+  if (boundary === undefined) return { body: JSON.parse(text), files: [] }
+  const { fields, files } = multipartParts(text, boundary)
+  return { body: fields, files }
 }
 
 /** The parts of a fetch call the fake needs, whether it got a Request (RTK Query) or a URL and init. */
 function describeCall(
   input: RequestInfo | URL,
   init?: RequestInit
-): Omit<CoreRequest, 'body'> & { signal: AbortSignal | null; contentType: string | null } {
+): Omit<CoreRequest, 'body' | 'files'> & { signal: AbortSignal | null; contentType: string | null } {
   const request = input instanceof Request ? input : null
   const url = request ? request.url : input instanceof URL ? input.href : String(input)
   const headers = new Headers(init?.headers ?? request?.headers)
@@ -206,7 +219,7 @@ export function createFakeCoreHttp(): FakeCoreHttp {
       const text = bodyText(input, init)
       const call: CoreRequest = {
         ...described,
-        body: parseBody(typeof text === 'string' || text === null ? text : await text, contentType)
+        ...parseBody(typeof text === 'string' || text === null ? text : await text, contentType)
       }
       fake.requests.push(call)
       if (signal?.aborted) throw new DOMException('The request was aborted', 'AbortError')

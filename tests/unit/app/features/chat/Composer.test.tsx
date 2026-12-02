@@ -1,6 +1,6 @@
 import { createRef } from 'react'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Provider } from 'react-redux'
 import type { Attachment } from '@app/core/generated'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
@@ -8,6 +8,14 @@ import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
 import type { SlashCommand } from '@app/features/chat/slashCommands'
 import { renderWithStore } from '../../../renderWithStore'
 import { showHint } from '../../../showHint'
+import { fakePdfjs } from '../../../fakePdfjs'
+import { useNodeUploads } from '../../../nodeUploads'
+
+const pdfjs = vi.hoisted(() => ({ current: null as unknown as ReturnType<typeof fakePdfjs> }))
+vi.mock('pdfjs-dist', () => ({
+  GlobalWorkerOptions: {},
+  getDocument: (params: unknown) => pdfjs.current.module.getDocument(params)
+}))
 
 type OnSend = React.ComponentProps<typeof Composer>['onSend']
 
@@ -463,6 +471,106 @@ describe('Composer attachments', () => {
 
     expect(screen.getByText('This file is too large to attach (at most 20 MB).')).toBeInTheDocument()
     expect(uploads(coreHttp)).toHaveLength(0)
+  })
+
+  describe('PDFs', () => {
+    const pdfFile = (name = 'paper.pdf', size?: number): File => {
+      const made = new File(['%PDF-1.4'], name, { type: 'application/pdf' })
+      if (size !== undefined) Object.defineProperty(made, 'size', { value: size })
+      return made
+    }
+    const page = (text: string): { str: string; hasEOL: boolean }[] => [{ str: text, hasEOL: false }]
+    const idle = (): Promise<void> =>
+      waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
+
+    useNodeUploads()
+    beforeEach(() => {
+      pdfjs.current = fakePdfjs()
+    })
+
+    it('uploads the page-marked text as the file, with source pdf, and the chip ends done', async () => {
+      const { coreHttp } = await showUploading()
+      pdfjs.current.next([
+        page('first page of the paper, long enough'),
+        page('second page of the paper, also long')
+      ])
+
+      pick(pdfFile())
+      await idle()
+
+      const upload = coreHttp.requests.find((r) => r.url.endsWith('/api/attachments'))
+      expect(upload?.files).toEqual([
+        {
+          field: 'file',
+          filename: 'paper.pdf',
+          text: '--- Page 1 ---\nfirst page of the paper, long enough\n\n--- Page 2 ---\nsecond page of the paper, also long'
+        }
+      ])
+      expect(upload?.body).toEqual({ source: 'pdf', chatId: 'c1' })
+      expect(screen.queryByText(/couldn/)).toBeNull()
+    })
+
+    it.each([
+      [
+        'a scanned PDF',
+        [page('x')],
+        "This PDF has no text (it may be scanned). Text recognition isn't supported."
+      ],
+      ['a password-protected PDF', { error: 'PasswordException' as const }, 'This PDF is password-protected.']
+    ])('%s shows its sentence and uploads nothing', async (_, pages, sentence) => {
+      const { coreHttp } = await showUploading()
+      pdfjs.current.next(pages)
+
+      pick(pdfFile())
+
+      expect(await screen.findByText(sentence)).toBeInTheDocument()
+      expect(uploads(coreHttp)).toHaveLength(0)
+    })
+
+    it('uploads a 30 MB PDF and refuses a 101 MB one without reading it', async () => {
+      const { coreHttp } = await showUploading()
+      pdfjs.current.next([page('first page of the paper, long enough')])
+
+      pick(pdfFile('big.pdf', 30 * 1024 * 1024))
+      await idle()
+      expect(uploads(coreHttp)).toHaveLength(1)
+
+      pick(pdfFile('huge.pdf', 101 * 1024 * 1024))
+      expect(screen.getByText('This PDF is too large to attach (at most 100 MB).')).toBeInTheDocument()
+      expect(pdfjs.current.calls).toHaveLength(1)
+      expect(uploads(coreHttp)).toHaveLength(1)
+    })
+
+    it('keeps the 20 MB sentence for other files', async () => {
+      await showUploading()
+
+      pick(file('big.txt', 21 * 1024 * 1024))
+
+      expect(screen.getByText('This file is too large to attach (at most 20 MB).')).toBeInTheDocument()
+    })
+
+    it('Enter while a PDF is read sends after its upload, with its id', async () => {
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      await showUploading(onSend)
+      pdfjs.current.next([page('first page of the paper, long enough')])
+      pick(pdfFile())
+
+      fireEvent.keyDown(box(), { key: 'Enter' })
+      expect(onSend).not.toHaveBeenCalled()
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('', expect.any(String), [], ['a1']))
+    })
+
+    it('reads an upper-case .PDF as a PDF', async () => {
+      const { coreHttp } = await showUploading()
+      pdfjs.current.next([page('first page of the paper, long enough')])
+
+      pick(pdfFile('paper.PDF'))
+      await idle()
+
+      expect(pdfjs.current.calls).toHaveLength(1)
+      expect(uploads(coreHttp)).toEqual([{ source: 'pdf', chatId: 'c1' }])
+    })
   })
 
   it('× removes a chip, and a removed uploading chip stays gone after its upload', async () => {
