@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/downloads"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -43,10 +44,12 @@ type Deps struct {
 	HF        HF                           // nil only in tests that do not call the hf routes
 	Log       event.Log
 	// Chats and Runs are nil without a writable database: the run and chat routes then answer 503.
-	Chats  *chats.Service
-	Runs   *run.Engine
-	Sched  sched.Scheduler // the /v1 chat route takes a lease from it; nil = no lease
-	Logger *slog.Logger    // nil = discard
+	Chats *chats.Service
+	Runs  *run.Engine
+	// Attachments is nil without a writable database: the attachment routes answer 503.
+	Attachments *attachments.Service
+	Sched       sched.Scheduler // the /v1 chat route takes a lease from it; nil = no lease
+	Logger      *slog.Logger    // nil = discard
 }
 
 // APILevel is the contract's major version; it changes only when a change breaks existing clients.
@@ -96,6 +99,7 @@ func routes(d Deps, t *tokens) []Route {
 	routes = append(routes, engineRoutes(d.Engines)...)
 	routes = append(routes, configRoutes(d.Config)...)
 	routes = append(routes, runRoutes(d.Chats, d.Runs)...)
+	routes = append(routes, attachmentRoutes(d.Attachments)...)
 	routes = append(routes, hfRoutes(d.HF)...)
 	return append(routes,
 		Raw(http.MethodGet, "/v1/models", UI, "openaiModels", "List the models on disk, OpenAI style",

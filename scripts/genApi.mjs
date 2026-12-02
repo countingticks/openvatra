@@ -27,7 +27,9 @@ const skipped = [
   'regenerate',
   'shutdown',
   'issueToken',
-  'getOpenapi'
+  'getOpenapi',
+  'uploadAttachment',
+  'getAttachmentContent'
 ]
 
 async function generateClient() {

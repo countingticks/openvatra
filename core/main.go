@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/countingticks/openvatra/core/internal/api"
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/catalog"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
@@ -387,7 +388,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	var engine *runengine.Engine
 	var chatService *chats.Service
 	var scheduler sched.Scheduler // an untyped nil without a database, never a nil *sched.FIFO inside the interface
+	var files *attachments.Service
 	if chatStore != nil && chatStore.ReadOnly() == nil {
+		files = attachments.New(attachments.Config{Dir: filepath.Join(*dataDir, "attachments"), Store: chatStore,
+			Logger: logger})
+		if err := files.CleanPending(ctx); err != nil { // not fatal: the next start tries again
+			logger.Error("clean pending attachments", "err", err)
+		}
 		fifo := sched.NewFIFO(func(st sched.State) { eventLog.Publish("system", schedState(st)) })
 		engine = runengine.New(runengine.Config{Log: eventLog, Views: chatStore, Chat: lc, Sched: fifo,
 			Model:    runModelFunc(lc.Model, func() ([]models.Model, error) { return models.Discover(resolve().ModelsDir) }),
@@ -411,7 +418,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Handler: api.NewHandler(api.Deps{
 			Token: token, Origins: origins, Port: actualPort, Version: version, Shutdown: stop, ListModels: listModels, Choose: choose, Fit: fitAt, Resident: lc, Upstream: lc,
 			Config: cfg, Hardware: hardware, Catalog: cat, Removal: remover, Downloads: dl, Engines: engines, HF: hfClient,
-			Log: eventLog, Chats: chatService, Runs: engine, Sched: scheduler, Logger: logger,
+			Log: eventLog, Chats: chatService, Runs: engine, Attachments: files, Sched: scheduler, Logger: logger,
 		}),
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
