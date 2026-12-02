@@ -205,7 +205,7 @@ function ChatView(): React.JSX.Element {
       .catch((error: unknown) => console.error('Could not regenerate the answer', error))
   }
 
-  async function edit(runId: string, text: string, quotes: Quote[]): Promise<void> {
+  async function edit(runId: string, text: string, quotes: Quote[], attachments: string[]): Promise<void> {
     if (chatId === undefined) return
     try {
       await startRun({
@@ -214,7 +214,8 @@ function ChatView(): React.JSX.Element {
           chatId,
           text,
           replaceFrom: runId,
-          ...(quotes.length > 0 ? { quotes } : {})
+          ...(quotes.length > 0 ? { quotes } : {}),
+          ...(attachments.length > 0 ? { attachments } : {})
         }
       }).unwrap()
     } catch (error) {

@@ -36,7 +36,7 @@ interface TranscriptProps {
    * Sends this run's first message again with this text, removing that run and every later one; rejects when
    * it could not be sent.
    */
-  onEdit(runId: string, text: string, quotes: Quote[]): Promise<void>
+  onEdit(runId: string, text: string, quotes: Quote[], attachments: string[]): Promise<void>
   /** Removes this run and every later one and puts its first message in the box; resolves when that is done or failed. */
   onRewind(runId: string): Promise<void>
   /** Makes a new chat with the conversation up to this answer and opens it. */
@@ -92,8 +92,11 @@ export function Transcript({
             <InputEditor
               text={entry.text}
               quotes={entry.quotes}
+              attachments={entry.attachments}
               after={messagesAfter(view.entries, entry.key)}
-              onSend={(text, quotes) => onEdit(entry.runId, text, quotes).then(() => setEditing(null))}
+              onSend={(text, quotes, attachments) =>
+                onEdit(entry.runId, text, quotes, attachments).then(() => setEditing(null))
+              }
               onCancel={() => setEditing(null)}
             />
           )
