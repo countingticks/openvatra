@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/config"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/profile"
@@ -40,6 +41,7 @@ type fixture struct {
 	model  *providertest.Scripted
 	eng    *run.Engine
 	svc    *Service
+	files  *attachments.Service // the engine's Files, over the same store
 	events <-chan event.Event
 
 	mu        sync.Mutex
@@ -73,8 +75,9 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 		defer f.mu.Unlock()
 		return f.list, f.modelsErr
 	}
+	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
 	eng := run.New(run.Config{
-		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(),
+		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
 		},
@@ -84,7 +87,7 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 		cancel()
 		st.Close()
 	})
-	f.model, f.eng = model, eng
+	f.model, f.eng, f.files = model, eng, files
 	f.svc = New(Config{Store: st, Engine: eng, Config: cfg, Models: models})
 	return f
 }
@@ -1304,5 +1307,33 @@ func TestSettingsValidateRefusesLongInstructionsAndBadLastOptions(t *testing.T) 
 	ok := Settings{Instructions: strings.Repeat("é", 4000), LastOptions: &LastOptions{Effort: "high", Preset: "precise"}}
 	if err := ok.Validate(); err != nil {
 		t.Errorf("Validate = %v", err)
+	}
+}
+
+func TestSendWithAnUploadedFileAndBlankTextStartsARun(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	a, err := f.files.Put(bg, attachments.Upload{Name: "notes.md", Data: []byte("# Notes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := f.send(SendInput{RequestID: "r1", Attachments: []string{a.ID}})
+	if ref.RunID == "" || ref.ChatID == "" {
+		t.Fatalf("ref = %+v", ref)
+	}
+	if got, err := f.files.Check(bg, ref.ChatID, []string{a.ID}); err != nil || len(got) != 1 || got[0].Name != "notes.md" {
+		t.Errorf("Check = %+v, %v", got, err)
+	}
+}
+
+func TestSendWithAnotherChatsAttachmentIsNotFound(t *testing.T) {
+	f := newFixture(t, installed, answer, answer)
+	first := f.send(SendInput{RequestID: "r1", Text: "hi"})
+	a, err := f.files.Put(bg, attachments.Upload{Name: "notes.md", Data: []byte("# Notes"), ChatID: first.ChatID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.svc.Send(bg, SendInput{RequestID: "r2", Text: "hi", Attachments: []string{a.ID}})
+	if !errors.Is(err, attachments.ErrNotFound) {
+		t.Errorf("Send = %v, want attachments.ErrNotFound", err)
 	}
 }

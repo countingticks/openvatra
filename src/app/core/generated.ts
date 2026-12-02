@@ -663,6 +663,8 @@ export type Transcript = {
   seq: number
 }
 export type Rewound = {
+  /** the first input's files, for the message box */
+  attachments?: Attachment[]
   /** the first input's quotes, each with its reply, for the message box */
   quotes?: Quote[]
   /** the last turn.retracted's seq */
@@ -1223,6 +1225,8 @@ export type HfSearchBody = {
   repos: Repo[]
 }
 export type StartRun = {
+  /** attachment ids from POST /api/attachments, at most 10 */
+  attachments?: string[]
   /** omit to start a new chat */
   chatId?: string
   /** omit for the chat's model, or for a new chat the last one named */

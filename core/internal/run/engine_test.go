@@ -119,14 +119,16 @@ type fakeFiles struct {
 	mu       sync.Mutex
 	texts    map[string]string
 	checks   [][]string // the ids of each Check
+	chatIDs  []string   // the chat id of each Check
 	claims   [][]string // chat id first, then the ids, of each Claim
 	claimErr error
 }
 
-func (ff *fakeFiles) Check(_ context.Context, _ string, ids []string) ([]event.Attachment, error) {
+func (ff *fakeFiles) Check(_ context.Context, chatID string, ids []string) ([]event.Attachment, error) {
 	ff.mu.Lock()
 	defer ff.mu.Unlock()
 	ff.checks = append(ff.checks, slices.Clone(ids))
+	ff.chatIDs = append(ff.chatIDs, chatID)
 	out := make([]event.Attachment, 0, len(ids))
 	for _, id := range ids {
 		text, ok := ff.texts[id]
@@ -2846,6 +2848,160 @@ func TestTextAttachmentsReachTheModel(t *testing.T) {
 		}
 		if want := budget.EstimateTokens(budget.FileBlock("a.txt", "alpha")); use.Parts.Files != want {
 			t.Errorf("Parts.Files = %d, want %d (parts %+v)", use.Parts.Files, want, use.Parts)
+		}
+	})
+}
+
+func TestSendWithAttachments(t *testing.T) {
+	texts := map[string]string{"a": "alpha", "b": "beta", "c": "gamma"}
+	block := func(id string) string { return budget.FileBlock(id+".txt", texts[id]) }
+	newFilesFixture := func(t *testing.T, turns ...providertest.Turn) (*fixture, *fakeFiles) {
+		t.Helper()
+		f := newFixture(t)
+		ff := f.useFiles(texts, turns...)
+		return f, ff
+	}
+	inputs := func(t *testing.T, f *fixture) []event.InputReceived {
+		t.Helper()
+		var out []event.InputReceived
+		for _, e := range f.storedOf("input.received") {
+			out = append(out, decodeAs[event.InputReceived](t, e))
+		}
+		return out
+	}
+
+	t.Run("blank text with attachments queues a run whose input carries their metadata, then claims them", func(t *testing.T) {
+		f, ff := newFilesFixture(t, answer("ok"))
+		ref := f.start(Spec{Model: "m1", RequestID: "r1", Attachments: []string{"a", "b"}})
+		f.finished(ref.RunID)
+		in := inputs(t, f)
+		if len(in) != 1 || len(in[0].Attachments) != 2 || in[0].Attachments[0].ID != "a" || in[0].Attachments[1].Name != "b.txt" {
+			t.Fatalf("inputs = %+v", in)
+		}
+		if want := [][]string{{ref.ChatID, "a", "b"}}; !reflect.DeepEqual(ff.claims, want) {
+			t.Errorf("claims = %v, want %v", ff.claims, want)
+		}
+		if got, want := f.prompt(0), []string{"user:" + block("a") + "\n\n" + block("b")}; !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a new chat checks before chat.created, and a failing Check leaves no chat", func(t *testing.T) {
+		f, ff := newFilesFixture(t, answer("ok"))
+		_, err := f.eng.Start(bg, Spec{Model: "m1", RequestID: "r1", Attachments: []string{"missing"}})
+		if !errors.Is(err, attachments.ErrNotFound) {
+			t.Fatalf("Start = %v, want ErrNotFound", err)
+		}
+		if len(ff.chatIDs) != 1 {
+			t.Fatalf("checks = %v", ff.checks)
+		}
+		if _, _, err := f.store.Chat(bg, ff.chatIDs[0]); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Chat = %v, want store.ErrNotFound", err)
+		}
+		if n := len(f.stored()); n != 0 {
+			t.Errorf("%d events written, want none", n)
+		}
+	})
+
+	t.Run("11 ids, a repeated id, an empty id, or no Files is ErrBadInput", func(t *testing.T) {
+		f, _ := newFilesFixture(t)
+		eleven := make([]string, 11)
+		for i := range eleven {
+			eleven[i] = fmt.Sprintf("id%d", i)
+		}
+		for name, ids := range map[string][]string{"11 ids": eleven, "repeated": {"a", "a"}, "empty id": {"a", ""}} {
+			if _, err := f.eng.Start(bg, Spec{Model: "m1", RequestID: "r-" + name, Attachments: ids}); !errors.Is(err, ErrBadInput) {
+				t.Errorf("%s: Start = %v, want ErrBadInput", name, err)
+			}
+		}
+		bare := newFixture(t)
+		if _, err := bare.eng.Start(bg, Spec{Model: "m1", RequestID: "r1", Attachments: []string{"a"}}); !errors.Is(err, ErrBadInput) {
+			t.Errorf("without Files: Start = %v, want ErrBadInput", err)
+		}
+	})
+
+	t.Run("a Claim error is logged and the run is still returned", func(t *testing.T) {
+		f, ff := newFilesFixture(t, answer("ok"))
+		ff.claimErr = errors.New("disk full")
+		ref, err := f.eng.Start(bg, Spec{Model: "m1", RequestID: "r1", Attachments: []string{"a"}})
+		if err != nil || ref.RunID == "" {
+			t.Fatalf("Start = %+v, %v", ref, err)
+		}
+		f.finished(ref.RunID)
+	})
+
+	t.Run("an input queued into an active run carries its attachments", func(t *testing.T) {
+		f, ff := newFilesFixture(t, answer("r1"), answer("r2"))
+		release := f.model.holdCall(1)
+		ref := f.send("one", "req-1")
+		f.entered()
+		f.start(Spec{ChatID: ref.ChatID, Text: "two", RequestID: "req-2", Attachments: []string{"c"}})
+		release()
+		f.finished(ref.RunID)
+		in := inputs(t, f)
+		if len(in) != 2 || len(in[1].Attachments) != 1 || in[1].Attachments[0].ID != "c" {
+			t.Fatalf("inputs = %+v", in)
+		}
+		if want := [][]string{{ref.ChatID, "c"}}; !reflect.DeepEqual(ff.claims, want) {
+			t.Errorf("claims = %v, want %v", ff.claims, want)
+		}
+	})
+
+	t.Run("Regenerate resends the attachments without calling Check", func(t *testing.T) {
+		f, ff := newFilesFixture(t, answer("a1"), answer("a2"))
+		first := f.start(Spec{Model: "m1", Text: "why?", RequestID: "r1", Attachments: []string{"a"}})
+		f.finished(first.RunID)
+		f.replace(first.ChatID, "")
+		if len(ff.checks) != 1 || len(ff.claims) != 1 {
+			t.Errorf("checks %v, claims %v: want only the first send's", ff.checks, ff.claims)
+		}
+		want := "user:" + block("a") + "\n\nwhy?"
+		if got := f.prompt(1); !slices.Equal(got, []string{want}) {
+			t.Errorf("second prompt = %q, want %q", got, want)
+		}
+		if in := inputs(t, f); len(in) != 2 || len(in[1].Attachments) != 1 || in[1].Attachments[0].ID != "a" {
+			t.Errorf("inputs = %+v", in)
+		}
+	})
+
+	t.Run("Edit with new ids checks and claims them", func(t *testing.T) {
+		f, ff := newFilesFixture(t, answer("a1"), answer("a2"))
+		first := f.start(Spec{Model: "m1", Text: "why?", RequestID: "r1", Attachments: []string{"a"}})
+		f.finished(first.RunID)
+		edit := f.start(Spec{ChatID: first.ChatID, Text: "edited", RequestID: "ed", ReplaceFrom: first.RunID, Attachments: []string{"b"}})
+		f.finished(edit.RunID)
+		if want := [][]string{{"a"}, {"b"}}; !reflect.DeepEqual(ff.checks, want) {
+			t.Errorf("checks = %v, want %v", ff.checks, want)
+		}
+		if want := [][]string{{first.ChatID, "a"}, {first.ChatID, "b"}}; !reflect.DeepEqual(ff.claims, want) {
+			t.Errorf("claims = %v, want %v", ff.claims, want)
+		}
+		want := "user:" + block("b") + "\n\nedited"
+		if got := f.prompt(1); !slices.Equal(got, []string{want}) {
+			t.Errorf("edit prompt = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("Rewind returns the first input's attachments", func(t *testing.T) {
+		f, _ := newFilesFixture(t, answer("a1"))
+		ref := f.start(Spec{Model: "m1", RequestID: "r1", Attachments: []string{"a", "b"}})
+		f.finished(ref.RunID)
+		got, err := f.eng.Rewind(bg, ref.ChatID, ref.RunID)
+		if err != nil || len(got.Attachments) != 2 || got.Attachments[0].ID != "a" || got.Attachments[1].ID != "b" {
+			t.Fatalf("rewound %+v, err %v", got, err)
+		}
+	})
+
+	t.Run("a first input of only a file is titled from its name", func(t *testing.T) {
+		f := newFixture(t)
+		f.profiles = profile.Builtin()
+		f.files = &fakeFiles{texts: texts}
+		f.newEngine(answer("a1"), answer("Quarterly numbers"))
+		ref := f.start(Spec{Model: "m1", RequestID: "r1", Attachments: []string{"a"}})
+		f.finished(ref.RunID)
+		reqs := f.titleRequests()
+		if len(reqs) != 1 || reqs[0].Messages[1].Parts[0].Text != "a.txt" {
+			t.Fatalf("title requests = %+v, want one asking about a.txt", reqs)
 		}
 	})
 }

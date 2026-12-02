@@ -2176,6 +2176,13 @@
       },
       "Rewound": {
         "properties": {
+          "attachments": {
+            "description": "the first input's files, for the message box",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
           "quotes": {
             "description": "the first input's quotes, each with its reply, for the message box",
             "items": {
@@ -2719,6 +2726,13 @@
       },
       "StartRun": {
         "properties": {
+          "attachments": {
+            "description": "attachment ids from POST /api/attachments, at most 10",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chatId": {
             "description": "omit to start a new chat",
             "type": "string"
@@ -4894,7 +4908,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, run_not_found, model_not_found, no_chat_model, chat_busy, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, run_not_found, model_not_found, no_chat_model, chat_busy, attachment_not_found, chat_unavailable."
           }
         },
         "summary": "Send a message: to a new chat, or to a chat by id",

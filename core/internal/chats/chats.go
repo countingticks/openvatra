@@ -90,6 +90,7 @@ type SendInput struct {
 	Replace                        bool
 	ReplaceFrom                    string             // a run id: retract it and every later run, then send Text (required) as a new run
 	Quotes                         []event.Quote      // what the user quoted, sent above Text; nil = none
+	Attachments                    []string           // attachment ids, at most 10, each once; Text may be blank with any
 	Options                        *event.ChatOptions // a new chat's options; ignored with ChatID; nil = from lastOptions
 }
 
@@ -101,10 +102,11 @@ type Service struct {
 
 // The engine checks these too; they are checked here first so a bad send never appends a chat.model.
 const (
-	maxInputRunes = 200_000
-	maxQuoteRunes = 4_000
-	maxReplyRunes = 4_000
-	maxTitleRunes = 200
+	maxInputRunes  = 200_000
+	maxQuoteRunes  = 4_000
+	maxReplyRunes  = 4_000
+	maxTitleRunes  = 200
+	maxAttachments = 10
 
 	maxInstructionRunes = 4_000
 )
@@ -126,12 +128,14 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 			utf8.RuneCountInString(strings.TrimSpace(q.Reply)) > maxReplyRunes
 		replied = replied || strings.TrimSpace(q.Reply) != ""
 	}
-	// The text may be blank only when a quote has a reply.
+	// The text may be blank only when a quote has a reply or there are attachments.
 	blank := strings.TrimSpace(in.Text) == ""
-	bad := (blank && !replied) || utf8.RuneCountInString(in.Text) > maxInputRunes || quotesBad
+	files := len(in.Attachments) > 0
+	bad := (blank && !replied && !files) || utf8.RuneCountInString(in.Text) > maxInputRunes || quotesBad ||
+		!attachmentIDsOK(in.Attachments)
 	if in.Replace {
 		bad = (in.Text != "" && (blank || utf8.RuneCountInString(in.Text) > maxInputRunes)) || in.ChatID == "" ||
-			(in.Text == "" && len(in.Quotes) > 0) || quotesBad
+			(in.Text == "" && (len(in.Quotes) > 0 || files)) || quotesBad || !attachmentIDsOK(in.Attachments)
 	}
 	if in.ReplaceFrom != "" {
 		bad = bad || in.ChatID == "" || in.Replace
@@ -139,8 +143,8 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 	if in.RequestID == "" || bad {
 		return run.Ref{}, run.ErrBadInput
 	}
-	spec := run.Spec{ChatID: in.ChatID, Text: in.Text, Quotes: in.Quotes, RequestID: in.RequestID, Replace: in.Replace,
-		ReplaceFrom: in.ReplaceFrom}
+	spec := run.Spec{ChatID: in.ChatID, Text: in.Text, Quotes: in.Quotes, Attachments: in.Attachments,
+		RequestID: in.RequestID, Replace: in.Replace, ReplaceFrom: in.ReplaceFrom}
 	if in.ChatID != "" {
 		chat, _, err := s.c.Store.Chat(ctx, in.ChatID)
 		if err != nil {
@@ -184,6 +188,21 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		s.rememberOptions(*options)
 	}
 	return ref, err
+}
+
+// attachmentIDsOK is true for at most maxAttachments ids, none empty, none twice.
+func attachmentIDsOK(ids []string) bool {
+	if len(ids) > maxAttachments {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }
 
 // newChatModel is the model a new chat starts on: the one named, else lastModel, else the first chat model installed.

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
+	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -63,8 +65,9 @@ func newRunsFixtureWith(t *testing.T, list []provider.Model, model provider.Chat
 	_, events, cancel := bus.Subscribe(event.Filter{})
 	cfg := config.New(st, slog.New(slog.DiscardHandler))
 	config.Register[chats.Settings, struct{}](cfg, chats.ID, chats.DefaultSettings(), nil)
+	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
 	eng := run.New(run.Config{
-		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(),
+		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
 		},
@@ -76,7 +79,7 @@ func newRunsFixtureWith(t *testing.T, list []provider.Model, model provider.Chat
 	})
 	svc := chats.New(chats.Config{Store: st, Engine: eng, Config: cfg,
 		Models: func(context.Context) ([]provider.Model, error) { return list, nil }})
-	deps := Deps{Chats: svc, Runs: eng, Log: st.Log()}
+	deps := Deps{Chats: svc, Runs: eng, Attachments: files, Log: st.Log()}
 	return &runsFixture{t: t, store: st, engine: eng, deps: deps, h: testHandler(t, deps), events: events}
 }
 
@@ -937,5 +940,61 @@ func TestChatOptionsOverPatchAndStart(t *testing.T) {
 	f.get("/api/chats/"+second.ChatID, &body)
 	if body.Chat.Options == nil || *body.Chat.Options != want {
 		t.Errorf("new chat options = %+v, want %+v", body.Chat.Options, want)
+	}
+}
+
+// upload sends a text file to POST /api/attachments and returns its metadata.
+func (f *runsFixture) upload(name, text string) event.Attachment {
+	f.t.Helper()
+	return uploaded(f.t, uploadTo(f.t, f.h, name, []byte(text), nil))
+}
+
+func TestStartRunWithAnUploadedFileSendsItsFencedBlockBeforeTheText(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	a := f.upload("notes.md", "# Notes")
+	ref := f.start(fmt.Sprintf(`{"requestId":"r1","text":"summarise","attachments":[%q]}`, a.ID))
+	f.waitFor("run.finished", ref.RunID)
+
+	reqs := f.model.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d model requests, want 1", len(reqs))
+	}
+	got := reqs[0].Messages[len(reqs[0].Messages)-1].Parts[0].Text
+	if want := budget.FileBlock("notes.md", "# Notes") + "\n\nsummarise"; got != want {
+		t.Errorf("sent = %q, want %q", got, want)
+	}
+	var tr Transcript
+	f.get("/api/chats/"+ref.ChatID+"/messages", &tr)
+	if len(tr.Items) == 0 || !slices.Equal(tr.Items[0].Attachments, []event.Attachment{a}) {
+		t.Errorf("items = %+v, want the input with %+v", tr.Items, a)
+	}
+}
+
+func TestStartRunWithAnUnknownAttachmentAnswers404(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	rec := f.call(http.MethodPost, "/api/runs", fmt.Sprintf(`{"requestId":"r1","attachments":[%q]}`, store.NewID()))
+	wantErrorCode(t, rec, http.StatusNotFound, "attachment_not_found")
+}
+
+func TestStartRunWith11AttachmentsAnswers400(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	ids := make([]string, 11)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%q", store.NewID())
+	}
+	rec := f.call(http.MethodPost, "/api/runs", `{"requestId":"r1","text":"hi","attachments":[`+strings.Join(ids, ",")+`]}`)
+	wantErrorCode(t, rec, http.StatusBadRequest, "bad_request")
+}
+
+func TestRewindChatAnswersTheFirstInputsAttachments(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	a := f.upload("notes.md", "# Notes")
+	ref := f.start(fmt.Sprintf(`{"requestId":"r1","attachments":[%q]}`, a.ID))
+	f.waitFor("run.finished", ref.RunID)
+
+	rec := f.call(http.MethodPost, "/api/chats/"+ref.ChatID+"/rewind", fmt.Sprintf(`{"runId":%q}`, ref.RunID))
+	var out Rewound
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || !slices.Equal(out.Attachments, []event.Attachment{a}) {
+		t.Errorf("rewind = %d %s, want attachments %+v", rec.Code, rec.Body, a)
 	}
 }

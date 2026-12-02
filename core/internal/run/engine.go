@@ -65,11 +65,13 @@ type Spec struct {
 	Text    string
 	// Quotes are what the user quoted, each with an optional reply, sent above Text; nil = none. Text may be blank
 	// only when a quote has a reply.
-	Quotes    []event.Quote
-	RequestID string
+	Quotes []event.Quote
+	// Attachments are attachment ids, at most 10, each once; the text may be blank when there are any.
+	Attachments []string
+	RequestID   string
 	// Replace true: retract the chat's last turn and send its inputs again; Text, when set, replaces the last of them.
 	Replace bool
-	// ReplaceFrom (a run id): retract that run and every later one, then send Text as a new run. Needs Text and
+	// ReplaceFrom (a run id): retract that run and every later one, then send Text as a new run. Needs Text (or attachments) and
 	// ChatID; not with Replace.
 	ReplaceFrom string
 	// Options are a new chat's answer options; nil or the defaults append nothing.
@@ -97,6 +99,7 @@ const (
 	maxQuoteRunes      = 4_000
 	maxReplyRunes      = 4_000
 	maxFocusRunes      = 1_000
+	maxAttachments     = 10
 	defaultContextSize = 16_384
 	readPage           = 1000
 	defaultProfile     = "chat"
@@ -186,13 +189,16 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		}
 		s.Quotes = trimmed
 	}
-	// The text may be blank only when a quote has a reply.
+	// The text may be blank only when a quote has a reply or there are attachments.
 	blank := strings.TrimSpace(s.Text) == ""
-	bad := (blank && !replied) || utf8.RuneCountInString(s.Text) > maxInputRunes || quotesBad
+	files := len(s.Attachments) > 0
+	bad := (blank && !replied && !files) || utf8.RuneCountInString(s.Text) > maxInputRunes || quotesBad ||
+		!validIDs(s.Attachments) || (files && e.c.Files == nil)
 	if s.Replace {
 		// The text is optional: without it the last turn's inputs are sent again as they were, with no quotes.
 		bad = (s.Text != "" && (blank || utf8.RuneCountInString(s.Text) > maxInputRunes)) || s.ChatID == "" ||
-			(s.Text == "" && len(s.Quotes) > 0) || quotesBad
+			(s.Text == "" && (len(s.Quotes) > 0 || files)) || quotesBad || !validIDs(s.Attachments) ||
+			(files && e.c.Files == nil)
 	}
 	if s.ReplaceFrom != "" {
 		bad = bad || s.ChatID == "" || s.Replace
@@ -223,8 +229,13 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	}
 
 	chatID, model := s.ChatID, s.Model
+	var sent []event.Attachment
 	if chatID == "" {
 		chatID = store.NewID()
+		var err error
+		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
+			return Ref{}, err
+		}
 		created := []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
 		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
 			created = append(created, *s.Options)
@@ -237,8 +248,11 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		if err != nil {
 			return Ref{}, err
 		}
+		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
+			return Ref{}, err
+		}
 		if chat.ActiveRun != "" {
-			return e.sendLocked(ctx, chat, s)
+			return e.sendLocked(ctx, chat, s, sent)
 		}
 		model = chat.Model
 	}
@@ -246,10 +260,11 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	runID := store.NewID()
 	events, err := e.c.Log.Append(ctx, "run:"+runID,
 		event.RunQueued{ChatID: chatID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
-		event.InputReceived{ChatID: chatID, Text: s.Text, Quotes: s.Quotes, RequestID: s.RequestID})
+		event.InputReceived{ChatID: chatID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID})
 	if err != nil {
 		return Ref{}, err
 	}
+	e.claimFiles(ctx, runID, chatID, s.Attachments)
 	e.log.Info("run queued", "run", runID, "chat", chatID)
 	e.startLocked(runID)
 	return Ref{RunID: runID, ChatID: chatID, Seq: events[1].Seq}, nil
@@ -324,13 +339,17 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
+	sent, err := e.checkFiles(ctx, chat.ID, s.Attachments)
+	if err != nil {
+		return Ref{}, err
+	}
 	r, err := e.retractFrom(ctx, chat, "")
 	if err != nil {
 		return Ref{}, err
 	}
 	inputs := r.Inputs
 	if s.Text != "" {
-		inputs[len(inputs)-1] = userInput{s.Text, s.Quotes}
+		inputs[len(inputs)-1] = userInput{Text: s.Text, Quotes: s.Quotes, Attachments: sent}
 	}
 
 	runID := store.NewID()
@@ -342,13 +361,15 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 		if i > 0 {
 			req = fmt.Sprintf("%s:%d", s.RequestID, i+1)
 		}
-		payloads = append(payloads, event.InputReceived{ChatID: chat.ID, Text: in.Text, Quotes: in.Quotes, RequestID: req})
+		payloads = append(payloads, event.InputReceived{ChatID: chat.ID, Text: in.Text, Quotes: in.Quotes,
+			Attachments: in.Attachments, RequestID: req})
 	}
 	// If this append fails, the retraction stays: the turn is gone and the user can send again.
 	events, err := e.c.Log.Append(ctx, "run:"+runID, payloads...)
 	if err != nil {
 		return Ref{}, err
 	}
+	e.claimFiles(ctx, runID, chat.ID, s.Attachments)
 	e.log.Info("run queued to replace the last turn", "run", runID, "chat", chat.ID, "retracted", r.Runs)
 	e.startLocked(runID)
 	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[len(events)-1].Seq}, nil
@@ -360,6 +381,10 @@ func (e *Engine) replaceFromLocked(ctx context.Context, s Spec) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
+	sent, err := e.checkFiles(ctx, chat.ID, s.Attachments)
+	if err != nil {
+		return Ref{}, err
+	}
 	r, err := e.retractFrom(ctx, chat, s.ReplaceFrom)
 	if err != nil {
 		return Ref{}, err
@@ -368,10 +393,11 @@ func (e *Engine) replaceFromLocked(ctx context.Context, s Spec) (Ref, error) {
 	// If this append fails, the retraction stays, as in replaceLocked.
 	events, err := e.c.Log.Append(ctx, "run:"+runID,
 		event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: chat.Model, Origin: "user", RequestID: s.RequestID},
-		event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, RequestID: s.RequestID})
+		event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID})
 	if err != nil {
 		return Ref{}, err
 	}
+	e.claimFiles(ctx, runID, chat.ID, s.Attachments)
 	e.log.Info("run queued to replace from a run", "run", runID, "chat", chat.ID, "from", s.ReplaceFrom, "retracted", r.Runs)
 	e.startLocked(runID)
 	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[1].Seq}, nil
@@ -379,9 +405,10 @@ func (e *Engine) replaceFromLocked(ctx context.Context, s Spec) (Ref, error) {
 
 // Rewound is a rewind's result: the last turn.retracted's seq and the rewound run's first input.
 type Rewound struct {
-	Seq    int64
-	Text   string
-	Quotes []event.Quote // nil = none
+	Seq         int64
+	Text        string
+	Quotes      []event.Quote      // nil = none
+	Attachments []event.Attachment // nil = none
 }
 
 // Rewind retracts runID and every later run of the chat that still has a message.
@@ -400,12 +427,14 @@ func (e *Engine) Rewind(ctx context.Context, chatID, runID string) (Rewound, err
 		return Rewound{}, err
 	}
 	e.log.Info("chat rewound", "chat", chat.ID, "run", runID, "retracted", r.Runs)
-	return Rewound{Seq: r.Seq, Text: r.Inputs[0].Text, Quotes: r.Inputs[0].Quotes}, nil
+	return Rewound{Seq: r.Seq, Text: r.Inputs[0].Text, Quotes: r.Inputs[0].Quotes,
+		Attachments: r.Inputs[0].Attachments}, nil
 }
 
 type userInput struct {
-	Text   string
-	Quotes []event.Quote
+	Text        string
+	Quotes      []event.Quote
+	Attachments []event.Attachment
 }
 
 // retraction is what retractFrom appended: Seq is the last turn.retracted's seq, Inputs the first retracted
@@ -467,7 +496,8 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 		if err := json.Unmarshal(m.Parts, &parts); err != nil {
 			return retraction{}, fmt.Errorf("message %d: %w", m.Seq, err)
 		}
-		inputs = append(inputs, userInput{Text: textOf(parts), Quotes: event.QuotesOf(parts)})
+		inputs = append(inputs, userInput{Text: textOf(parts), Quotes: event.QuotesOf(parts),
+			Attachments: event.AttachmentsOf(parts)})
 	}
 	if len(inputs) == 0 {
 		return retraction{}, ErrBadInput
@@ -485,9 +515,44 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 	return retraction{Seq: events[len(events)-1].Seq, Runs: len(payloads), Inputs: inputs}, nil
 }
 
+// validIDs is true for at most maxAttachments ids, none empty, none twice.
+func validIDs(ids []string) bool {
+	if len(ids) > maxAttachments {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+// checkFiles is Files.Check for ids; nothing to check gives nil. A send calls it before it appends anything.
+func (e *Engine) checkFiles(ctx context.Context, chatID string, ids []string) ([]event.Attachment, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return e.c.Files.Check(ctx, chatID, ids)
+}
+
+// claimFiles moves a sent input's files under its chat. A failure is logged and the send stands: the files stay
+// where Text still finds them.
+func (e *Engine) claimFiles(ctx context.Context, runID, chatID string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if err := e.c.Files.Claim(ctx, chatID, ids); err != nil {
+		e.log.Warn("claim attachments", "run", runID, "chat", chatID, "error", err)
+	}
+}
+
 // sendLocked adds an input to the chat's active run; a cut-off run is resumed by it. The caller holds mu.
-func (e *Engine) sendLocked(ctx context.Context, chat store.ChatRow, s Spec) (Ref, error) {
-	payloads := []event.Payload{event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, RequestID: s.RequestID}}
+func (e *Engine) sendLocked(ctx context.Context, chat store.ChatRow, s Spec, sent []event.Attachment) (Ref, error) {
+	payloads := []event.Payload{event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent,
+		RequestID: s.RequestID}}
 	resume := chat.ActiveState == string(Interrupted)
 	if resume {
 		payloads = append(payloads, event.RunResumed{ChatID: chat.ID})
@@ -496,6 +561,7 @@ func (e *Engine) sendLocked(ctx context.Context, chat store.ChatRow, s Spec) (Re
 	if err != nil {
 		return Ref{}, err
 	}
+	e.claimFiles(ctx, chat.ActiveRun, chat.ID, s.Attachments)
 	if resume {
 		e.log.Info("run resumed by a new input", "run", chat.ActiveRun, "chat", chat.ID)
 		e.startLocked(chat.ActiveRun)
@@ -1100,6 +1166,9 @@ func (e *Engine) askTitle(w *worker, lease sched.Lease, st State) (string, error
 				if first == "" {
 					first = q.Reply // a message of only replied quotes is titled from its first reply
 				}
+			}
+			if files := event.AttachmentsOf(parts); first == "" && len(files) > 0 {
+				first = files[0].Name // a message of only files is titled from its first file
 			}
 			break
 		}
