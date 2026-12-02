@@ -690,6 +690,7 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 		p, _ = e.c.Profiles.Get(defaultProfile)
 	}
 	window := defaultContextSize
+	vision := false // an unknown model sees nothing
 	model, err := e.c.Model(ctx, chat.Model)
 	var refused *provider.RefusedError
 	switch {
@@ -701,11 +702,13 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 			window = model.Context
 		}
 		size = window
+		vision = model.Vision
 	}
 	in, err := e.input(ctx, State{ChatID: chatID, Model: chat.Model}, p.SystemPrompt(e.now()))
 	if err != nil {
 		return ContextUse{}, err
 	}
+	in.Vision = vision
 	plan := budget.Assemble(in, budget.NewWindow(window))
 	return ContextUse{Used: plan.Tokens, Size: size, Parts: plan.Parts}, nil
 }
@@ -893,6 +896,7 @@ func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepare
 		return fail(err)
 	}
 	in.FixedTokens = w.fixedTokens
+	in.Vision = model.Vision
 	return st, prepared{lease: lease, model: model, contextSize: contextSize, in: in, win: budget.NewWindow(contextSize)}, stepOutcome{}
 }
 
@@ -1465,7 +1469,7 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 		}
 		msg := budget.Message{Seq: m.Seq, Role: m.Role, Parts: parts, Failed: m.Failed, Retracted: m.Retracted}
 		if m.Role == "user" && !m.Retracted {
-			if msg.Files, err = e.files(ctx, parts); err != nil {
+			if msg.Files, msg.Images, err = e.files(ctx, parts); err != nil {
 				return in, err
 			}
 		}
@@ -1479,11 +1483,16 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 	return in, nil
 }
 
-// files reads the text attachments of a user message; a file that is gone is sent as missingFile, and images are
-// left out until the model can see them.
-func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget.File, error) {
+// files reads the text attachments of a user message, a file that is gone sent as missingFile, and lists its
+// images; their bytes are read by the provider when it sends them.
+func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget.File, []budget.Image, error) {
 	var out []budget.File
+	var images []budget.Image
 	for _, a := range event.AttachmentsOf(parts) {
+		if a.Kind == "image" {
+			images = append(images, budget.Image{ID: a.ID, Name: a.Name})
+			continue
+		}
 		if a.Kind != "text" {
 			continue
 		}
@@ -1494,12 +1503,12 @@ func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget
 			case err == nil:
 				text = t
 			case !errors.Is(err, attachments.ErrNotFound):
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		out = append(out, budget.File{Name: a.Name, Text: text})
 	}
-	return out, nil
+	return out, images, nil
 }
 
 // summary reads the compaction behind a summary row: the row has its text, the event its first kept message.

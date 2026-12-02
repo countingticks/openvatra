@@ -112,12 +112,14 @@ type fixture struct {
 	thinking     provider.Thinking // what the model reports about thinking; the zero value is none
 	instructions string            // the user's global instructions; read at each run's first answer
 	files        *fakeFiles        // the engine's Files; nil until a test sets one before newEngine
+	vision       bool              // whether the model reports it sees images, read at each call
 }
 
-// fakeFiles is a Files over a map of id to text; Check and Claim record their calls.
+// fakeFiles is a Files over a map of id to text, and of id to name for images; Check and Claim record their calls.
 type fakeFiles struct {
 	mu       sync.Mutex
 	texts    map[string]string
+	images   map[string]string
 	checks   [][]string // the ids of each Check
 	chatIDs  []string   // the chat id of each Check
 	claims   [][]string // chat id first, then the ids, of each Claim
@@ -131,6 +133,10 @@ func (ff *fakeFiles) Check(_ context.Context, chatID string, ids []string) ([]ev
 	ff.chatIDs = append(ff.chatIDs, chatID)
 	out := make([]event.Attachment, 0, len(ids))
 	for _, id := range ids {
+		if name, ok := ff.images[id]; ok {
+			out = append(out, event.Attachment{ID: id, Kind: "image", Name: name, Mime: "image/png", Size: 1, Tokens: budget.ImageTokens})
+			continue
+		}
 		text, ok := ff.texts[id]
 		if !ok {
 			return nil, attachments.ErrNotFound
@@ -189,7 +195,7 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 			if err := f.modelErrs[id]; err != nil {
 				return provider.Model{}, err
 			}
-			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking}, nil
+			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking, Vision: f.vision}, nil
 		},
 		Sched:        f.sched,
 		Profiles:     f.profiles,
@@ -377,7 +383,8 @@ func (f *fixture) runState(runID string) string {
 	return row.State
 }
 
-// prompt is the role and text of each message of request i (from 0) after the system prompt.
+// prompt is the role and parts of each message of request i (from 0) after the system prompt: text as is, an image
+// as <image:REF>, concatenated.
 func (f *fixture) prompt(i int) []string {
 	f.t.Helper()
 	reqs := f.model.Requests()
@@ -386,7 +393,15 @@ func (f *fixture) prompt(i int) []string {
 	}
 	var out []string
 	for _, m := range reqs[i].Messages[1:] {
-		out = append(out, m.Role+":"+m.Parts[0].Text)
+		var b strings.Builder
+		for _, p := range m.Parts {
+			if p.Kind == provider.PartImage {
+				b.WriteString("<image:" + p.Ref + ">")
+			} else {
+				b.WriteString(p.Text)
+			}
+		}
+		out = append(out, m.Role+":"+b.String())
 	}
 	return out
 }
@@ -2848,6 +2863,39 @@ func TestTextAttachmentsReachTheModel(t *testing.T) {
 		}
 		if want := budget.EstimateTokens(budget.FileBlock("a.txt", "alpha")); use.Parts.Files != want {
 			t.Errorf("Parts.Files = %d, want %d (parts %+v)", use.Parts.Files, want, use.Parts)
+		}
+	})
+}
+
+func TestImageAttachmentsReachTheModel(t *testing.T) {
+	img := event.Attachment{ID: "img1", Kind: "image", Name: "img1.png", Mime: "image/png", Size: 1, Tokens: budget.ImageTokens}
+	newImageFixture := func(t *testing.T, vision bool) (*fixture, Ref) {
+		t.Helper()
+		f := newFixture(t)
+		f.vision = vision
+		f.useFiles(map[string]string{}, answer("ok"))
+		return f, f.resumeWithFiles("why?", img)
+	}
+	t.Run("a model with vision gets the image as a part before the text", func(t *testing.T) {
+		f, _ := newImageFixture(t, true)
+		if got, want := f.prompt(0), []string{"user:<image:img1>why?"}; !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+	t.Run("a model without vision gets the placeholder", func(t *testing.T) {
+		f, _ := newImageFixture(t, false)
+		if got, want := f.prompt(0), []string{"user:[image: img1.png]\n\nwhy?"}; !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+	t.Run("ContextUse with vision counts the image under Parts.Files", func(t *testing.T) {
+		f, ref := newImageFixture(t, true)
+		use, err := f.eng.ContextUse(bg, ref.ChatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if use.Parts.Files != budget.ImageTokens {
+			t.Errorf("Parts.Files = %d, want %d (parts %+v)", use.Parts.Files, budget.ImageTokens, use.Parts)
 		}
 	})
 }
