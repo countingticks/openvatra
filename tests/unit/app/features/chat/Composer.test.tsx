@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Provider } from 'react-redux'
 import type { Attachment } from '@app/core/generated'
+import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
 import type { SlashCommand } from '@app/features/chat/slashCommands'
@@ -28,13 +29,22 @@ type OnSend = React.ComponentProps<typeof Composer>['onSend']
 
 function show(
   storage: Record<string, string> = {},
-  onSend: OnSend = vi.fn().mockResolvedValue(undefined)
+  onSend: OnSend = vi.fn().mockResolvedValue(undefined),
+  imageWarning?: ChipWarning
 ): ReturnType<typeof renderWithStore> & {
   handle: React.RefObject<ComposerHandle | null>
 } {
   const handle = createRef<ComposerHandle>()
   const rendered = renderWithStore(
-    <Composer chatId="c1" answering={false} onSend={onSend} onStop={vi.fn()} footer={null} ref={handle} />,
+    <Composer
+      chatId="c1"
+      answering={false}
+      imageWarning={imageWarning}
+      onSend={onSend}
+      onStop={vi.fn()}
+      footer={null}
+      ref={handle}
+    />,
     {},
     { storage }
   )
@@ -509,6 +519,53 @@ describe('Composer attachments', () => {
     expect(thumb).toHaveAttribute('src', `data:image/png;base64,${btoa('png!')}`)
     const asked = coreHttp.requests.find((r) => r.url.includes('/content'))
     expect(asked && new URL(asked.url).search).toBe('?thumb=1')
+  })
+
+  describe('image warning', () => {
+    const warning = { text: "This model can't see images" }
+    const imageStored = (): Record<string, string> => ({
+      'chat.attachments:c1': JSON.stringify([
+        attachment({ kind: 'image', mime: 'image/png', name: 'shot.png' })
+      ])
+    })
+    const textStored = (): Record<string, string> => ({
+      'chat.attachments:c1': JSON.stringify([attachment()])
+    })
+
+    it('shows the warning on an image chip, and Enter sends nothing and keeps the text', async () => {
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      show(imageStored(), onSend, warning)
+      fireEvent.change(box(), { target: { value: 'describe' } })
+
+      fireEvent.keyDown(box(), { key: 'Enter' })
+
+      expect(screen.getByText("This model can't see images")).toBeInTheDocument()
+      expect(onSend).not.toHaveBeenCalled()
+      expect(box()).toHaveValue('describe')
+      const send = screen.getByRole('button', { name: /^Send/ })
+      expect(send).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(send)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(await showHint(send)).toHaveTextContent("This model can't see images")
+    })
+
+    it('sends once the image chip is removed', async () => {
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      show(imageStored(), onSend, warning)
+      fireEvent.change(box(), { target: { value: 'hi' } })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }))
+      fireEvent.keyDown(box(), { key: 'Enter' })
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+    })
+
+    it('never shows the warning on a text chip', () => {
+      show(textStored(), undefined, warning)
+
+      expect(screen.getByText('notes.txt')).toBeInTheDocument()
+      expect(screen.queryByText("This model can't see images")).toBeNull()
+    })
   })
 
   it('refuses an 11th file without uploading it', async () => {

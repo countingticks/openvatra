@@ -2,11 +2,18 @@ import { FileText, Image, LoaderCircle, X } from 'lucide-react'
 import { cn } from '@app/lib/utils'
 import { Hint } from '@app/ui/Hint'
 
+export interface ChipWarning {
+  text: string
+  action?: { label: string; onClick(): void }
+}
+
 interface AttachmentChipProps {
   name: string
   status: 'uploading' | 'done' | 'error'
   /** status 'error': shown under the name. */
   error?: string
+  /** Shown under the name, unless there is an error. */
+  warning?: ChipWarning
   /** A data: URL shown in place of the file icon. */
   thumbnail?: string
   /** Shows the image icon instead of the file icon (an image whose thumbnail isn't there yet). */
@@ -21,6 +28,7 @@ export function AttachmentChip({
   name,
   status,
   error,
+  warning,
   thumbnail,
   image,
   onRemove,
@@ -70,6 +78,20 @@ export function AttachmentChip({
           </span>
         )}
         {failed && <span className="text-xs leading-4 text-destructive">{error}</span>}
+        {!failed && warning && (
+          <span className="flex flex-col items-start gap-0.5 text-xs leading-4">
+            <span className="text-warning">{warning.text}</span>
+            {warning.action && (
+              <button
+                type="button"
+                onClick={warning.action.onClick}
+                className="rounded-sm text-left underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {warning.action.label}
+              </button>
+            )}
+          </span>
+        )}
       </div>
       {onRemove && (
         <Hint label="Remove">

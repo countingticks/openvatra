@@ -6,6 +6,7 @@ import { QuoteCard } from './QuoteCard'
 import { SlashMenu } from './SlashMenu'
 import { commandReason, matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
 import { Hint } from '@app/ui/Hint'
+import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { FileChip } from '@app/features/runs'
 import { useComposerFiles } from './useComposerFiles'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
@@ -58,6 +59,8 @@ export interface ComposerHandle {
 }
 
 interface ComposerProps {
+  /** Set when the chat's model can't see images: image chips show it and Send waits while one is attached. */
+  imageWarning?: ChipWarning | null
   ref?: React.Ref<ComposerHandle>
   chatId: string | undefined
   /** The chat's active run is queued or running: the button stops it, and Enter queues the message. */
@@ -75,6 +78,7 @@ export function Composer({
   ref,
   chatId,
   answering,
+  imageWarning,
   onSend,
   onStop,
   footer,
@@ -196,10 +200,13 @@ export function Composer({
   const hasReply = quotes.some((quote) => quote.reply)
   const sendable = hasText(text) || hasReply || files.some((file) => file.status !== 'error')
 
+  // A model without vision can't take a picture: Send waits until the picture goes or the model changes.
+  const blocked = !!imageWarning && files.some((file) => file.image && file.status !== 'error')
+
   async function send(): Promise<void> {
     const sentKey = key
     const sentChatId = chatId
-    if (!sendable || status(sentKey).status === 'sending') return
+    if (blocked || !sendable || status(sentKey).status === 'sending') return
     const sending = fire(sentKey, { type: 'send', requestId: crypto.randomUUID() })
     if (sending.status !== 'sending') return
     try {
@@ -285,6 +292,7 @@ export function Composer({
                   image={file.image}
                   attachment={file.attachment}
                   error={file.error}
+                  warning={imageWarning && file.image ? imageWarning : undefined}
                   onRemove={() => removeFile(file.key)}
                 />
               </li>
@@ -365,13 +373,17 @@ export function Composer({
             </Hint>
           ) : (
             sendable && (
-              <Hint label="Send" shortcut="Enter">
+              <Hint
+                label={blocked ? "This model can't see images" : 'Send'}
+                shortcut={blocked ? undefined : 'Enter'}
+              >
                 <button
                   type="button"
-                  aria-label="Send (Enter)"
+                  aria-label={blocked ? 'Send' : 'Send (Enter)'}
+                  aria-disabled={blocked ? true : undefined}
                   disabled={sending}
                   onClick={() => void send()}
-                  className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-disabled:opacity-50"
                 >
                   <ArrowUp aria-hidden className="size-5" strokeWidth={2.4} />
                 </button>

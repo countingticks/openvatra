@@ -1705,3 +1705,58 @@ describe('ChatScreen with a long chat', () => {
     expect(screen.queryByText('Question 5')).not.toBeInTheDocument()
   })
 })
+
+describe('ChatScreen image warning', () => {
+  const stored = {
+    'chat.attachments:c1': JSON.stringify([
+      { id: 'a1', kind: 'image', mime: 'image/png', name: 'shot.png', size: 10, tokens: 100 }
+    ])
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('offers the first vision model, and switching sets it on the chat', async () => {
+    const { coreHttp } = show({
+      open: {},
+      storage: stored,
+      models: [model('tiny'), model('seer', { vision: true, name: 'Seer' })]
+    })
+    coreHttp.respond('PATCH', '/api/chats/c1', () => ({ status: 200, body: chatBody() }))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to Seer' }))
+
+    await waitFor(() =>
+      expect(coreWrites(coreHttp)).toContainEqual({
+        method: 'PATCH',
+        path: '/api/chats/c1',
+        body: { model: 'seer' }
+      })
+    )
+  })
+
+  it('without a vision model offers to get one in Settings, on More', async () => {
+    const { store } = show({ open: {}, storage: stored })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Get a vision model…' }))
+
+    const ui = store.getState().ui
+    expect(ui.settingsOpen).toBe(true)
+    expect(ui.settingsSection).toBe('models')
+    expect(ui.modelsTab).toBe('more')
+  })
+
+  it('shows no warning when the chat model can see images', async () => {
+    show({ open: {}, storage: stored, models: [model('tiny', { vision: true })] })
+
+    await screen.findByRole('button', { name: 'Remove shot.png' })
+
+    expect(screen.queryByText("This model can't see images")).toBeNull()
+  })
+})

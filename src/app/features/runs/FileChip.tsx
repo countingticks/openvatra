@@ -1,6 +1,6 @@
 import { useAttachmentImageQuery } from '@app/core/attachments'
 import type { Attachment } from '@app/core/generated'
-import { AttachmentChip } from '@app/ui/AttachmentChip'
+import { AttachmentChip, type ChipWarning } from '@app/ui/AttachmentChip'
 
 interface FileChipProps {
   name: string
@@ -10,6 +10,7 @@ interface FileChipProps {
   /** An image that has no attachment yet (still uploading) shows the image icon. */
   image?: boolean
   error?: string
+  warning?: ChipWarning
   onRemove?(): void
   onOpen?(): void
 }
