@@ -21,8 +21,16 @@ export const attachmentsApi = coreApi.injectEndpoints({
         return { url: '/api/attachments', method: 'POST', body }
       },
       invalidatesTags: []
+    }),
+    // The text the model reads, as core extracted it; the generated client would parse it as JSON.
+    attachmentText: build.query<string, { id: string }>({
+      query: ({ id }) => ({
+        url: `/api/attachments/${encodeURIComponent(id)}/content`,
+        responseHandler: 'text'
+      }),
+      providesTags: []
     })
   })
 })
 
-export const { useUploadAttachmentMutation } = attachmentsApi
+export const { useUploadAttachmentMutation, useAttachmentTextQuery } = attachmentsApi

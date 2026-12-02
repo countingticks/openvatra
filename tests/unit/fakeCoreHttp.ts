@@ -75,6 +75,9 @@ const encodeFrame = (frame: Frame): Uint8Array =>
 
 function reply(status: number, body: unknown): Response {
   if (body === undefined) return new Response(null, { status })
+  // A string is a text body as it is (an attachment's content); everything else is JSON.
+  if (typeof body === 'string')
+    return new Response(body, { status, headers: { 'content-type': 'text/plain' } })
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
