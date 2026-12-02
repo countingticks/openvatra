@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Pencil } from 'lucide-react'
 import type { Attachment, Quote } from '@app/core/generated'
 import { cn } from '@app/lib/utils'
-import { AttachmentChip } from '@app/ui/AttachmentChip'
 import { Button } from '@app/ui/button'
 import { Hint } from '@app/ui/Hint'
 import { AnswerActions } from './AnswerActions'
 import { AnswerBlock } from './AnswerBlock'
 import { AttachmentPreview } from './AttachmentPreview'
+import { FileChip } from './FileChip'
 import { thoughtLabel } from './answerText'
 import { InputEditor } from './InputEditor'
 import { LiveEntry } from './LiveEntry'
@@ -110,7 +110,12 @@ export function Transcript({
               >
                 {entry.attachments.map((file) => (
                   <li key={file.id} className="shrink-0">
-                    <AttachmentChip name={file.name} status="done" onOpen={() => setPreviewing(file)} />
+                    <FileChip
+                      attachment={file}
+                      name={file.name}
+                      status="done"
+                      onOpen={() => setPreviewing(file)}
+                    />
                   </li>
                 ))}
               </ul>

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Attachment, Quote } from '@app/core/generated'
-import { AttachmentChip } from '@app/ui/AttachmentChip'
 import { Button } from '@app/ui/button'
 import { Hint } from '@app/ui/Hint'
+import { FileChip } from './FileChip'
 import { QuoteBlock } from './QuoteBlock'
 
 /** A message edited in place: Enter sends, Shift+Enter breaks the line, Esc cancels. */
@@ -55,7 +55,8 @@ export function InputEditor({
         <ul aria-label="Attached files" className="flex max-w-full gap-2 overflow-x-auto pb-1">
           {files.map((file) => (
             <li key={file.id} className="shrink-0">
-              <AttachmentChip
+              <FileChip
+                attachment={file}
                 name={file.name}
                 status="done"
                 onRemove={pending ? undefined : () => setFiles(files.filter((x) => x.id !== file.id))}
