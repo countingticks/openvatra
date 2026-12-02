@@ -4,9 +4,71 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"strings"
 	"testing"
 )
+
+// encodeImage is a w × h image of colour c, encoded as "image/png" or "image/jpeg".
+func encodeImage(t *testing.T, format string, w, h int, c color.Color) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	var err error
+	switch format {
+	case "image/png":
+		err = png.Encode(&buf, img)
+	case "image/jpeg":
+		err = jpeg.Encode(&buf, img, nil)
+	default:
+		t.Fatalf("format %q", format)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestExtractImages(t *testing.T) {
+	red := color.NRGBA{200, 40, 40, 255}
+	pngData := encodeImage(t, "image/png", 8, 8, red)
+	jpegData := encodeImage(t, "image/jpeg", 8, 8, red)
+	for name, tc := range map[string]struct {
+		file, source string
+		data         []byte
+		mime         string
+		err          error
+	}{
+		"a PNG":                  {file: "photo.png", data: pngData, mime: "image/png"},
+		"a JPEG":                 {file: "photo.jpg", data: jpegData, mime: "image/jpeg"},
+		"a JPEG in capitals":     {file: "photo.JPEG", data: jpegData, mime: "image/jpeg"},
+		"a JPEG named webp":      {file: "photo.webp", data: jpegData, mime: "image/jpeg"},
+		"too wide":               {file: "a.png", data: encodeImage(t, "image/png", 4097, 1, red), err: ErrImageTooLarge},
+		"the largest side":       {file: "a.png", data: encodeImage(t, "image/png", 4096, 4096, red), mime: "image/png"},
+		"a header only":          {file: "a.png", data: []byte("\x89PNG\r\n\x1a\n"), err: ErrUnreadable},
+		"real WebP":              {file: "a.webp", data: []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), err: ErrType},
+		"text named png":         {file: "a.png", data: []byte("just text"), err: ErrType},
+		"an image with a source": {file: "a.png", source: "pdf", data: pngData, err: ErrType},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Extract(tc.file, tc.data, tc.source)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if tc.err == nil && (got != Extracted{Kind: "image", Mime: tc.mime}) {
+				t.Fatalf("Extract = %+v", got)
+			}
+		})
+	}
+}
 
 // docx builds a minimal Word file whose word/document.xml is the given body inside w:document/w:body.
 func docx(t *testing.T, documentXML string) []byte {
@@ -76,7 +138,7 @@ func TestExtractRefuses(t *testing.T) {
 	}{
 		"invalid UTF-8":        {name: "a.txt", data: []byte{'a', 0xff, 'b'}, want: ErrType},
 		"a NUL byte":           {name: "a.txt", data: []byte("a\x00b"), want: ErrType},
-		"a PNG":                {name: "photo.png", data: []byte("\x89PNG\r\n\x1a\n"), want: ErrType},
+		"a GIF":                {name: "photo.gif", data: []byte("GIF89a"), want: ErrType},
 		"a pdf without source": {name: "report.pdf", data: []byte("%PDF-1.7"), want: ErrType},
 		"an exe":               {name: "a.exe", data: []byte("MZ"), want: ErrType},
 		"pdf source on a txt":  {name: "paper.txt", source: "pdf", data: []byte("text"), want: ErrType},

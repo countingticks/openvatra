@@ -1146,3 +1146,23 @@ func TestWithoutADatabaseNothingIsRecordedOrMeasured(t *testing.T) {
 		t.Fatalf("choice = %+v, want an estimate", got)
 	}
 }
+
+func TestVisionOf(t *testing.T) {
+	proj := `D:\m\mmproj-qwen.gguf`
+	for name, tc := range map[string]struct {
+		args string
+		m    models.Model
+		want bool
+	}{
+		"chat model with a projector":    {m: models.Model{ID: "qwen", Kind: models.KindChat, MMProj: proj}, want: true},
+		"projector turned off by args":   {args: "--no-mmproj", m: models.Model{ID: "qwen", Kind: models.KindChat, MMProj: proj}},
+		"chat model without a projector": {m: models.Model{ID: "qwen", Kind: models.KindChat}},
+		"embedding model with projector": {m: models.Model{ID: "qwen", Kind: models.KindEmbedding, MMProj: proj}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := visionOf(resolved(tc.args), tc.m); got != tc.want {
+				t.Fatalf("visionOf = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

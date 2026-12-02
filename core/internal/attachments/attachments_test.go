@@ -1,8 +1,10 @@
 package attachments
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/color"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -129,11 +131,36 @@ func TestPutCleansTheNameAndWritesNothingOnAnExtractionError(t *testing.T) {
 	if a.Name != "x.txt" {
 		t.Fatalf("name = %q", a.Name)
 	}
-	if _, err := f.svc.Put(ctx, Upload{Name: "photo.png", Data: []byte("\x89PNG")}); !errors.Is(err, ErrType) {
+	if _, err := f.svc.Put(ctx, Upload{Name: "photo.png", Data: []byte("\x89PNG\r\n\x1a\n")}); !errors.Is(err, ErrUnreadable) {
 		t.Fatalf("png: %v", err)
+	}
+	if _, err := f.svc.Put(ctx, Upload{Name: "photo.gif", Data: []byte("GIF89a")}); !errors.Is(err, ErrType) {
+		t.Fatalf("gif: %v", err)
 	}
 	if got := f.files(t); len(got) != 2 {
 		t.Fatalf("files = %v", got)
+	}
+}
+
+func TestPutStoresAnImageWithoutText(t *testing.T) {
+	f := newFixture(t)
+	data := encodeImage(t, "image/png", 4, 4, color.NRGBA{1, 2, 3, 255})
+	a := f.put(t, Upload{Name: "shot.png", Data: data})
+	if a.Kind != "image" || a.Tokens != 768 || a.Size != int64(len(data)) {
+		t.Fatalf("attachment = %+v", a)
+	}
+	if got := f.files(t); !reflect.DeepEqual(got, []string{"pending/" + a.ID}) {
+		t.Fatalf("files = %v", got)
+	}
+	chat := f.newChat(t)
+	if err := f.svc.Claim(ctx, chat, []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.files(t); !reflect.DeepEqual(got, []string{chat + "/" + a.ID}) {
+		t.Fatalf("files after claim = %v", got)
+	}
+	if _, err := f.svc.Text(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("text: %v", err)
 	}
 }
 
@@ -303,5 +330,34 @@ func TestCleanPendingRemovesStaleAndOrphanFiles(t *testing.T) {
 	}
 	if f.text(t, fresh.ID) != "new" {
 		t.Fatal("fresh text lost")
+	}
+}
+
+func TestImageAndThumbnail(t *testing.T) {
+	f := newFixture(t)
+	data := encodeImage(t, "image/png", 1200, 600, color.NRGBA{9, 9, 9, 255})
+	a := f.put(t, Upload{Name: "big.png", Data: data})
+	mime, got, err := f.svc.Image(ctx, a.ID)
+	if err != nil || mime != "image/png" || !bytes.Equal(got, data) {
+		t.Fatalf("Image = %q, %d bytes, %v", mime, len(got), err)
+	}
+	mime, thumb, err := f.svc.Thumbnail(ctx, a.ID)
+	if err != nil || mime != "image/png" {
+		t.Fatalf("Thumbnail = %q, %v", mime, err)
+	}
+	if _, w, h := decodeSize(t, thumb); w != 512 || h != 256 {
+		t.Fatalf("thumbnail = %d x %d", w, h)
+	}
+
+	text := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+	if _, _, err := f.svc.Image(ctx, text.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("image of text: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(f.dir, "pending", a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Image(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("image without its file: %v", err)
 	}
 }

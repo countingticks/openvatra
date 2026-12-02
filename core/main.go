@@ -345,8 +345,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return models.Owner{Name: n, Tags: t}, ok
 	}
 	listModels := func() ([]models.Model, error) {
-		found, err := models.Discover(resolve().ModelsDir)
-		return models.Describe(found, owner), err
+		c := resolve()
+		found, err := models.Discover(c.ModelsDir)
+		described := models.Describe(found, owner)
+		for i := range described {
+			described[i].Vision = visionOf(c, described[i])
+		}
+		return described, err
 	}
 	// A finished download changes what is on disk: tell every listener to re-read the models.
 	sources := []downloads.Source{downloads.CatalogSource(entries)}
@@ -569,6 +574,11 @@ func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement)
 	}
 }
 
+// visionOf reports whether chat model m sees images under c: a projector was found and its arguments don't turn it off.
+func visionOf(c llamacpp.Resolved, m models.Model) bool {
+	return m.Kind == models.KindChat && m.MMProj != "" && c.UseMMProj(m.ID)
+}
+
 // toProviderModels is the models folder as the provider seam shows it: readable chat and embedding models, in order.
 // A chat model's Context is the size it loads with under r.
 func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor) []provider.Model {
@@ -577,7 +587,7 @@ func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, ne
 		switch m.Kind {
 		case models.KindChat:
 			out = append(out, provider.Model{
-				ID: m.ID, Kind: provider.ModelChat, Vision: m.MMProj != "" && c.UseMMProj(m.ID),
+				ID: m.ID, Kind: provider.ModelChat, Vision: visionOf(c, m),
 				Context:  chosen(c, m, r, needs).Context,
 				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Efforts: m.Thinking.Efforts},
 			})

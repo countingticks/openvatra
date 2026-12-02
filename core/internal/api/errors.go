@@ -75,6 +75,8 @@ var errorTable = []mapped{
 		"This file is too large to attach (at most 20 MB)."},
 	{attachments.ErrTooMuchText, http.StatusRequestEntityTooLarge, "attachment_too_large",
 		"This file has too much text to attach (at most 1,000,000 characters)."},
+	{attachments.ErrImageTooLarge, http.StatusRequestEntityTooLarge, "attachment_too_large",
+		"This image is too large to attach (at most 4,096 pixels on a side)."},
 	{attachments.ErrType, http.StatusUnsupportedMediaType, "attachment_type", "This file type can't be attached."},
 	{attachments.ErrEmpty, http.StatusUnprocessableEntity, "attachment_empty", "No text found in this file."},
 	{attachments.ErrUnreadable, http.StatusUnprocessableEntity, "attachment_unreadable", "This file couldn't be read."},

@@ -28,6 +28,8 @@ type Model struct {
 	// MMProj is the vision projector file in the same folder, or "" if there is none. With several projectors in
 	// one folder, the one whose name shares the longest start with the model's (qwen-7b-q4 → qwen-7b-mmproj).
 	MMProj string
+	// Vision is set by the caller, not by Discover or Describe: the model gets its projector when it loads.
+	Vision bool
 	// SizeBytes is the size on disk; for split models, all parts together.
 	SizeBytes int64
 	// Kind comes from the GGUF header (chat, embedding or unreadable); Error says why when it is unreadable.
