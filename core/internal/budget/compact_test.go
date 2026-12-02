@@ -3,6 +3,8 @@ package budget
 import (
 	"strings"
 	"testing"
+
+	"github.com/countingticks/openvatra/core/internal/provider"
 )
 
 func pieceLines(piece []Message) string {
@@ -143,6 +145,23 @@ func TestCompactRequest(t *testing.T) {
 		r.Messages[1].Parts[0].Text != want {
 		t.Fatalf("request = %+v", r)
 	}
+
+	t.Run("an image is its placeholder, never a part", func(t *testing.T) {
+		shot := withImages(msg(1, "user", "look"), "a.png")
+		pieces := Pieces([]Message{shot}, w, 20)
+		if len(pieces) != 1 {
+			t.Fatalf("pieces = %d", len(pieces))
+		}
+		r := CompactRequest("m", "SYS", "", "", pieces[0], w)
+		for _, m := range r.Messages {
+			if len(m.Parts) != 1 || m.Parts[0].Kind != provider.PartText {
+				t.Fatalf("parts = %+v", m.Parts)
+			}
+		}
+		if got := r.Messages[1].Parts[0].Text; !strings.Contains(got, "User: [image: a.png]\n\nlook") {
+			t.Fatalf("user = %q", got)
+		}
+	})
 
 	r = CompactRequest("m", "SYS", "OLD", "", piece, w)
 	if !strings.HasPrefix(r.Messages[1].Parts[0].Text, "Previous summary:\nOLD\n\n") {

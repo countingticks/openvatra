@@ -207,7 +207,7 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 			}).
 			WithStatus(http.StatusAccepted).
 			WithErrors("invalid_request", "bad_request", "chat_not_found", "run_not_found", "model_not_found",
-				"no_chat_model", "chat_busy", "attachment_not_found", "chat_unavailable"),
+				"no_chat_model", "chat_busy", "attachment_not_found", "model_no_vision", "chat_unavailable"),
 		JSON(http.MethodGet, "/api/runs/{id}", UI, "getRun", "One run's state",
 			func(ctx context.Context, in RunPath) (RunSnapshot, error) {
 				if err := ready(); err != nil {

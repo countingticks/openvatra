@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,18 @@ var _ provider.Chat = (*Provider)(nil)
 
 type wireMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"` // a string, or []wireContent when the message has image parts
+}
+
+// wireContent is one item of an OpenAI content array: a text or an image_url.
+type wireContent struct {
+	Type     string   `json:"type"`
+	Text     string   `json:"text,omitempty"`
+	ImageURL *wireURL `json:"image_url,omitempty"`
+}
+
+type wireURL struct {
+	URL string `json:"url"`
 }
 
 type wireUsage struct {
@@ -66,7 +78,7 @@ type chunk struct {
 // Complete streams one answer from llama-server. It holds the chat slot for req.Model until it returns, so the model
 // is never swapped out mid-answer.
 func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func(provider.Delta)) (provider.Result, error) {
-	msgs, err := wireMessages(req.Messages)
+	msgs, err := wireMessages(ctx, req.Messages, p.cfg.Image)
 	if err != nil {
 		return provider.Result{}, err
 	}
@@ -130,21 +142,49 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	return res, err
 }
 
-// wireMessages flattens messages to llama-server's role/content form. Reasoning is never sent back to the model.
-func wireMessages(in []provider.Message) ([]wireMessage, error) {
+// wireMessages flattens messages to llama-server's role/content form: a string, or a content array in part order
+// when a message has image parts. image reads an image part's bytes; nil = image parts are unsupported. Reasoning is
+// never sent back to the model.
+func wireMessages(ctx context.Context, in []provider.Message, image func(ctx context.Context, ref string) (string, []byte, error)) ([]wireMessage, error) {
 	out := make([]wireMessage, len(in))
 	for i, m := range in {
+		var items []wireContent
 		var text strings.Builder
+		hasImage := false
+		flush := func() {
+			if text.Len() > 0 {
+				items = append(items, wireContent{Type: "text", Text: text.String()})
+				text.Reset()
+			}
+		}
 		for _, part := range m.Parts {
-			switch part.Kind {
-			case provider.PartText:
+			switch {
+			case part.Kind == provider.PartText:
 				text.WriteString(part.Text)
-			case provider.PartReasoning:
+			case part.Kind == provider.PartReasoning:
+			case part.Kind == provider.PartImage && image != nil:
+				hasImage = true
+				mime, data, err := image(ctx, part.Ref)
+				if err != nil && !errors.Is(err, provider.ErrImageGone) {
+					return nil, fmt.Errorf("image %s: %w", part.Ref, err)
+				}
+				flush()
+				if err != nil {
+					items = append(items, wireContent{Type: "text", Text: "[image: " + part.Text + "] (this file is no longer available)"})
+					continue
+				}
+				url := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+				items = append(items, wireContent{Type: "image_url", ImageURL: &wireURL{URL: url}})
 			default:
 				return nil, fmt.Errorf("unsupported part kind %d in message %d", part.Kind, i)
 			}
 		}
-		out[i] = wireMessage{Role: m.Role, Content: text.String()}
+		if !hasImage {
+			out[i] = wireMessage{Role: m.Role, Content: text.String()}
+			continue
+		}
+		flush()
+		out[i] = wireMessage{Role: m.Role, Content: items}
 	}
 	return out, nil
 }

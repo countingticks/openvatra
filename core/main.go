@@ -284,7 +284,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 	providerSeam := seam.NewRegistry[provider.Provider]()
 	// Estimates, with what real loads measured taking their place; without a database every choice is an estimate.
 	needs := measuredNeedsFor(chatStore, llama.Needs, logger)
+	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
+	var files *attachments.Service
 	lc := llamacpp.New(llamacpp.Config{
+		Image: func(ctx context.Context, ref string) (string, []byte, error) {
+			if files == nil {
+				return "", nil, provider.ErrImageGone
+			}
+			mime, data, err := files.Image(ctx, ref)
+			if errors.Is(err, attachments.ErrNotFound) {
+				return "", nil, provider.ErrImageGone
+			}
+			return mime, data, err
+		},
 		Plan:           planFunc(resolve, hardware.Get, needs, logger),
 		Record:         recordFunc(chatStore, logger),
 		Start:          startFunc(llama, logger),
@@ -393,7 +405,6 @@ func run(args []string, stdout, stderr io.Writer) error {
 	var engine *runengine.Engine
 	var chatService *chats.Service
 	var scheduler sched.Scheduler // an untyped nil without a database, never a nil *sched.FIFO inside the interface
-	var files *attachments.Service
 	if chatStore != nil && chatStore.ReadOnly() == nil {
 		files = attachments.New(attachments.Config{Dir: filepath.Join(*dataDir, "attachments"), Store: chatStore,
 			Logger: logger})
