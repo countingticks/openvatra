@@ -328,7 +328,7 @@ test('an attached picture reaches the model as an image part, scaled and re-enco
   await expect(mainWindow.getByRole('status', { name: 'Uploading photo.png' })).toHaveCount(0, {
     timeout: 20_000
   })
-  await expect(mainWindow.getByRole('list', { name: 'Attached files' }).getByRole('img')).toBeVisible()
+  await expect(mainWindow.getByRole('list', { name: 'Attached files' }).locator('img')).toBeVisible()
   await box.fill('describe')
   await box.press('Enter')
   await expect(copies).toHaveCount(1, { timeout: 20_000 })
