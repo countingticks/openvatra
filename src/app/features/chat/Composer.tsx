@@ -1,11 +1,13 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
-import { ArrowUp, Square } from 'lucide-react'
+import { ArrowUp, Paperclip, Square } from 'lucide-react'
 import { usePlatform } from '@app/platform/usePlatform'
-import type { Quote } from '@app/core/generated'
+import type { Attachment, Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
 import { SlashMenu } from './SlashMenu'
 import { commandReason, matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
 import { Hint } from '@app/ui/Hint'
+import { AttachmentChip } from '@app/ui/AttachmentChip'
+import { useComposerFiles } from './useComposerFiles'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
 
 const draftKey = (chatId: string | undefined): string => `chat.draft:${chatId || 'new'}`
@@ -48,9 +50,11 @@ interface KeyedState {
 
 export interface ComposerHandle {
   /** Replaces chatId's draft text and quotes with these, discarding what was there (decision 25). */
-  fill(chatId: string, text: string, quotes?: Quote[]): void
+  fill(chatId: string, text: string, quotes?: Quote[], attachments?: Attachment[]): void
   /** Adds a quote (not when its text equals one there) and focuses the box at the end. */
   quote(chatId: string | undefined, quote: Quote): void
+  /** Attaches files to the shown chat. */
+  attach(files: File[]): void
 }
 
 interface ComposerProps {
@@ -58,7 +62,7 @@ interface ComposerProps {
   chatId: string | undefined
   /** The chat's active run is queued or running: the button stops it, and Enter queues the message. */
   answering: boolean
-  onSend(text: string, requestId: string, quotes: Quote[]): Promise<void>
+  onSend(text: string, requestId: string, quotes: Quote[], attachments: string[]): Promise<void>
   onStop(): void
   /** The row under the box: the model button and the context meter. */
   footer: React.ReactNode
@@ -86,6 +90,9 @@ export function Composer({
   // The state as of the last event, read by handlers that run before React re-renders (two quick Enters).
   const current = useRef(machine)
   const field = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const composerFiles = useComposerFiles(chatId)
+  const { files } = composerFiles
 
   // The slash menu: open while the draft is just `/letters` and a command matches. Esc closes it for
   // this text, any edit reopens it; the active row restarts at the first one whenever the query changes.
@@ -151,15 +158,17 @@ export function Composer({
   }
 
   useImperativeHandle(ref, () => ({
-    fill(forChatId, filled, filledQuotes) {
+    fill(forChatId, filled, filledQuotes, filledFiles) {
       const forKey = draftKey(forChatId)
       if (forKey !== shownNow.current) {
         storage.set(forKey, filled)
         changeQuotes(forChatId, filledQuotes ?? [])
+        composerFiles.fill(forChatId, filledFiles ?? [])
         return
       }
       change(filled)
       changeQuotes(forChatId, filledQuotes ?? [])
+      composerFiles.fill(forChatId, filledFiles ?? [])
       setFocusEnd((n) => n + 1)
     },
     quote(forChatId, quoted) {
@@ -168,11 +177,24 @@ export function Composer({
         changeQuotes(forChatId, [...held, quoted])
       }
       if (draftKey(forChatId) === shownNow.current) setFocusEnd((n) => n + 1)
-    }
+    },
+    attach: attachFiles
   }))
 
-  // A replied quote is a message on its own.
-  const sendable = hasText(text) || quotes.some((quote) => quote.reply)
+  function attachFiles(added: File[]): void {
+    composerFiles.add(added)
+    fire(key, { type: 'edited' })
+  }
+
+  function removeFile(fileKey: string): void {
+    composerFiles.remove(fileKey)
+    fire(key, { type: 'edited' })
+    field.current?.focus()
+  }
+
+  // A replied quote is a message on its own; so is a file that is uploading or done.
+  const hasReply = quotes.some((quote) => quote.reply)
+  const sendable = hasText(text) || hasReply || files.some((file) => file.status !== 'error')
 
   async function send(): Promise<void> {
     const sentKey = key
@@ -181,7 +203,17 @@ export function Composer({
     const sending = fire(sentKey, { type: 'send', requestId: crypto.randomUUID() })
     if (sending.status !== 'sending') return
     try {
-      await onSend(text, sending.requestId, quotes)
+      const attached = await composerFiles.settled()
+      if (!hasText(text) && !hasReply && attached.length === 0) {
+        fire(sentKey, { type: 'failed', message: 'No file could be attached.' })
+        return
+      }
+      await onSend(
+        text,
+        sending.requestId,
+        quotes,
+        attached.map((a) => a.id)
+      )
     } catch (error) {
       fire(sentKey, { type: 'failed', message: sendErrorMessage(error) })
       return
@@ -191,6 +223,7 @@ export function Composer({
     // A new chat has its id by now and shows that chat's (empty) draft; elsewhere the sent text goes.
     if (shownNow.current === sentKey) setText('')
     changeQuotes(sentChatId, [])
+    composerFiles.clear(sentChatId)
   }
 
   function runCommand(command: SlashCommand): void {
@@ -242,6 +275,22 @@ export function Composer({
         />
       )}
       <div className="flex flex-col gap-1.5 rounded-[18px] border bg-popover p-2 shadow-[0_1px_2px_rgba(24,24,27,0.06)]">
+        {files.length > 0 && (
+          <ul aria-label="Attached files" className="flex flex-wrap gap-1.5">
+            {files.map((file) => (
+              <li key={file.key}>
+                <AttachmentChip
+                  name={file.name}
+                  size={file.size}
+                  tokens={file.attachment?.tokens}
+                  status={file.status}
+                  error={file.error}
+                  onRemove={() => removeFile(file.key)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
         {quotes.length > 0 && (
           <div className="flex max-h-[148px] flex-col gap-1 overflow-y-auto">
             {quotes.map((quote, index) => (
@@ -260,6 +309,26 @@ export function Composer({
           </div>
         )}
         <div className="flex items-end gap-1.5">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              attachFiles(Array.from(event.target.files ?? []))
+              event.target.value = ''
+            }}
+          />
+          <Hint label="Attach files">
+            <button
+              type="button"
+              aria-label="Attach files"
+              onClick={() => picker.current?.click()}
+              className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Paperclip aria-hidden className="size-[18px]" />
+            </button>
+          </Hint>
           <label htmlFor="chat-message" className="sr-only">
             Message
           </label>
@@ -271,6 +340,12 @@ export function Composer({
             placeholder={chatId === undefined || chatId === '' ? 'Ask anything…' : 'Reply…'}
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={(event) => {
+              const pasted = Array.from(event.clipboardData.files)
+              if (pasted.length === 0) return
+              event.preventDefault()
+              attachFiles(pasted)
+            }}
             aria-autocomplete="list"
             aria-controls={menuOpen ? menuId : undefined}
             aria-activedescendant={menuOpen ? slashOptionId(menuId, active) : undefined}
