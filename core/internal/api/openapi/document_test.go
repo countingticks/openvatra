@@ -156,6 +156,20 @@ func TestNamedBodyWithPathFieldIsInline(t *testing.T) {
 	}
 }
 
+func TestBodyContentTypeNamesTheBodyKey(t *testing.T) {
+	doc := decode(t, build(func(*Reflector) []Operation {
+		return []Operation{{Method: "POST", Path: "/up", OperationID: "up", Tag: "t", Scope: "ui",
+			In: reflect.TypeOf(NewThing{}), Status: 201, BodyContentType: "multipart/form-data"}}
+	}))
+	content := dig(t, doc, "paths", "/up", "post", "requestBody", "content").(map[string]any)
+	if _, ok := content["application/json"]; ok {
+		t.Error("body also under application/json")
+	}
+	if got := dig(t, content, "multipart/form-data", "schema", "$ref"); got != "#/components/schemas/NewThing" {
+		t.Errorf("schema = %v", got)
+	}
+}
+
 func TestDefaultResponseDescription(t *testing.T) {
 	cases := []struct {
 		name   string

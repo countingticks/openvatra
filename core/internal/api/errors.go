@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/catalog"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
@@ -69,6 +70,14 @@ var errorTable = []mapped{
 	{provider.ErrUnknownModel, http.StatusNotFound, "model_not_found", "no model with that name in the models folder"},
 	{provider.ErrNoEmbeddingModel, http.StatusConflict, "no_embedding_model", "no embedding model has been chosen"},
 	{store.ErrNotFound, http.StatusNotFound, "chat_not_found", "no chat with that id"},
+	{attachments.ErrNotFound, http.StatusNotFound, "attachment_not_found", "No attachment with that id."},
+	{attachments.ErrTooLarge, http.StatusRequestEntityTooLarge, "attachment_too_large",
+		"This file is too large to attach (at most 20 MB)."},
+	{attachments.ErrTooMuchText, http.StatusRequestEntityTooLarge, "attachment_too_large",
+		"This file has too much text to attach (at most 1,000,000 characters)."},
+	{attachments.ErrType, http.StatusUnsupportedMediaType, "attachment_type", "This file type can't be attached."},
+	{attachments.ErrEmpty, http.StatusUnprocessableEntity, "attachment_empty", "No text found in this file."},
+	{attachments.ErrUnreadable, http.StatusUnprocessableEntity, "attachment_unreadable", "This file couldn't be read."},
 	{run.ErrBadInput, http.StatusBadRequest, "bad_request",
 		"the request id is required; the text 1 to 200,000 characters (optional with replace); quotes each 1 to 4,000 with a reply of at most 4,000; the text may be blank when a quote has a reply; replace and replaceFrom not together; a title 1 to 200"},
 	{run.ErrRunNotFound, http.StatusNotFound, "run_not_found", "no run with that id"},

@@ -32,6 +32,7 @@ type tags struct {
 	Documented string `json:"documented" doc:"what it is"`
 	Mode       string `json:"mode" enum:"a,b,c"`
 	KMode      kind   `json:"kmode" enum:"x,y"`
+	File       string `json:"file" format:"binary"`
 }
 
 type inner struct {
@@ -131,11 +132,12 @@ func TestStructFields(t *testing.T) {
 	want := `{"type":"object","properties":{` +
 		`"Untagged":{"type":"string"},` +
 		`"documented":{"type":"string","description":"what it is"},` +
+		`"file":{"type":"string","format":"binary"},` +
 		`"kmode":{"type":"string","enum":["x","y"]},` +
 		`"mode":{"type":"string","enum":["a","b","c"]},` +
 		`"optional":{"type":"string"},` +
 		`"ptr":{"type":["integer","null"]}},` +
-		`"required":["ptr","Untagged","documented","mode","kmode"]}`
+		`"required":["ptr","Untagged","documented","mode","kmode","file"]}`
 	if got != want {
 		t.Errorf("got %s\nwant %s", got, want)
 	}

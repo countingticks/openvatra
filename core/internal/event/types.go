@@ -182,6 +182,16 @@ type MessagePartial struct {
 
 func (MessagePartial) EventType() Type { return Type{Name: "message.partial", V: 1, Class: Ephemeral} }
 
+// Attachment is an uploaded file's metadata, as the API returns it.
+type Attachment struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind" enum:"text,image"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size" doc:"bytes as uploaded"`
+	Mime   string `json:"mime"`
+	Tokens int    `json:"tokens" doc:"estimated tokens of its block in the prompt"`
+}
+
 // Quote is text the user quoted and their optional reply to it, both trimmed.
 type Quote struct {
 	Text  string `json:"text" doc:"the quoted text, 1 to 4,000 characters once trimmed"`

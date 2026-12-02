@@ -1,0 +1,307 @@
+package attachments
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/countingticks/openvatra/core/internal/budget"
+	"github.com/countingticks/openvatra/core/internal/event"
+	"github.com/countingticks/openvatra/core/internal/store"
+)
+
+var ctx = context.Background()
+
+type fixture struct {
+	svc   *Service
+	store *store.Store
+	dir   string
+	now   time.Time
+}
+
+// newFixture is a Service over a real store and an empty Dir; f.now is its clock, moved by the test.
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	st, err := store.Open(t.TempDir(), event.NewBus(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	f := &fixture{store: st, dir: t.TempDir(), now: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)}
+	f.svc = New(Config{Dir: f.dir, Store: st, Now: func() time.Time { return f.now }})
+	return f
+}
+
+func (f *fixture) newChat(t *testing.T) string {
+	t.Helper()
+	id := store.NewID()
+	if _, err := f.store.Log().Append(ctx, "chat:"+id, event.ChatCreated{Model: "m1", Profile: "chat"}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (f *fixture) put(t *testing.T, u Upload) event.Attachment {
+	t.Helper()
+	a, err := f.svc.Put(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func (f *fixture) exists(rel string) bool {
+	_, err := os.Stat(filepath.Join(f.dir, filepath.FromSlash(rel)))
+	return err == nil
+}
+
+// files lists every file below Dir, slash-separated.
+func (f *fixture) files(t *testing.T) []string {
+	t.Helper()
+	out := []string{}
+	err := filepath.WalkDir(f.dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(f.dir, p)
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (f *fixture) text(t *testing.T, id string) string {
+	t.Helper()
+	s, err := f.svc.Text(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestPutStoresPendingFileAndText(t *testing.T) {
+	f := newFixture(t)
+	a := f.put(t, Upload{Name: "notes.md", Data: []byte("# Notes\nhello")})
+	want := event.Attachment{ID: a.ID, Kind: "text", Name: "notes.md", Size: 13, Mime: mimeText,
+		Tokens: budget.EstimateTokens(budget.FileBlock("notes.md", "# Notes\nhello"))}
+	if a != want {
+		t.Fatalf("put = %+v, want %+v", a, want)
+	}
+	if !f.exists("pending/"+a.ID) || !f.exists("pending/"+a.ID+".txt") {
+		t.Fatalf("files = %v", f.files(t))
+	}
+	if got, err := f.svc.Get(ctx, a.ID); err != nil || got != want {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	if got := f.text(t, a.ID); got != "# Notes\nhello" {
+		t.Fatalf("text = %q", got)
+	}
+}
+
+func TestPutWithAChatWritesUnderIt(t *testing.T) {
+	f := newFixture(t)
+	chat := f.newChat(t)
+	a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi"), ChatID: chat})
+	if !f.exists(chat+"/"+a.ID) || !f.exists(chat+"/"+a.ID+".txt") {
+		t.Fatalf("files = %v", f.files(t))
+	}
+
+	for _, unknown := range []string{store.NewID(), "../x"} {
+		if _, err := f.svc.Put(ctx, Upload{Name: "b.txt", Data: []byte("hi"), ChatID: unknown}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unknown chat %q: %v", unknown, err)
+		}
+	}
+	if got := f.files(t); len(got) != 2 {
+		t.Fatalf("files = %v", got)
+	}
+}
+
+func TestPutCleansTheNameAndWritesNothingOnAnExtractionError(t *testing.T) {
+	f := newFixture(t)
+	a := f.put(t, Upload{Name: `a\b/../x.txt`, Data: []byte("hi")})
+	if a.Name != "x.txt" {
+		t.Fatalf("name = %q", a.Name)
+	}
+	if _, err := f.svc.Put(ctx, Upload{Name: "photo.png", Data: []byte("\x89PNG")}); !errors.Is(err, ErrType) {
+		t.Fatalf("png: %v", err)
+	}
+	if got := f.files(t); len(got) != 2 {
+		t.Fatalf("files = %v", got)
+	}
+}
+
+func TestGetAndTextOfMissingAttachmentsAreNotFound(t *testing.T) {
+	f := newFixture(t)
+	gone := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+	if err := os.Remove(filepath.Join(f.dir, "pending", gone.ID+".txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"../x", store.NewID()} {
+		if _, err := f.svc.Get(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("get %q: %v", id, err)
+		}
+		if _, err := f.svc.Text(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("text %q: %v", id, err)
+		}
+	}
+	if _, err := f.svc.Text(ctx, gone.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("text without its file: %v", err)
+	}
+}
+
+func TestCheckAcceptsPendingAndTheChatsOwnInOrder(t *testing.T) {
+	f := newFixture(t)
+	chat, other := f.newChat(t), f.newChat(t)
+	own := f.put(t, Upload{Name: "own.txt", Data: []byte("a"), ChatID: chat})
+	waiting := f.put(t, Upload{Name: "waiting.txt", Data: []byte("b")})
+	foreign := f.put(t, Upload{Name: "foreign.txt", Data: []byte("c"), ChatID: other})
+
+	got, err := f.svc.Check(ctx, chat, []string{waiting.ID, own.ID})
+	if err != nil || !reflect.DeepEqual(got, []event.Attachment{waiting, own}) {
+		t.Fatalf("check = %+v, %v", got, err)
+	}
+	for name, ids := range map[string][]string{
+		"another chat's": {waiting.ID, foreign.ID},
+		"unknown":        {store.NewID()},
+	} {
+		if got, err := f.svc.Check(ctx, chat, ids); !errors.Is(err, ErrNotFound) || got != nil {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+func TestClaimMovesFilesAndSurvivesTheCleanup(t *testing.T) {
+	f := newFixture(t)
+	chat := f.newChat(t)
+	a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+
+	if err := f.svc.Claim(ctx, chat, []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{chat + "/" + a.ID, chat + "/" + a.ID + ".txt"}
+	if got := f.files(t); !reflect.DeepEqual(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	if row, err := f.store.Attachment(ctx, a.ID); err != nil || row.ChatID != chat {
+		t.Fatalf("row = %+v, %v", row, err)
+	}
+	if err := f.svc.Claim(ctx, chat, []string{a.ID}); err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+
+	f.now = f.now.Add(25 * time.Hour)
+	if err := f.svc.CleanPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.text(t, a.ID); got != "hi" {
+		t.Fatalf("text = %q", got)
+	}
+}
+
+func TestClaimThatCannotMoveKeepsTheTextReadable(t *testing.T) {
+	f := newFixture(t)
+	chat := f.newChat(t)
+	a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+	if err := os.WriteFile(filepath.Join(f.dir, chat), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Claim(ctx, chat, []string{a.ID}); err == nil {
+		t.Fatal("claim succeeded")
+	}
+	if got := f.text(t, a.ID); got != "hi" {
+		t.Fatalf("text = %q", got)
+	}
+	if !f.exists("pending/" + a.ID + ".txt") {
+		t.Fatalf("files = %v", f.files(t))
+	}
+}
+
+func TestCopyToChatGivesNewIDsWithEqualText(t *testing.T) {
+	f := newFixture(t)
+	from, to := f.newChat(t), f.newChat(t)
+	a := f.put(t, Upload{Name: "a.txt", Data: []byte("first"), ChatID: from})
+	b := f.put(t, Upload{Name: "b.md", Data: []byte("second"), ChatID: from})
+	unknown := store.NewID()
+
+	got, err := f.svc.CopyToChat(ctx, []string{a.ID, unknown, b.ID}, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[a.ID] == "" || got[b.ID] == "" || got[a.ID] == a.ID {
+		t.Fatalf("map = %v", got)
+	}
+	for old, text := range map[event.Attachment]string{a: "first", b: "second"} {
+		copied, err := f.svc.Get(ctx, got[old.ID])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (event.Attachment{ID: got[old.ID], Kind: old.Kind, Name: old.Name, Size: old.Size, Mime: old.Mime,
+			Tokens: old.Tokens}); copied != want {
+			t.Errorf("copy = %+v, want %+v", copied, want)
+		}
+		if f.text(t, got[old.ID]) != text || !f.exists(to+"/"+got[old.ID]) {
+			t.Errorf("copy of %s: files %v", old.Name, f.files(t))
+		}
+	}
+	rows, err := f.store.ChatAttachments(ctx, to)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %+v, %v", rows, err)
+	}
+}
+
+func TestDeleteChatRemovesOnlyThatChat(t *testing.T) {
+	f := newFixture(t)
+	chat, other := f.newChat(t), f.newChat(t)
+	f.put(t, Upload{Name: "a.txt", Data: []byte("a"), ChatID: chat})
+	kept := f.put(t, Upload{Name: "b.txt", Data: []byte("b"), ChatID: other})
+	waiting := f.put(t, Upload{Name: "c.txt", Data: []byte("c")})
+
+	if err := f.svc.DeleteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := f.store.ChatAttachments(ctx, chat); err != nil || len(rows) != 0 {
+		t.Fatalf("rows = %+v, %v", rows, err)
+	}
+	if f.exists(chat) {
+		t.Fatal("chat folder kept")
+	}
+	if f.text(t, kept.ID) != "b" || f.text(t, waiting.ID) != "c" {
+		t.Fatal("other files lost")
+	}
+	if err := f.svc.DeleteChat(ctx, f.newChat(t)); err != nil {
+		t.Fatalf("chat without a folder: %v", err)
+	}
+}
+
+func TestCleanPendingRemovesStaleAndOrphanFiles(t *testing.T) {
+	f := newFixture(t)
+	old := f.put(t, Upload{Name: "old.txt", Data: []byte("old")})
+	f.now = f.now.Add(23 * time.Hour)
+	fresh := f.put(t, Upload{Name: "new.txt", Data: []byte("new")})
+	orphan := store.NewID()
+	if err := os.WriteFile(filepath.Join(f.dir, "pending", orphan), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(2 * time.Hour) // old is 25 h old, fresh 2 h
+
+	if err := f.svc.CleanPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"pending/" + fresh.ID, "pending/" + fresh.ID + ".txt"}
+	if got := f.files(t); !reflect.DeepEqual(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	if _, err := f.store.Attachment(ctx, old.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("old row: %v", err)
+	}
+	if f.text(t, fresh.ID) != "new" {
+		t.Fatal("fresh text lost")
+	}
+}

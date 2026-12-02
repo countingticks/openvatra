@@ -21,6 +21,43 @@
         ],
         "type": "object"
       },
+      "Attachment": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "image"
+            ],
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "description": "bytes as uploaded",
+            "type": "integer"
+          },
+          "tokens": {
+            "description": "estimated tokens of its block in the prompt",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "size",
+          "mime",
+          "tokens"
+        ],
+        "type": "object"
+      },
       "Branched": {
         "properties": {
           "chatId": {
@@ -2974,6 +3011,30 @@
         ],
         "type": "object"
       },
+      "UploadForm": {
+        "properties": {
+          "chatId": {
+            "description": "the chat it is for; left out = a message not sent yet (removed after 24 h unless sent)",
+            "type": "string"
+          },
+          "file": {
+            "description": "the file, at most 20 MB",
+            "format": "binary",
+            "type": "string"
+          },
+          "source": {
+            "description": "pdf: the file is text the client extracted from a PDF, named as the PDF",
+            "enum": [
+              "pdf"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
       "VersionBody": {
         "properties": {
           "api": {
@@ -3026,6 +3087,132 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/attachments": {
+      "post": {
+        "operationId": "uploadAttachment",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: bad_request, chat_not_found, attachment_too_large, attachment_type, attachment_empty, attachment_unreadable, chat_unavailable."
+          }
+        },
+        "summary": "Upload a file to attach to a message; answers its metadata",
+        "tags": [
+          "attachments"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/attachments/{id}": {
+      "get": {
+        "operationId": "getAttachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: attachment_not_found, chat_unavailable."
+          }
+        },
+        "summary": "An attachment's metadata",
+        "tags": [
+          "attachments"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/attachments/{id}/content": {
+      "get": {
+        "operationId": "getAttachmentContent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: attachment_not_found, chat_unavailable."
+          }
+        },
+        "summary": "An attachment's text, as the model reads it",
+        "tags": [
+          "attachments"
+        ],
+        "x-scope": "ui"
+      }
+    },
     "/api/catalog": {
       "get": {
         "operationId": "getCatalog",

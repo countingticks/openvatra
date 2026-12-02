@@ -211,6 +211,9 @@ func (r *Reflector) collect(t reflect.Type, depth int, out *[]field) {
 		if doc := sf.Tag.Get("doc"); doc != "" {
 			s.Description = doc
 		}
+		if format := sf.Tag.Get("format"); format != "" {
+			s.Format = format
+		}
 		if enum, ok := sf.Tag.Lookup("enum"); ok {
 			ft := sf.Type
 			if ft.Kind() == reflect.Ptr {

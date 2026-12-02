@@ -36,6 +36,7 @@ type Route struct {
 	In, Out      reflect.Type // nil when there is no input or no JSON output
 	Status       int          // success status
 	ContentType  string       // "" = application/json
+	BodyType     string       // request body content type; "" = application/json
 	Errors       []string     // codes this route can answer
 	Stream       *StreamDoc   // set for text/event-stream rows
 	handle       http.HandlerFunc
@@ -94,6 +95,9 @@ func (rt Route) WithDoc(in, out reflect.Type, contentType string) Route {
 	rt.In, rt.Out, rt.ContentType = in, out, contentType
 	return rt
 }
+
+// WithBody documents a Raw row's request body under contentType (e.g. multipart/form-data) instead of JSON.
+func (rt Route) WithBody(contentType string) Route { rt.BodyType = contentType; return rt }
 
 func (rt Route) WithStream(doc StreamDoc) Route {
 	rt.Stream, rt.ContentType = &doc, "text/event-stream"

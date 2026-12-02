@@ -19,7 +19,7 @@ func documentOf(routes []Route, version string) []byte {
 		op := openapi.Operation{
 			Method: rt.Method, Path: rt.Path, OperationID: rt.OperationID, Summary: rt.Summary, Tag: rt.Tag,
 			Scope: scopeNames[rt.Scope], In: rt.In, Out: rt.Out, Status: rt.Status, ContentType: rt.ContentType,
-			Errors: rt.Errors,
+			Errors: rt.Errors, BodyContentType: rt.BodyType,
 		}
 		if rt.In == reflect.TypeFor[struct{}]() {
 			op.In = nil

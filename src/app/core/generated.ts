@@ -1,5 +1,6 @@
 import { emptyApi as api } from './emptyApi'
 export const addTagTypes = [
+  'attachments',
   'catalog',
   'chats',
   'config',
@@ -19,6 +20,10 @@ const injectedRtkApi = api
   })
   .injectEndpoints({
     endpoints: (build) => ({
+      getAttachment: build.query<GetAttachmentApiResponse, GetAttachmentApiArg>({
+        query: (queryArg) => ({ url: `/api/attachments/${encodeURIComponent(String(queryArg.id))}` }),
+        providesTags: ['attachments']
+      }),
       getCatalog: build.query<GetCatalogApiResponse, GetCatalogApiArg>({
         query: () => ({ url: `/api/catalog` }),
         providesTags: ['catalog']
@@ -271,6 +276,10 @@ const injectedRtkApi = api
     overrideExisting: false
   })
 export { injectedRtkApi as generatedApi }
+export type GetAttachmentApiResponse = /** status 200 OK */ Attachment
+export type GetAttachmentApiArg = {
+  id: string
+}
 export type GetCatalogApiResponse = /** status 200 OK */ View
 export type GetCatalogApiArg = void
 export type RemoveCatalogEntryApiResponse = unknown
@@ -464,6 +473,22 @@ export type GetVersionApiResponse = /** status 200 OK */ VersionBody
 export type GetVersionApiArg = void
 export type HealthApiResponse = /** status 200 OK */ StatusBody
 export type HealthApiArg = void
+export type Attachment = {
+  id: string
+  kind: 'text' | 'image'
+  mime: string
+  name: string
+  /** bytes as uploaded */
+  size: number
+  /** estimated tokens of its block in the prompt */
+  tokens: number
+}
+export type ErrorBody = {
+  /** 409 config_conflict only: the section as it is now */
+  current?: any
+  error: string
+  message: string
+}
 export type File = {
   name: string
   sha256: string
@@ -489,12 +514,6 @@ export type View = {
   diskFreeBytes: number | null
   entries: Item[]
   recommended: string | null
-}
-export type ErrorBody = {
-  /** 409 config_conflict only: the section as it is now */
-  current?: any
-  error: string
-  message: string
 }
 export type ActiveRun = {
   id: string
@@ -1220,6 +1239,7 @@ export type VersionBody = {
   version: string
 }
 export const {
+  useGetAttachmentQuery,
   useGetCatalogQuery,
   useRemoveCatalogEntryMutation,
   useListChatsQuery,

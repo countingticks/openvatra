@@ -14,3 +14,16 @@ func TestEstimateTokens(t *testing.T) {
 		}
 	})
 }
+
+func TestFileBlockFenceIsLongerThanAnyInside(t *testing.T) {
+	for name, tc := range map[string]struct{ text, want string }{
+		"plain text gets 4": {"hello\nworld", "File: a.md\n````\nhello\nworld\n````"},
+		"5 backticks get 6": {"x ````` y ``` z", "File: a.md\n``````\nx ````` y ``` z\n``````"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := FileBlock("a.md", tc.text); got != tc.want {
+				t.Errorf("FileBlock = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
