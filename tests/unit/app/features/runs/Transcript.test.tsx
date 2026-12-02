@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { coreEvent } from '@app/core/events'
 import type {
@@ -845,7 +846,8 @@ describe('Transcript', () => {
     })
 
     describe('an image', () => {
-      const pixels = (): Blob => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
+      // A Node Blob: the fake core can send only that kind (jsdom's Blob would arrive as its text).
+      const pixels = (): NodeBlob => new NodeBlob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
 
       it('a sent message shows its thumbnail on the chip', async () => {
         const shown = show(withFiles('Look', [photo]))
@@ -870,6 +872,36 @@ describe('Transcript', () => {
           expect(list.querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
         )
         expect(screen.getByRole('button', { name: 'Remove photo.png' })).toBeInTheDocument()
+      })
+
+      it('opens the whole picture in the preview, and Esc closes it', async () => {
+        const shown = show(withFiles('Look', [photo]))
+        shown.coreHttp.respond('GET', '/api/attachments/p1/content', (request) => ({
+          status: 200,
+          body: new NodeBlob(
+            [new Uint8Array(new URL(request.url).searchParams.has('thumb') ? [1, 2, 3] : [137, 80, 78, 71])],
+            { type: 'image/png' }
+          )
+        }))
+        await waitFor(() => expect(shown.store.getState().coreConnection).not.toBeNull())
+        fireEvent.click(screen.getByRole('button', { name: 'Preview photo.png' }))
+        const dialog = await screen.findByRole('dialog', { name: 'photo.png' })
+        expect(within(dialog).getByText('4 KB')).toBeInTheDocument()
+        const picture = await within(dialog).findByRole('img', { name: 'photo.png' })
+        expect(picture).toHaveAttribute('src', 'data:image/png;base64,iVBORw==')
+        fireEvent.keyDown(dialog, { key: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      })
+
+      it("says so when the picture can't be loaded", async () => {
+        const shown = show(withFiles('Look', [photo]))
+        shown.coreHttp.respond('GET', '/api/attachments/p1/content', () => ({
+          status: 404,
+          body: { error: 'not_found', message: 'gone' }
+        }))
+        await waitFor(() => expect(shown.store.getState().coreConnection).not.toBeNull())
+        fireEvent.click(screen.getByRole('button', { name: 'Preview photo.png' }))
+        expect(await screen.findByText("Couldn't load this image.")).toBeInTheDocument()
       })
     })
   })

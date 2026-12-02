@@ -1,9 +1,9 @@
 import type { Attachment } from '@app/core/generated'
-import { useAttachmentTextQuery } from '@app/core/attachments'
+import { useAttachmentImageQuery, useAttachmentTextQuery } from '@app/core/attachments'
 import { formatFileSize } from '@app/lib/formatFileSize'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@app/ui/dialog'
 
-function Body({ id }: { id: string }): React.JSX.Element {
+function TextBody({ id }: { id: string }): React.JSX.Element {
   const { data, isError, isLoading } = useAttachmentTextQuery({ id })
   if (isLoading) return <p className="text-muted-foreground">Loading…</p>
   if (isError || data === undefined) return <p className="text-destructive">Couldn&apos;t load this file.</p>
@@ -11,6 +11,23 @@ function Body({ id }: { id: string }): React.JSX.Element {
     <pre className="max-h-[60vh] overflow-auto rounded-lg bg-muted p-3 font-mono text-sm whitespace-pre-wrap">
       {data}
     </pre>
+  )
+}
+
+function ImageBody({ id, name }: { id: string; name: string }): React.JSX.Element {
+  const { data, isError, isLoading } = useAttachmentImageQuery({ id, thumb: false })
+  if (isLoading) return <p className="text-muted-foreground">Loading…</p>
+  // A failed answer comes back as core's error JSON, not as a data: URL.
+  if (isError || typeof data !== 'string')
+    return <p className="text-destructive">Couldn&apos;t load this image.</p>
+  return <img src={data} alt={name} className="mx-auto block max-h-[70vh] max-w-full object-contain" />
+}
+
+function Body({ attachment }: { attachment: Attachment }): React.JSX.Element {
+  return attachment.kind === 'image' ? (
+    <ImageBody id={attachment.id} name={attachment.name} />
+  ) : (
+    <TextBody id={attachment.id} />
   )
 }
 
@@ -34,7 +51,7 @@ export function AttachmentPreview({
               </DialogTitle>
               <DialogDescription className="shrink-0">{formatFileSize(attachment.size)}</DialogDescription>
             </div>
-            <Body id={attachment.id} />
+            <Body attachment={attachment} />
           </>
         )}
       </DialogContent>
