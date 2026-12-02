@@ -107,6 +107,8 @@ type InputReceived struct {
 	Text      string  `json:"text"`
 	Quotes    []Quote `json:"quotes,omitempty"` // what the user quoted, in order; nil = none
 	RequestID string  `json:"requestId"`
+	// Attachments are the files sent with it, in order; nil = none.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 func (InputReceived) EventType() Type { return Type{Name: "input.received", V: 1, Class: Durable} }
@@ -216,14 +218,19 @@ func (q *Quote) UnmarshalJSON(b []byte) error {
 
 // MessagePart is one part of a stored message.
 type MessagePart struct {
-	Kind  string `json:"kind" enum:"text,reasoning,quote"`
-	Text  string `json:"text"`
-	Reply string `json:"reply,omitempty" doc:"a quote part's reply"`
+	Kind       string      `json:"kind" enum:"text,reasoning,quote,attachment"`
+	Text       string      `json:"text"`
+	Reply      string      `json:"reply,omitempty" doc:"a quote part's reply"`
+	Attachment *Attachment `json:"attachment,omitempty" doc:"an attachment part's file"`
 }
 
-// InputParts is a user message's parts: one quote part per quote, in order, then the text unless it is blank.
-func InputParts(text string, quotes []Quote) []MessagePart {
-	parts := make([]MessagePart, 0, len(quotes)+1)
+// InputParts is a user message's parts: one attachment part per attachment, then one quote part per quote, in
+// order, then the text unless it is blank.
+func InputParts(text string, quotes []Quote, attachments []Attachment) []MessagePart {
+	parts := make([]MessagePart, 0, len(attachments)+len(quotes)+1)
+	for i := range attachments {
+		parts = append(parts, MessagePart{Kind: "attachment", Attachment: &attachments[i]})
+	}
 	for _, q := range quotes {
 		parts = append(parts, MessagePart{Kind: "quote", Text: q.Text, Reply: q.Reply})
 	}
@@ -242,6 +249,17 @@ func QuotesOf(parts []MessagePart) []Quote {
 		}
 	}
 	return quotes
+}
+
+// AttachmentsOf is parts' attachments, in order; nil when there are none.
+func AttachmentsOf(parts []MessagePart) []Attachment {
+	var out []Attachment
+	for _, p := range parts {
+		if p.Kind == "attachment" && p.Attachment != nil {
+			out = append(out, *p.Attachment)
+		}
+	}
+	return out
 }
 
 // MessageStats is the provider's usage plus the run's timing; Exact is false when the counts are estimated.

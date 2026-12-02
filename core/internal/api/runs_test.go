@@ -193,6 +193,41 @@ func TestStartRunWithAQuoteListsItOnTheInput(t *testing.T) {
 	t.Fatal("no input in the transcript")
 }
 
+func TestTranscriptListsAnInputsAttachmentsAndNoneOnAnswers(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	f.waitFor("run.finished", ref.RunID)
+	file := event.Attachment{ID: "a1", Kind: "text", Name: "notes.md", Size: 10, Mime: "text/markdown", Tokens: 4}
+	if _, err := f.store.Log().Append(context.Background(), "run:"+ref.RunID,
+		event.InputReceived{ChatID: ref.ChatID, Text: "see file", Attachments: []event.Attachment{file}, RequestID: "r2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var tr Transcript
+	f.get("/api/chats/"+ref.ChatID+"/messages", &tr)
+	var inputs, answers int
+	for _, it := range tr.Items {
+		switch it.Kind {
+		case "input":
+			inputs++
+			if it.Text == "see file" && !slices.Equal(it.Attachments, []event.Attachment{file}) {
+				t.Errorf("attachments = %+v, want %+v", it.Attachments, file)
+			}
+			if it.Text == "hello" && it.Attachments != nil {
+				t.Errorf("first input attachments = %+v, want none", it.Attachments)
+			}
+		case "answer":
+			answers++
+			if it.Attachments != nil {
+				t.Errorf("answer attachments = %+v, want none", it.Attachments)
+			}
+		}
+	}
+	if inputs != 2 || answers != 1 {
+		t.Errorf("items = %+v, want two inputs and an answer", tr.Items)
+	}
+}
+
 func TestStartRunWithABlankTextAndAReplyListsTheQuoteWithItsReply(t *testing.T) {
 	f := newRunsFixture(t, chatModels, hiTurn)
 	rec := f.call(http.MethodPost, "/api/runs", `{"requestId":"r1","text":"","quotes":[{"text":"one","reply":"why?"}]}`)

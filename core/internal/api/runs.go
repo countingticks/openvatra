@@ -114,16 +114,17 @@ type ChatBody struct {
 }
 
 type TranscriptItem struct {
-	Seq     int64               `json:"seq"`
-	Kind    string              `json:"kind" enum:"input,answer,summary,compact"`
-	RunID   string              `json:"runId"`
-	Time    int64               `json:"time" doc:"Unix ms when the message was written"`
-	Text    string              `json:"text,omitempty" doc:"input and summary; compact: its focus"`
-	Quotes  []event.Quote       `json:"quotes,omitempty" doc:"input: its quotes, each with an optional reply"`
-	Parts   []event.MessagePart `json:"parts,omitempty" doc:"answer"`
-	Stats   *event.MessageStats `json:"stats,omitempty" doc:"answer"`
-	Partial bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
-	Failed  bool                `json:"failed,omitempty"`
+	Seq         int64               `json:"seq"`
+	Kind        string              `json:"kind" enum:"input,answer,summary,compact"`
+	RunID       string              `json:"runId"`
+	Time        int64               `json:"time" doc:"Unix ms when the message was written"`
+	Text        string              `json:"text,omitempty" doc:"input and summary; compact: its focus"`
+	Quotes      []event.Quote       `json:"quotes,omitempty" doc:"input: its quotes, each with an optional reply"`
+	Attachments []event.Attachment  `json:"attachments,omitempty" doc:"input: its files"`
+	Parts       []event.MessagePart `json:"parts,omitempty" doc:"answer"`
+	Stats       *event.MessageStats `json:"stats,omitempty" doc:"answer"`
+	Partial     bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
+	Failed      bool                `json:"failed,omitempty"`
 
 	TokensBefore int    `json:"tokensBefore,omitempty" doc:"summary"`
 	TokensAfter  int    `json:"tokensAfter,omitempty" doc:"summary"`
@@ -418,6 +419,7 @@ func transcript(msgs []store.MessageRow, runs []store.RunRow, seq int64) (Transc
 		switch m.Role {
 		case "user":
 			item.Kind, item.Text, item.Quotes = "input", textOf(parts), event.QuotesOf(parts)
+			item.Attachments = event.AttachmentsOf(parts)
 		case "summary":
 			var stats summaryStats
 			if err := json.Unmarshal(m.Stats, &stats); err != nil {

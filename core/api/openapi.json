@@ -1289,6 +1289,12 @@
       },
       "InputReceived": {
         "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
           "chatId": {
             "type": "string"
           },
@@ -1696,11 +1702,23 @@
       },
       "MessagePart": {
         "properties": {
+          "attachment": {
+            "description": "an attachment part's file",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Attachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "enum": [
               "text",
               "reasoning",
-              "quote"
+              "quote",
+              "attachment"
             ],
             "type": "string"
           },
@@ -2865,6 +2883,13 @@
       },
       "TranscriptItem": {
         "properties": {
+          "attachments": {
+            "description": "input: its files",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array"
+          },
           "compactState": {
             "description": "compact",
             "enum": [

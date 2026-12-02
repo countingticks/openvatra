@@ -27,7 +27,7 @@ func quoted(seq int64, text string, quotes ...string) Message {
 }
 
 func quotedWith(seq int64, text string, quotes ...event.Quote) Message {
-	return Message{Seq: seq, Role: "user", Parts: event.InputParts(text, quotes)}
+	return Message{Seq: seq, Role: "user", Parts: event.InputParts(text, quotes, nil)}
 }
 
 // words is a text of n tokens by the estimate.

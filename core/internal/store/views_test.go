@@ -191,6 +191,53 @@ func TestSearchFindsAWordOfAQuote(t *testing.T) {
 	}
 }
 
+// queueFilesRun is queueRun with attachments on the input.
+func queueFilesRun(t *testing.T, s *Store, chatID, text string, files ...event.Attachment) {
+	t.Helper()
+	req, runID := NewID(), NewID()
+	appendTo(t, s, "run:"+runID,
+		event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: req},
+		event.InputReceived{ChatID: chatID, Text: text, Attachments: files, RequestID: req})
+}
+
+func TestInputWithAttachmentsStoresThemBeforeTheText(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID := NewID()
+	appendTo(t, s, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	queueFilesRun(t, s, chatID, "t", event.Attachment{ID: "a1", Kind: "text", Name: "a.txt"}, event.Attachment{ID: "a2", Kind: "text", Name: "b.md"})
+
+	got := row(t, s, "SELECT parts FROM messages")
+	want := `[[{"kind":"attachment","text":"","attachment":{"id":"a1","kind":"text","name":"a.txt","size":0,"mime":"","tokens":0}},` +
+		`{"kind":"attachment","text":"","attachment":{"id":"a2","kind":"text","name":"b.md","size":0,"mime":"","tokens":0}},` +
+		`{"kind":"text","text":"t"}]]`
+	if got != want {
+		t.Errorf("parts = %s, want %s", got, want)
+	}
+}
+
+func TestSearchFindsAChatByAnAttachmentName(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID := NewID()
+	appendTo(t, s, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	queueFilesRun(t, s, chatID, "plain text", event.Attachment{ID: "a1", Kind: "text", Name: "quarterly-zebra.csv"})
+	newChat(t, s, "something else")
+
+	if got := hitIDs(search(t, s, "zebra")); !slices.Equal(got, []string{chatID}) {
+		t.Errorf("hits = %v, want [%s]", got, chatID)
+	}
+}
+
+func TestAMessageOfOnlyAFileTakesItsTitleFromTheFileName(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID := NewID()
+	appendTo(t, s, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	queueFilesRun(t, s, chatID, " ", event.Attachment{ID: "a1", Kind: "text", Name: "report.docx"}, event.Attachment{ID: "a2", Kind: "text", Name: "other.md"})
+
+	if got := row(t, s, "SELECT title FROM chats"); got != "["+CutTitle("report.docx")+"]" {
+		t.Errorf("title = %s", got)
+	}
+}
+
 func TestRunStatesFollowEventsAndChatActiveFieldsClearOnFinish(t *testing.T) {
 	s, _ := newEventStore(t)
 	chatID, runID := newChat(t, s, "hi")
