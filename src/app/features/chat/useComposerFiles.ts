@@ -3,6 +3,7 @@ import { useUploadAttachmentMutation } from '@app/core/attachments'
 import type { Attachment } from '@app/core/generated'
 import { usePlatform } from '@app/platform/usePlatform'
 import { sendErrorMessage } from './composerMachine'
+import { readPdfText } from './pdfText'
 
 export interface ComposerFile {
   /** React key, stable for the chip's life. */
@@ -18,6 +19,10 @@ export interface ComposerFile {
 
 const MAX_FILES = 10
 const MAX_BYTES = 20 * 1024 * 1024
+// A PDF is attached as its text, so its limit is its own: the file itself never goes to core.
+const MAX_PDF_BYTES = 100 * 1024 * 1024
+
+const isPdf = (file: File): boolean => /\.pdf$/i.test(file.name)
 
 const storeKey = (chatId: string | undefined): string => `chat.attachments:${chatId || 'new'}`
 
@@ -110,13 +115,26 @@ export function useComposerFiles(chatId: string | undefined): {
 
   function start(file: File, fileKey: string): void {
     const forKey = latest.current.key
-    const run = upload({ file, name: file.name, ...(chatId ? { chatId } : {}) })
-      .unwrap()
-      .then(
-        (attachment) =>
-          patch(fileKey, forKey, { status: 'done', attachment, size: attachment.size, error: undefined }),
-        (error: unknown) => patch(fileKey, forKey, { status: 'error', error: sendErrorMessage(error) })
-      )
+    const send = async (): Promise<Attachment | string> => {
+      const chat = chatId ? { chatId } : {}
+      if (!isPdf(file)) return upload({ file, name: file.name, ...chat }).unwrap()
+      const pdf = await readPdfText(await file.arrayBuffer())
+      if (!pdf.ok) return pdf.error
+      const text = new Blob([pdf.text], { type: 'text/plain;charset=utf-8' })
+      return upload({ file: text, name: file.name, source: 'pdf', ...chat }).unwrap()
+    }
+    const run = send().then(
+      (result) =>
+        typeof result === 'string'
+          ? patch(fileKey, forKey, { status: 'error', error: result })
+          : patch(fileKey, forKey, {
+              status: 'done',
+              attachment: result,
+              size: result.size,
+              error: undefined
+            }),
+      (error: unknown) => patch(fileKey, forKey, { status: 'error', error: sendErrorMessage(error) })
+    )
     const set = pending.current.get(forKey) ?? new Set<Promise<void>>()
     pending.current.set(forKey, set)
     set.add(run)
@@ -137,7 +155,9 @@ export function useComposerFiles(chatId: string | undefined): {
         }
         if (next.filter((c) => c.status !== 'error').length >= MAX_FILES) {
           next.push({ ...chip, status: 'error', error: `A message can have at most ${MAX_FILES} files.` })
-        } else if (file.size > MAX_BYTES) {
+        } else if (isPdf(file) && file.size > MAX_PDF_BYTES) {
+          next.push({ ...chip, status: 'error', error: 'This PDF is too large to attach (at most 100 MB).' })
+        } else if (!isPdf(file) && file.size > MAX_BYTES) {
           next.push({ ...chip, status: 'error', error: 'This file is too large to attach (at most 20 MB).' })
         } else {
           next.push(chip)
