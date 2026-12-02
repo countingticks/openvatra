@@ -755,11 +755,11 @@ describe('Transcript', () => {
     const withFiles = (text: string, files = [notes]): Wire =>
       transcript([{ ...input(1, text), attachments: files }, answer(2)])
 
-    it('lists the files with their size under the text', () => {
+    it('lists the files by name under the text', () => {
       show(withFiles('Read this'))
       const list = screen.getByRole('list', { name: 'Attached files' })
       expect(within(list).getByText('notes.md')).toBeInTheDocument()
-      expect(within(list).getByText('2 KB')).toBeInTheDocument()
+      expect(within(list).queryByText('2 KB')).toBeNull()
       expect(screen.getByText('Read this')).toHaveAttribute('data-quote')
       expect(list.closest('[data-quote]')).toBeNull()
     })

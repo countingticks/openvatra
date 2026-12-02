@@ -123,16 +123,11 @@ export function Transcript({
             {entry.attachments.length > 0 && (
               <ul
                 aria-label="Attached files"
-                className={cn('flex max-w-[80%] flex-wrap justify-end gap-2', entry.queued && 'opacity-60')}
+                className={cn('flex max-w-[80%] gap-2 overflow-x-auto pb-1', entry.queued && 'opacity-60')}
               >
                 {entry.attachments.map((file) => (
-                  <li key={file.id}>
-                    <AttachmentChip
-                      name={file.name}
-                      size={file.size}
-                      status="done"
-                      onOpen={() => setPreviewing(file)}
-                    />
+                  <li key={file.id} className="shrink-0">
+                    <AttachmentChip name={file.name} status="done" onOpen={() => setPreviewing(file)} />
                   </li>
                 ))}
               </ul>

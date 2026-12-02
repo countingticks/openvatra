@@ -52,12 +52,11 @@ export function InputEditor({
   return (
     <div className="flex w-full max-w-[80%] flex-col items-end gap-2 self-end">
       {files.length > 0 && (
-        <ul aria-label="Attached files" className="flex flex-wrap justify-end gap-2">
+        <ul aria-label="Attached files" className="flex max-w-full gap-2 overflow-x-auto pb-1">
           {files.map((file) => (
-            <li key={file.id}>
+            <li key={file.id} className="shrink-0">
               <AttachmentChip
                 name={file.name}
-                size={file.size}
                 status="done"
                 onRemove={pending ? undefined : () => setFiles(files.filter((x) => x.id !== file.id))}
               />

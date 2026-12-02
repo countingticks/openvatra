@@ -228,7 +228,7 @@ describe('ChatScreen', () => {
     fireEvent.change(input as HTMLInputElement, {
       target: { files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })] }
     })
-    await screen.findByText('2 KB · 512 tokens')
+    await screen.findByText('notes.txt')
     await type('with a file')
     enter()
 
@@ -278,7 +278,8 @@ describe('ChatScreen', () => {
       fireEvent.drop(root, { dataTransfer: { types: ['Files'], files: [textFile()] } })
 
       expect(screen.queryByText('Drop to attach')).toBeNull()
-      expect(await screen.findByText('2 KB · 512 tokens')).toBeInTheDocument()
+      expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull())
     })
   })
 

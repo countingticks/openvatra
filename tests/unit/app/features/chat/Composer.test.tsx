@@ -424,7 +424,7 @@ describe('Composer attachments', () => {
     return rendered
   }
 
-  it('has a paperclip; picked files become chips that upload, then show the size and tokens of core', async () => {
+  it('has a paperclip; picked files become chips that upload, then stop showing the spinner', async () => {
     const { coreHttp } = await showUploading()
     expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
 
@@ -432,7 +432,7 @@ describe('Composer attachments', () => {
 
     expect(chips()).toHaveLength(2)
     expect(screen.getByRole('status', { name: 'Uploading a.txt' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.getAllByText('2 KB · 512 tokens')).toHaveLength(2))
+    await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
     expect(uploads(coreHttp)).toEqual([{ chatId: 'c1' }, { chatId: 'c1' }])
   })
 
@@ -452,7 +452,7 @@ describe('Composer attachments', () => {
     pick(file('eleventh.txt'))
 
     expect(screen.getByText('A message can have at most 10 files.')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getAllByText('2 KB · 512 tokens')).toHaveLength(10))
+    await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
     expect(uploads(coreHttp)).toHaveLength(10)
   })
 
@@ -471,7 +471,7 @@ describe('Composer attachments', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove a.txt' }))
     expect(box()).toHaveFocus()
-    await waitFor(() => expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument())
+    await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
 
     expect(chips()).toHaveLength(1)
     expect(screen.queryByText('a.txt')).toBeNull()
@@ -483,7 +483,7 @@ describe('Composer attachments', () => {
     const pasted = fireEvent.paste(box(), { clipboardData: { files: [file('pasted.txt')] } })
     expect(pasted).toBe(false)
     expect(chips()).toHaveLength(1)
-    await waitFor(() => expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument())
+    await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
 
     const typed = fireEvent.paste(box(), { clipboardData: { files: [] } })
     expect(typed).toBe(true)
@@ -518,7 +518,7 @@ describe('Composer attachments', () => {
     const onSend = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue(undefined)
     const { platform } = await showUploading(onSend)
     pick(file())
-    await waitFor(() => expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument())
+    await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
     expect(platform.storage.values.get('chat.attachments:c1')).toBeDefined()
 
     fireEvent.keyDown(box(), { key: 'Enter' })
@@ -555,6 +555,7 @@ describe('Composer attachments', () => {
 
     act(() => handle.current?.fill('c1', 't', [], [attachment()]))
 
-    expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument()
+    expect(screen.getByText('notes.txt')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull()
   })
 })

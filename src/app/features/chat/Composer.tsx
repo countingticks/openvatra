@@ -276,13 +276,11 @@ export function Composer({
       )}
       <div className="flex flex-col gap-1.5 rounded-[18px] border bg-popover p-2 shadow-[0_1px_2px_rgba(24,24,27,0.06)]">
         {files.length > 0 && (
-          <ul aria-label="Attached files" className="flex flex-wrap gap-1.5">
+          <ul aria-label="Attached files" className="flex gap-1.5 overflow-x-auto pb-1">
             {files.map((file) => (
-              <li key={file.key}>
+              <li key={file.key} className="shrink-0">
                 <AttachmentChip
                   name={file.name}
-                  size={file.size}
-                  tokens={file.attachment?.tokens}
                   status={file.status}
                   error={file.error}
                   onRemove={() => removeFile(file.key)}

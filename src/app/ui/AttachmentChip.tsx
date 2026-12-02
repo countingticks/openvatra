@@ -1,27 +1,20 @@
 import { FileText, LoaderCircle, X } from 'lucide-react'
-import { formatFileSize } from '@app/lib/formatFileSize'
-import { formatTokens } from '@app/lib/formatTokens'
 import { cn } from '@app/lib/utils'
 import { Hint } from '@app/ui/Hint'
 
 interface AttachmentChipProps {
   name: string
-  size: number
-  /** Shown as "· 3.1k tokens" when set. */
-  tokens?: number
   status: 'uploading' | 'done' | 'error'
-  /** status 'error': shown instead of the size line. */
+  /** status 'error': shown under the name. */
   error?: string
   onRemove?(): void
   /** The name becomes a button. */
   onOpen?(): void
 }
 
-/** One attached file: icon, name, size and tokens (or why it failed), a spinner while it uploads. */
+/** One attached file: icon and name (and why it failed), a spinner while it uploads. */
 export function AttachmentChip({
   name,
-  size,
-  tokens,
   status,
   error,
   onRemove,
@@ -64,11 +57,7 @@ export function AttachmentChip({
             {name}
           </span>
         )}
-        <span className={cn('text-xs leading-4', failed ? 'text-destructive' : 'text-muted-foreground')}>
-          {failed
-            ? error
-            : `${formatFileSize(size)}${tokens === undefined ? '' : ` · ${formatTokens(tokens)} tokens`}`}
-        </span>
+        {failed && <span className="text-xs leading-4 text-destructive">{error}</span>}
       </div>
       {onRemove && (
         <Hint label="Remove">
