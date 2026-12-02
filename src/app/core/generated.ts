@@ -810,6 +810,8 @@ export type Model = {
   tags: string[]
   /** chat models only: whether the chat template thinks first and the reasoning efforts it takes */
   thinking?: Thinking | null
+  /** a chat model that can see images: its projector was found and is passed */
+  vision?: boolean
 }
 export type StateBody = {
   models: Model[]

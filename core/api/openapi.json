@@ -1913,6 +1913,10 @@
                 "type": "null"
               }
             ]
+          },
+          "vision": {
+            "description": "a chat model that can see images: its projector was found and is passed",
+            "type": "boolean"
           }
         },
         "required": [

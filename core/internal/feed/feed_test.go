@@ -410,3 +410,30 @@ func TestStateCarriesNameQuantAndTags(t *testing.T) {
 		t.Errorf("model b JSON = %s, want quant null and tags []", raw)
 	}
 }
+
+func TestStateSaysWhichModelsSee(t *testing.T) {
+	list := func() ([]models.Model, error) {
+		return []models.Model{
+			{ID: "sees", Kind: models.KindChat, Vision: true},
+			{ID: "blind", Kind: models.KindChat},
+		}, nil
+	}
+	body, err := State(&stubRouter{}, list, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct{ Models []map[string]any }
+	if err := json.Unmarshal(got, &parsed); err != nil || len(parsed.Models) != 2 {
+		t.Fatalf("body = %s, %v", got, err)
+	}
+	if v := parsed.Models[0]["vision"]; v != true {
+		t.Errorf("first vision = %v", v)
+	}
+	if _, has := parsed.Models[1]["vision"]; has {
+		t.Errorf("second has a vision key: %v", parsed.Models[1])
+	}
+}

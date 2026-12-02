@@ -30,6 +30,7 @@ type Model struct {
 	SizeBytes int64 `json:"sizeBytes"`
 	// Projector is the detected vision projector's file name (never its path); left out when there is none.
 	Projector string `json:"projector,omitempty"`
+	Vision    bool   `json:"vision,omitempty" doc:"a chat model that can see images: its projector was found and is passed"`
 	// Kind is chat, embedding or unreadable, read from the GGUF header; Error says why a file is unreadable.
 	Kind  models.Kind `json:"kind" enum:"chat,embedding,unreadable"`
 	Error string      `json:"error,omitempty"`
@@ -126,7 +127,7 @@ func State(res provider.Resident, list func() ([]models.Model, error), choose fu
 			}
 			thinking = &t
 		}
-		out = append(out, Model{ModelState: st, SizeBytes: m.SizeBytes, Projector: projector, Kind: m.Kind, Error: errText,
+		out = append(out, Model{ModelState: st, SizeBytes: m.SizeBytes, Projector: projector, Vision: m.Vision, Kind: m.Kind, Error: errText,
 			Context: choice, MoE: m.Kind == models.KindChat && fit.MoE(m.Shape), Name: m.Name, Quant: quant, Tags: tags,
 			Memory: memoryOf(st, choice), Thinking: thinking})
 	}
