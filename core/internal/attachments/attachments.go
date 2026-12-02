@@ -90,14 +90,21 @@ func (s *Service) Put(ctx context.Context, u Upload) (event.Attachment, error) {
 		return event.Attachment{}, err
 	}
 	row := store.AttachmentRow{ID: store.NewID(), ChatID: u.ChatID, Kind: ex.Kind, Name: name, Mime: ex.Mime,
-		Size: int64(len(u.Data)), Tokens: budget.EstimateTokens(budget.FileBlock(name, ex.Text)),
-		CreatedAt: s.now().UnixMilli()}
-	row.TextPath = folder + "/" + row.ID + ".txt"
+		Size: int64(len(u.Data)), CreatedAt: s.now().UnixMilli()}
 	data, text := s.path(folder, row.ID), s.path(folder, row.ID+".txt")
+	files := map[string][]byte{data: u.Data}
+	if ex.Kind == "image" {
+		row.Tokens = budget.ImageTokens
+		text = ""
+	} else {
+		row.Tokens = budget.EstimateTokens(budget.FileBlock(name, ex.Text))
+		row.TextPath = folder + "/" + row.ID + ".txt"
+		files[text] = []byte(ex.Text)
+	}
 	if err := os.MkdirAll(s.path(folder), 0o700); err != nil {
 		return event.Attachment{}, fmt.Errorf("put attachment: %w", err)
 	}
-	if err := writeFiles(map[string][]byte{data: u.Data, text: []byte(ex.Text)}); err != nil {
+	if err := writeFiles(files); err != nil {
 		return event.Attachment{}, fmt.Errorf("put attachment: %w", err)
 	}
 	if err := s.store.InsertAttachment(ctx, row); err != nil {

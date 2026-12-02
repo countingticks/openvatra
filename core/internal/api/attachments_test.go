@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -135,7 +137,9 @@ func TestUploadErrors(t *testing.T) {
 		code   string
 	}{
 		"unknown chat":  {"a.txt", []byte("hi"), map[string]string{"chatId": store.NewID()}, 404, "chat_not_found"},
-		"a PNG":         {"photo.png", []byte("\x89PNG\r\n\x1a\n"), nil, 415, "attachment_type"},
+		"a GIF":         {"photo.gif", []byte("GIF89a"), nil, 415, "attachment_type"},
+		"a damaged PNG": {"photo.png", []byte("\x89PNG\r\n\x1a\n"), nil, 422, "attachment_unreadable"},
+		"a huge image":  {"photo.png", testPNG(t, 4097, 1), nil, 413, "attachment_too_large"},
 		"whitespace":    {"a.txt", []byte("  \n "), nil, 422, "attachment_empty"},
 		"a broken docx": {"a.docx", []byte("not a zip"), nil, 422, "attachment_unreadable"},
 		"over 21 MB":    {"a.txt", bytes.Repeat([]byte("a"), 22<<20), nil, 413, "attachment_too_large"},
@@ -147,9 +151,31 @@ func TestUploadErrors(t *testing.T) {
 			wantErrorCode(t, rec, tc.status, tc.code)
 		})
 	}
-	rec := uploadTo(t, h, "photo.png", []byte("\x89PNG"), nil)
+	rec := uploadTo(t, h, "photo.gif", []byte("GIF89a"), nil)
 	if msg := errorBody(t, rec)["message"]; msg != "This file type can't be attached." {
 		t.Errorf("message = %q", msg)
+	}
+}
+
+// testPNG is an opaque w × h PNG.
+func testPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestUploadOfAnImageAnswersItsMetadata(t *testing.T) {
+	h := newAttachmentsHandler(t)
+	a := uploaded(t, uploadTo(t, h, "shot.png", testPNG(t, 10, 10), nil))
+	if a.Kind != "image" || a.Mime != "image/png" || a.Tokens != 768 {
+		t.Fatalf("upload = %+v", a)
 	}
 }
 

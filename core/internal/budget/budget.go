@@ -37,3 +37,6 @@ func FileBlock(name, text string) string {
 	fence := strings.Repeat("`", max(4, longest+1))
 	return "File: " + name + "\n" + fence + "\n" + text + "\n" + fence
 }
+
+// ImageTokens is what one image is estimated to cost in the prompt until the server's count corrects it.
+const ImageTokens = 768

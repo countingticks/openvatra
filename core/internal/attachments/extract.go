@@ -7,7 +7,11 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"image"
+	_ "image/jpeg" // registers the decoder image.Decode uses
+	_ "image/png"  // registers the decoder image.Decode uses
 	"io"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,6 +23,11 @@ const (
 	MaxTextRunes = 1_000_000
 	// maxDocumentXML caps word/document.xml once uncompressed, so a small zip can't expand into gigabytes.
 	maxDocumentXML = 50 << 20
+	// MaxImageSide is the longest side, in pixels, an image may have.
+	MaxImageSide = 4096
+
+	mimePNG  = "image/png"
+	mimeJPEG = "image/jpeg"
 
 	mimeText = "text/plain; charset=utf-8"
 	mimePDF  = "application/pdf"
@@ -31,7 +40,12 @@ var (
 	ErrUnreadable  = errors.New("this file couldn't be read")
 	ErrTooMuchText = errors.New("too much text")
 	ErrTooLarge    = errors.New("file too large")
+	// ErrImageTooLarge is an image with a side over MaxImageSide.
+	ErrImageTooLarge = errors.New("image too large")
 )
+
+// imageExtensions are the lowercased extensions of image candidates; the content decides the kind.
+var imageExtensions = set(`png jpg jpeg webp`)
 
 // Extracted is what an upload holds for the prompt.
 type Extracted struct {
@@ -75,6 +89,8 @@ func Extract(name string, data []byte, source string) (Extracted, error) {
 	case strings.HasSuffix(lower, ".docx"):
 		text, err = docxText(data)
 		mime = mimeDocx
+	case isImageName(lower):
+		return extractImage(data)
 	case acceptedTextName(lower):
 		text, err = utf8Text(data)
 		mime = mimeText
@@ -91,6 +107,31 @@ func Extract(name string, data []byte, source string) (Extracted, error) {
 		return Extracted{}, ErrEmpty
 	}
 	return Extracted{Kind: "text", Mime: mime, Text: text}, nil
+}
+
+func isImageName(lower string) bool {
+	i := strings.LastIndexByte(lower, '.')
+	return i >= 0 && imageExtensions[lower[i+1:]]
+}
+
+// extractImage takes a PNG or JPEG by its content, whatever the extension says. The size is read from the header
+// first so a huge image is refused before it is decoded.
+func extractImage(data []byte) (Extracted, error) {
+	mime := http.DetectContentType(data)
+	if mime != mimePNG && mime != mimeJPEG {
+		return Extracted{}, ErrType
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return Extracted{}, ErrUnreadable
+	}
+	if cfg.Width > MaxImageSide || cfg.Height > MaxImageSide {
+		return Extracted{}, ErrImageTooLarge
+	}
+	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+		return Extracted{}, ErrUnreadable
+	}
+	return Extracted{Kind: "image", Mime: mime}, nil
 }
 
 func acceptedTextName(lower string) bool {

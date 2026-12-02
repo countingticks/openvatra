@@ -3,6 +3,7 @@ package attachments
 import (
 	"context"
 	"errors"
+	"image/color"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -129,11 +130,36 @@ func TestPutCleansTheNameAndWritesNothingOnAnExtractionError(t *testing.T) {
 	if a.Name != "x.txt" {
 		t.Fatalf("name = %q", a.Name)
 	}
-	if _, err := f.svc.Put(ctx, Upload{Name: "photo.png", Data: []byte("\x89PNG")}); !errors.Is(err, ErrType) {
+	if _, err := f.svc.Put(ctx, Upload{Name: "photo.png", Data: []byte("\x89PNG\r\n\x1a\n")}); !errors.Is(err, ErrUnreadable) {
 		t.Fatalf("png: %v", err)
+	}
+	if _, err := f.svc.Put(ctx, Upload{Name: "photo.gif", Data: []byte("GIF89a")}); !errors.Is(err, ErrType) {
+		t.Fatalf("gif: %v", err)
 	}
 	if got := f.files(t); len(got) != 2 {
 		t.Fatalf("files = %v", got)
+	}
+}
+
+func TestPutStoresAnImageWithoutText(t *testing.T) {
+	f := newFixture(t)
+	data := encodeImage(t, "image/png", 4, 4, color.NRGBA{1, 2, 3, 255})
+	a := f.put(t, Upload{Name: "shot.png", Data: data})
+	if a.Kind != "image" || a.Tokens != 768 || a.Size != int64(len(data)) {
+		t.Fatalf("attachment = %+v", a)
+	}
+	if got := f.files(t); !reflect.DeepEqual(got, []string{"pending/" + a.ID}) {
+		t.Fatalf("files = %v", got)
+	}
+	chat := f.newChat(t)
+	if err := f.svc.Claim(ctx, chat, []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.files(t); !reflect.DeepEqual(got, []string{chat + "/" + a.ID}) {
+		t.Fatalf("files after claim = %v", got)
+	}
+	if _, err := f.svc.Text(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("text: %v", err)
 	}
 }
 
