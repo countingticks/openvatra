@@ -23,6 +23,7 @@ type StartRun struct {
 	Replace     string             `json:"replace,omitempty" enum:"last" doc:"last: retract the chat's last turn and send it again (with text: edited)"`
 	ReplaceFrom string             `json:"replaceFrom,omitempty" doc:"a run id: retract that run and every later one, then send text as a new run"`
 	Quotes      []event.Quote      `json:"quotes,omitempty" doc:"what the user quoted, each with an optional reply; text may be blank when a quote has a reply"`
+	Attachments []string           `json:"attachments,omitempty" doc:"attachment ids from POST /api/attachments, at most 10"`
 	Options     *event.ChatOptions `json:"options,omitempty" doc:"a new chat's answer options; ignored with chatId"`
 }
 
@@ -32,9 +33,10 @@ type RewindChat struct {
 }
 
 type Rewound struct {
-	Seq    int64         `json:"seq" doc:"the last turn.retracted's seq"`
-	Text   string        `json:"text" doc:"the run's first input, for the message box"`
-	Quotes []event.Quote `json:"quotes,omitempty" doc:"the first input's quotes, each with its reply, for the message box"`
+	Seq         int64              `json:"seq" doc:"the last turn.retracted's seq"`
+	Text        string             `json:"text" doc:"the run's first input, for the message box"`
+	Quotes      []event.Quote      `json:"quotes,omitempty" doc:"the first input's quotes, each with its reply, for the message box"`
+	Attachments []event.Attachment `json:"attachments,omitempty" doc:"the first input's files, for the message box"`
 }
 
 type BranchChat struct {
@@ -114,16 +116,17 @@ type ChatBody struct {
 }
 
 type TranscriptItem struct {
-	Seq     int64               `json:"seq"`
-	Kind    string              `json:"kind" enum:"input,answer,summary,compact"`
-	RunID   string              `json:"runId"`
-	Time    int64               `json:"time" doc:"Unix ms when the message was written"`
-	Text    string              `json:"text,omitempty" doc:"input and summary; compact: its focus"`
-	Quotes  []event.Quote       `json:"quotes,omitempty" doc:"input: its quotes, each with an optional reply"`
-	Parts   []event.MessagePart `json:"parts,omitempty" doc:"answer"`
-	Stats   *event.MessageStats `json:"stats,omitempty" doc:"answer"`
-	Partial bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
-	Failed  bool                `json:"failed,omitempty"`
+	Seq         int64               `json:"seq"`
+	Kind        string              `json:"kind" enum:"input,answer,summary,compact"`
+	RunID       string              `json:"runId"`
+	Time        int64               `json:"time" doc:"Unix ms when the message was written"`
+	Text        string              `json:"text,omitempty" doc:"input and summary; compact: its focus"`
+	Quotes      []event.Quote       `json:"quotes,omitempty" doc:"input: its quotes, each with an optional reply"`
+	Attachments []event.Attachment  `json:"attachments,omitempty" doc:"input: its files"`
+	Parts       []event.MessagePart `json:"parts,omitempty" doc:"answer"`
+	Stats       *event.MessageStats `json:"stats,omitempty" doc:"answer"`
+	Partial     bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
+	Failed      bool                `json:"failed,omitempty"`
 
 	TokensBefore int    `json:"tokensBefore,omitempty" doc:"summary"`
 	TokensAfter  int    `json:"tokensAfter,omitempty" doc:"summary"`
@@ -199,12 +202,12 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 					return RunRef{}, err
 				}
 				ref, err := svc.Send(ctx, chats.SendInput{RequestID: in.RequestID, ChatID: in.ChatID, Model: in.Model,
-					Text: in.Text, Replace: in.Replace == "last", ReplaceFrom: in.ReplaceFrom, Quotes: in.Quotes, Options: in.Options})
+					Text: in.Text, Replace: in.Replace == "last", ReplaceFrom: in.ReplaceFrom, Quotes: in.Quotes, Attachments: in.Attachments, Options: in.Options})
 				return RunRef{RunID: ref.RunID, ChatID: ref.ChatID, Seq: ref.Seq}, err
 			}).
 			WithStatus(http.StatusAccepted).
 			WithErrors("invalid_request", "bad_request", "chat_not_found", "run_not_found", "model_not_found",
-				"no_chat_model", "chat_busy", "chat_unavailable"),
+				"no_chat_model", "chat_busy", "attachment_not_found", "chat_unavailable"),
 		JSON(http.MethodGet, "/api/runs/{id}", UI, "getRun", "One run's state",
 			func(ctx context.Context, in RunPath) (RunSnapshot, error) {
 				if err := ready(); err != nil {
@@ -238,7 +241,7 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 					return Rewound{}, err
 				}
 				r, err := engine.Rewind(ctx, in.ID, in.RunID)
-				return Rewound{Seq: r.Seq, Text: r.Text, Quotes: r.Quotes}, err
+				return Rewound{Seq: r.Seq, Text: r.Text, Quotes: r.Quotes, Attachments: r.Attachments}, err
 			}).
 			WithErrors("invalid_request", "bad_request", "chat_not_found", "run_not_found", "chat_busy",
 				"chat_unavailable"),
@@ -418,6 +421,7 @@ func transcript(msgs []store.MessageRow, runs []store.RunRow, seq int64) (Transc
 		switch m.Role {
 		case "user":
 			item.Kind, item.Text, item.Quotes = "input", textOf(parts), event.QuotesOf(parts)
+			item.Attachments = event.AttachmentsOf(parts)
 		case "summary":
 			var stats summaryStats
 			if err := json.Unmarshal(m.Stats, &stats); err != nil {

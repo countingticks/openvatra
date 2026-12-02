@@ -603,7 +603,7 @@ func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 	if err != nil {
 		return err
 	}
-	parts, _ := json.Marshal(event.InputParts(p.Text, p.Quotes))
+	parts, _ := json.Marshal(event.InputParts(p.Text, p.Quotes, p.Attachments))
 	if _, err := tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
 		VALUES (?, ?, ?, 'user', ?, ?)`, e.Seq, p.ChatID, runID, string(parts), e.Time); err != nil {
 		return err
@@ -613,12 +613,18 @@ func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 		p.RequestID, runID, p.ChatID); err != nil {
 		return err
 	}
-	var found []string // the search row: each quote then its reply, then the text; blanks skipped
+	var found []string // the search row: each quote then its reply, then the file names, then the text; blanks skipped
 	title := p.Text
 	for _, q := range p.Quotes {
 		found = append(found, q.Text, q.Reply)
 		if strings.TrimSpace(title) == "" {
 			title = q.Reply // the first non-empty reply, when the text is blank
+		}
+	}
+	for _, a := range p.Attachments { // names only: file text is never indexed
+		found = append(found, a.Name)
+		if strings.TrimSpace(title) == "" {
+			title = a.Name // a message of only files is titled from its first file
 		}
 	}
 	found = append(found, p.Text)

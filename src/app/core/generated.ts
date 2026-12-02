@@ -600,7 +600,9 @@ export type ContextUse = {
   used: number
 }
 export type MessagePart = {
-  kind: 'text' | 'reasoning' | 'quote'
+  /** an attachment part's file */
+  attachment?: Attachment | null
+  kind: 'text' | 'reasoning' | 'quote' | 'attachment'
   /** a quote part's reply */
   reply?: string
   text: string
@@ -622,6 +624,8 @@ export type MessageStats = {
   tokensPerSecond: number
 }
 export type TranscriptItem = {
+  /** input: its files */
+  attachments?: Attachment[]
   /** compact */
   compactState?: 'pending' | 'done' | 'failed' | 'skipped'
   /** compact: why it failed */
@@ -659,6 +663,8 @@ export type Transcript = {
   seq: number
 }
 export type Rewound = {
+  /** the first input's files, for the message box */
+  attachments?: Attachment[]
   /** the first input's quotes, each with its reply, for the message box */
   quotes?: Quote[]
   /** the last turn.retracted's seq */
@@ -930,6 +936,7 @@ export type RunQueuedEvent = {
   v: number
 }
 export type InputReceived = {
+  attachments?: Attachment[]
   chatId: string
   quotes?: Quote[]
   requestId: string
@@ -1218,6 +1225,8 @@ export type HfSearchBody = {
   repos: Repo[]
 }
 export type StartRun = {
+  /** attachment ids from POST /api/attachments, at most 10 */
+  attachments?: string[]
   /** omit to start a new chat */
   chatId?: string
   /** omit for the chat's model, or for a new chat the last one named */

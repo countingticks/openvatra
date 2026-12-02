@@ -7,37 +7,66 @@ import (
 )
 
 func TestInputParts(t *testing.T) {
+	file := Attachment{ID: "a1", Kind: "text", Name: "a.txt", Size: 3, Mime: "text/plain", Tokens: 2}
 	tests := []struct {
 		name   string
 		text   string
 		quotes []Quote
+		files  []Attachment
 		want   []MessagePart
 	}{
-		{"with a quote", "t", []Quote{{Text: "q"}}, []MessagePart{{Kind: "quote", Text: "q"}, {Kind: "text", Text: "t"}}},
-		{"InputParts puts every quote first, in order", "t", []Quote{{Text: "q1"}, {Text: "q2"}},
+		{"with a quote", "t", []Quote{{Text: "q"}}, nil, []MessagePart{{Kind: "quote", Text: "q"}, {Kind: "text", Text: "t"}}},
+		{"InputParts puts every quote first, in order", "t", []Quote{{Text: "q1"}, {Text: "q2"}}, nil,
 			[]MessagePart{{Kind: "quote", Text: "q1"}, {Kind: "quote", Text: "q2"}, {Kind: "text", Text: "t"}}},
-		{"InputParts puts the reply on its quote part, and leaves a blank text out", " ", []Quote{{Text: "q", Reply: "why?"}},
+		{"InputParts puts the reply on its quote part, and leaves a blank text out", " ", []Quote{{Text: "q", Reply: "why?"}}, nil,
 			[]MessagePart{{Kind: "quote", Text: "q", Reply: "why?"}}},
-		{"without", "t", nil, []MessagePart{{Kind: "text", Text: "t"}}},
+		{"without", "t", nil, nil, []MessagePart{{Kind: "text", Text: "t"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := InputParts(tt.text, tt.quotes); !slices.Equal(got, tt.want) {
+			if got := InputParts(tt.text, tt.quotes, tt.files); !slices.Equal(got, tt.want) {
 				t.Errorf("InputParts = %v, want %v", got, tt.want)
 			}
 		})
 	}
+	t.Run("InputParts puts attachments first, then quotes, then the text", func(t *testing.T) {
+		got := InputParts("t", []Quote{{Text: "q"}}, []Attachment{file, {ID: "a2", Name: "b.md"}})
+		kinds := []string{}
+		for _, p := range got {
+			kinds = append(kinds, p.Kind)
+		}
+		if !slices.Equal(kinds, []string{"attachment", "attachment", "quote", "text"}) {
+			t.Fatalf("kinds = %v", kinds)
+		}
+		if got[0].Attachment == nil || *got[0].Attachment != file || got[0].Text != "" || got[1].Attachment.ID != "a2" {
+			t.Errorf("attachment parts = %+v, %+v", got[0], got[1])
+		}
+	})
+}
+
+func TestAttachmentsOf(t *testing.T) {
+	t.Run("AttachmentsOf round-trips what InputParts stored, in order", func(t *testing.T) {
+		want := []Attachment{{ID: "a1", Kind: "text", Name: "a.txt", Size: 3, Mime: "text/plain", Tokens: 2}, {ID: "a2", Name: "b.md"}}
+		if got := AttachmentsOf(InputParts("t", []Quote{{Text: "q"}}, want)); !slices.Equal(got, want) {
+			t.Errorf("AttachmentsOf = %v, want %v", got, want)
+		}
+	})
+	t.Run("nil without attachments", func(t *testing.T) {
+		if got := AttachmentsOf(InputParts("t", nil, nil)); got != nil {
+			t.Errorf("AttachmentsOf without attachments = %v", got)
+		}
+	})
 }
 
 func TestQuotesOf(t *testing.T) {
 	t.Run("QuotesOf lists the quote parts in order, with their replies", func(t *testing.T) {
 		want := []Quote{{Text: "q1", Reply: "r1"}, {Text: "q2"}}
-		if got := QuotesOf(InputParts("t", want)); !slices.Equal(got, want) {
+		if got := QuotesOf(InputParts("t", want, nil)); !slices.Equal(got, want) {
 			t.Errorf("QuotesOf = %v, want %v", got, want)
 		}
 	})
 	t.Run("nil without a quote", func(t *testing.T) {
-		if got := QuotesOf(InputParts("t", nil)); got != nil {
+		if got := QuotesOf(InputParts("t", nil, nil)); got != nil {
 			t.Errorf("QuotesOf without a quote = %q", got)
 		}
 	})
