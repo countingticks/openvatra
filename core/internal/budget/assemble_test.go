@@ -312,3 +312,60 @@ func TestAssembleParts(t *testing.T) {
 		}
 	})
 }
+
+func withFiles(m Message, files ...File) Message {
+	m.Files = files
+	return m
+}
+
+func TestAssembleSendsTextAttachmentsBeforeTheText(t *testing.T) {
+	w := NewWindow(8192)
+	a, b := File{Name: "a.txt", Text: "alpha"}, File{Name: "b.md", Text: "beta"}
+	blocks := FileBlock("a.txt", "alpha") + "\n\n" + FileBlock("b.md", "beta")
+	sentUser := func(m Message) string {
+		p := Assemble(Input{Fixed: "S", Messages: []Message{m}}, w)
+		if p.Verdict != Send {
+			t.Fatalf("plan = %+v", p)
+		}
+		return p.Request.Messages[1].Parts[0].Text
+	}
+
+	t.Run("files, a blank line, then the text", func(t *testing.T) {
+		if got, want := sentUser(withFiles(msg(1, "user", "why?"), a, b)), blocks+"\n\nwhy?"; got != want {
+			t.Errorf("sent = %q, want %q", got, want)
+		}
+	})
+	t.Run("files, quotes, text in that order", func(t *testing.T) {
+		m := withFiles(quoted(1, "why?", "a quote"), a, b)
+		if got, want := sentUser(m), blocks+"\n\n> a quote\n\nwhy?"; got != want {
+			t.Errorf("sent = %q, want %q", got, want)
+		}
+	})
+	t.Run("only files: just the blocks", func(t *testing.T) {
+		m := withFiles(Message{Seq: 1, Role: "user", Parts: event.InputParts("", nil, nil)}, a, b)
+		if got := sentUser(m); got != blocks {
+			t.Errorf("sent = %q, want %q", got, blocks)
+		}
+	})
+	t.Run("Parts.Files is the blocks' estimate and Messages shrinks by it", func(t *testing.T) {
+		plain := Assemble(Input{Fixed: "S", Messages: []Message{msg(1, "user", "why?")}}, w)
+		with := Assemble(Input{Fixed: "S", Messages: []Message{withFiles(msg(1, "user", "why?"), a, b)}}, w)
+		if want := EstimateTokens(blocks); with.Parts.Files != want {
+			t.Errorf("Files = %d, want %d", with.Parts.Files, want)
+		}
+		if with.Parts.System+with.Parts.Messages+with.Parts.Files != with.Tokens || with.Parts.Messages != plain.Parts.Messages+
+			(with.Tokens-plain.Tokens-with.Parts.Files) {
+			t.Errorf("parts = %+v, tokens %d", with.Parts, with.Tokens)
+		}
+		if with.Parts.Messages >= with.Tokens-with.Parts.System {
+			t.Errorf("Messages = %d did not shrink by the files", with.Parts.Messages)
+		}
+	})
+	t.Run("a file too big for the room refuses with ErrMessageTooLong", func(t *testing.T) {
+		m := withFiles(msg(1, "user", "hi"), File{Name: "big.txt", Text: words(w.Room)})
+		p := Assemble(Input{Fixed: "S", Messages: []Message{m}}, w)
+		if p.Verdict != Refuse || !errors.Is(p.Err, ErrMessageTooLong) {
+			t.Errorf("plan = %+v", p)
+		}
+	})
+}

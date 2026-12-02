@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/profile"
@@ -41,7 +42,20 @@ type Config struct {
 	Instructions func() string    // the user's global instructions; nil = none
 	Now          func() time.Time // nil = time.Now
 	Logger       *slog.Logger     // nil = discard
+	Files        Files            // nil = no attachments: a send with any is ErrBadInput
 }
+
+// Files is the attachments a send takes for its chat and a prompt reads.
+type Files interface {
+	// Check returns ids' metadata in order when each is pending or already the chat's; attachments.ErrNotFound otherwise.
+	Check(ctx context.Context, chatID string, ids []string) ([]event.Attachment, error)
+	// Claim moves the ids' files under the chat; called after the input is appended.
+	Claim(ctx context.Context, chatID string, ids []string) error
+	Text(ctx context.Context, id string) (string, error)
+}
+
+// missingFile is what the model reads for an attachment whose file is gone; the run goes on.
+const missingFile = "(this file is no longer available)"
 
 // Spec is one send from the user.
 type Spec struct {
@@ -1380,8 +1394,13 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 		if err := json.Unmarshal(m.Parts, &parts); err != nil {
 			return in, fmt.Errorf("message %d: %w", m.Seq, err)
 		}
-		in.Messages = append(in.Messages, budget.Message{Seq: m.Seq, Role: m.Role, Parts: parts, Failed: m.Failed,
-			Retracted: m.Retracted})
+		msg := budget.Message{Seq: m.Seq, Role: m.Role, Parts: parts, Failed: m.Failed, Retracted: m.Retracted}
+		if m.Role == "user" && !m.Retracted {
+			if msg.Files, err = e.files(ctx, parts); err != nil {
+				return in, err
+			}
+		}
+		in.Messages = append(in.Messages, msg)
 		if m.Role == "assistant" && !m.Failed && !m.Retracted {
 			if k, ok := known(m); ok {
 				in.Known = k
@@ -1389,6 +1408,29 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 		}
 	}
 	return in, nil
+}
+
+// files reads the text attachments of a user message; a file that is gone is sent as missingFile, and images are
+// left out until the model can see them.
+func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget.File, error) {
+	var out []budget.File
+	for _, a := range event.AttachmentsOf(parts) {
+		if a.Kind != "text" {
+			continue
+		}
+		text := missingFile
+		if e.c.Files != nil {
+			t, err := e.c.Files.Text(ctx, a.ID)
+			switch {
+			case err == nil:
+				text = t
+			case !errors.Is(err, attachments.ErrNotFound):
+				return nil, err
+			}
+		}
+		out = append(out, budget.File{Name: a.Name, Text: text})
+	}
+	return out, nil
 }
 
 // summary reads the compaction behind a summary row: the row has its text, the event its first kept message.

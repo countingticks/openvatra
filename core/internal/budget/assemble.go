@@ -15,7 +15,11 @@ type Message struct {
 	Role              string // "user" | "assistant" | "tool"
 	Parts             []event.MessagePart
 	Failed, Retracted bool
+	Files             []File // user messages: text attachments, in order
 }
+
+// File is a text attachment as the model reads it.
+type File struct{ Name, Text string }
 
 // Summary is the latest compaction of the conversation's start.
 type Summary struct {
@@ -58,7 +62,7 @@ type Parts struct {
 	System        int // the fixed prompt: FixedTokens (or its estimate) plus perMessageTokens
 	Messages      int // Tokens - System - Search - Files, never below 0; the summary counts here
 	MessageCount  int // messages sent; the summary is not a message
-	Search, Files int // 0 until Step 8
+	Search, Files int // Search is 0 until Step 8; Files: the attachments' blocks in the messages sent
 }
 
 // Plan is the outcome of Assemble.
@@ -93,13 +97,32 @@ func sentText(m Message) (string, bool) {
 	if m.Role == "assistant" && b.Len() == 0 {
 		return "", false
 	}
-	if quotes := event.QuotesOf(m.Parts); m.Role == "user" && len(quotes) > 0 {
-		if strings.TrimSpace(b.String()) == "" {
-			return Blockquotes(quotes), true
-		}
-		return Blockquotes(quotes) + "\n\n" + b.String(), true
+	if m.Role != "user" {
+		return b.String(), true
 	}
-	return b.String(), true
+	var pieces []string
+	if files := fileBlocks(m); files != "" {
+		pieces = append(pieces, files)
+	}
+	if quotes := event.QuotesOf(m.Parts); len(quotes) > 0 {
+		pieces = append(pieces, Blockquotes(quotes))
+	}
+	if len(pieces) == 0 {
+		return b.String(), true
+	}
+	if strings.TrimSpace(b.String()) != "" {
+		pieces = append(pieces, b.String())
+	}
+	return strings.Join(pieces, "\n\n"), true
+}
+
+// fileBlocks is m's attachments as FileBlocks joined by a blank line; "" when it has none.
+func fileBlocks(m Message) string {
+	blocks := make([]string, len(m.Files))
+	for i, f := range m.Files {
+		blocks[i] = FileBlock(f.Name, f.Text)
+	}
+	return strings.Join(blocks, "\n\n")
 }
 
 // Blockquotes writes each quote with Blockquote, then a blank line and its reply when it has one; the quotes are
@@ -187,6 +210,13 @@ func Assemble(in Input, w Window) Plan {
 		sent = append(sent, sentMsg{m.Seq, m.Role, text, c})
 	}
 
+	filesCost := 0
+	for _, m := range in.Messages {
+		if _, ok := sentText(m); ok && m.Role == "user" && len(m.Files) > 0 {
+			filesCost += EstimateTokens(fileBlocks(m))
+		}
+	}
+
 	tokens := fixedCost + summaryCost
 	for _, s := range sent {
 		tokens += s.cost
@@ -200,7 +230,7 @@ func Assemble(in Input, w Window) Plan {
 		}
 	}
 
-	plan := Plan{Tokens: tokens, Parts: Parts{System: fixedCost, MessageCount: len(sent)}}
+	plan := Plan{Tokens: tokens, Parts: Parts{System: fixedCost, MessageCount: len(sent), Files: filesCost}}
 	plan.Parts.Messages = max(0, tokens-plan.Parts.System-plan.Parts.Search-plan.Parts.Files)
 	if fixedCost > w.Room/2 {
 		plan.Verdict, plan.Err = Refuse, ErrContextTooSmall

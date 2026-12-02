@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/profile"
@@ -110,6 +111,48 @@ type fixture struct {
 	profiles     *profile.Registry // the engine's profiles: noTitles unless a test wants titles
 	thinking     provider.Thinking // what the model reports about thinking; the zero value is none
 	instructions string            // the user's global instructions; read at each run's first answer
+	files        *fakeFiles        // the engine's Files; nil until a test sets one before newEngine
+}
+
+// fakeFiles is a Files over a map of id to text; Check and Claim record their calls.
+type fakeFiles struct {
+	mu       sync.Mutex
+	texts    map[string]string
+	checks   [][]string // the ids of each Check
+	claims   [][]string // chat id first, then the ids, of each Claim
+	claimErr error
+}
+
+func (ff *fakeFiles) Check(_ context.Context, _ string, ids []string) ([]event.Attachment, error) {
+	ff.mu.Lock()
+	defer ff.mu.Unlock()
+	ff.checks = append(ff.checks, slices.Clone(ids))
+	out := make([]event.Attachment, 0, len(ids))
+	for _, id := range ids {
+		text, ok := ff.texts[id]
+		if !ok {
+			return nil, attachments.ErrNotFound
+		}
+		out = append(out, event.Attachment{ID: id, Kind: "text", Name: id + ".txt", Size: int64(len(text)), Mime: "text/plain",
+			Tokens: budget.EstimateTokens(budget.FileBlock(id+".txt", text))})
+	}
+	return out, nil
+}
+
+func (ff *fakeFiles) Claim(_ context.Context, chatID string, ids []string) error {
+	ff.mu.Lock()
+	defer ff.mu.Unlock()
+	ff.claims = append(ff.claims, append([]string{chatID}, ids...))
+	return ff.claimErr
+}
+
+func (ff *fakeFiles) Text(_ context.Context, id string) (string, error) {
+	ff.mu.Lock()
+	defer ff.mu.Unlock()
+	if text, ok := ff.texts[id]; ok {
+		return text, nil
+	}
+	return "", attachments.ErrNotFound
 }
 
 // newFixture is an engine over a real store in a temporary folder, answering with turns.
@@ -150,6 +193,7 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		Profiles:     f.profiles,
 		Counter:      f.counter,
 		Instructions: func() string { return f.instructions },
+		Files:        f.filesOrNil(),
 		Now: func() time.Time {
 			f.clockMu.Lock()
 			defer f.clockMu.Unlock()
@@ -159,6 +203,50 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		},
 	})
 	return f.eng
+}
+
+// filesOrNil is the fixture's fake files as a Files, or a nil interface when there is none.
+func (f *fixture) filesOrNil() Files {
+	if f.files == nil {
+		return nil
+	}
+	return f.files
+}
+
+// useFiles gives the engine a fakeFiles over texts.
+func (f *fixture) useFiles(texts map[string]string, turns ...providertest.Turn) *fakeFiles {
+	f.files = &fakeFiles{texts: texts}
+	f.newEngine(turns...)
+	return f.files
+}
+
+// resumeWithFiles starts a chat by hand whose first input carries files, then recovers and resumes its run, so the
+// engine asks the model for it; the Send path takes attachments from Spec instead (a later change).
+func (f *fixture) resumeWithFiles(text string, files ...event.Attachment) Ref {
+	f.t.Helper()
+	chatID, runID, req := store.NewID(), store.NewID(), store.NewID()
+	events := []struct {
+		stream string
+		ps     []event.Payload
+	}{
+		{"chat:" + chatID, []event.Payload{event.ChatCreated{Model: "m1", Profile: "chat"}}},
+		{"run:" + runID, []event.Payload{
+			event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: req},
+			event.InputReceived{ChatID: chatID, Text: text, Attachments: files, RequestID: req}}},
+	}
+	for _, e := range events {
+		if _, err := f.store.Log().Append(bg, e.stream, e.ps...); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	if err := f.eng.Recover(bg); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.eng.Resume(bg, runID); err != nil {
+		f.t.Fatal(err)
+	}
+	f.waitFor("run.finished", runID)
+	return Ref{RunID: runID, ChatID: chatID}
 }
 
 // noTitles is the built-in profiles with chat titles off, so a scripted turn is never spent on a title.
@@ -2722,6 +2810,42 @@ func TestPromptProgress(t *testing.T) {
 		got := f.seenOf("message.delta", ref.RunID)
 		if len(got) != 1 || decodeAs[event.MessageDelta](t, got[0]).N != 1 {
 			t.Fatalf("deltas %+v", got)
+		}
+	})
+}
+
+func TestTextAttachmentsReachTheModel(t *testing.T) {
+	file := func(id string) event.Attachment {
+		return event.Attachment{ID: id, Kind: "text", Name: id + ".txt"}
+	}
+	t.Run("an attachment's fenced block comes before the text", func(t *testing.T) {
+		f := newFixture(t)
+		f.useFiles(map[string]string{"a": "alpha"}, answer("ok"))
+		f.resumeWithFiles("why?", file("a"))
+		want := []string{"user:" + budget.FileBlock("a.txt", "alpha") + "\n\nwhy?"}
+		if got := f.prompt(0); !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+	t.Run("an id the files do not know is sent as missingFile", func(t *testing.T) {
+		f := newFixture(t)
+		f.useFiles(map[string]string{}, answer("ok"))
+		f.resumeWithFiles("why?", file("gone"))
+		want := []string{"user:" + budget.FileBlock("gone.txt", missingFile) + "\n\nwhy?"}
+		if got := f.prompt(0); !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+	t.Run("ContextUse counts the files under Parts.Files", func(t *testing.T) {
+		f := newFixture(t)
+		f.useFiles(map[string]string{"a": "alpha"}, answer("ok"))
+		ref := f.resumeWithFiles("why?", file("a"))
+		use, err := f.eng.ContextUse(bg, ref.ChatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := budget.EstimateTokens(budget.FileBlock("a.txt", "alpha")); use.Parts.Files != want {
+			t.Errorf("Parts.Files = %d, want %d (parts %+v)", use.Parts.Files, want, use.Parts)
 		}
 	})
 }
