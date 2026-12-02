@@ -22,6 +22,7 @@ const input = (
   time: 0,
   text,
   quotes: quotes as never,
+  attachments: [],
   queued: false
 })
 

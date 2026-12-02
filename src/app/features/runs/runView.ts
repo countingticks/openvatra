@@ -1,5 +1,6 @@
 // A chat's transcript as the window shows it, and how core's run events change it. Pure: no React, no Redux.
 import type {
+  Attachment,
   Event,
   MessagePart,
   MessageStats,
@@ -20,6 +21,7 @@ export type TranscriptEntry =
       time: number
       text: string
       quotes: Quote[]
+      attachments: Attachment[]
       queued: boolean
     }
   | {
@@ -82,6 +84,7 @@ const inputEntry = (item: TranscriptItem, queued: boolean): TranscriptEntry => (
   time: item.time,
   text: item.text ?? '',
   quotes: item.quotes ?? [],
+  attachments: item.attachments ?? [],
   queued
 })
 
@@ -275,7 +278,10 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
       }
       return { ...next, runs: [...next.runs, run], activeRun: run }
     }
-    case 'input.received':
+    case 'input.received': {
+      const files = event.data.attachments ?? []
+      const fileTokens = files.reduce((sum, file) => sum + file.tokens, 0)
+      const counts = withMessageCount(next.context, next.context.parts.messageCount + 1)
       return {
         ...next,
         items: [
@@ -286,14 +292,18 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
             runId,
             time: event.time,
             text: event.data.text,
-            ...(event.data.quotes?.length ? { quotes: event.data.quotes } : {})
+            ...(event.data.quotes?.length ? { quotes: event.data.quotes } : {}),
+            ...(files.length ? { attachments: files } : {})
           }
         ],
         context: {
-          ...withMessageCount(next.context, next.context.parts.messageCount + 1),
-          used: next.context.used + estimateTokens(quotedInput(event.data.text, event.data.quotes))
+          ...counts,
+          used:
+            next.context.used + estimateTokens(quotedInput(event.data.text, event.data.quotes)) + fileTokens,
+          parts: { ...counts.parts, files: counts.parts.files + fileTokens }
         }
       }
+    }
     case 'run.started':
     case 'run.resumed':
       return withRunState(next, runId, 'running')
