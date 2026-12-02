@@ -457,8 +457,11 @@ function ChatView(): React.JSX.Element {
         </div>
       </div>
       {dropping && (
-        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center border-2 border-dashed border-ring bg-background/80 text-sm font-medium">
-          Drop to attach
+        // Inset from the edges so no side is clipped by the window or the sidebar: one even, solid outline.
+        <div className="pointer-events-none absolute inset-0 z-20 bg-background/80 p-3">
+          <div className="grid size-full place-items-center rounded-xl border-2 border-ring text-sm font-medium">
+            Drop to attach
+          </div>
         </div>
       )}
     </div>
