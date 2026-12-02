@@ -14,6 +14,7 @@ import {
 } from '@playwright/test'
 import { ggufHeader } from './ggufHeader'
 import { minimalPdf } from './pdfFixture'
+import { solidPng } from './pngFixture'
 import { appArgs, createUserDataDir, removeUserDataDir, seedCoreModels } from './testProfile'
 
 const run = promisify(execFile)
@@ -43,6 +44,9 @@ test.beforeAll(async () => {
       chatTemplate: '{% if enable_thinking is false %}{% endif %}<think>'
     })
   )
+
+  // A projector next to it makes core list tiny with vision (the fake server ignores --mmproj).
+  await writeFile(join(modelsDir, 'mmproj-tiny.gguf'), 'projector')
 
   userDataDir = await createUserDataDir()
 
@@ -307,6 +311,35 @@ test('an attached PDF reaches the model as its text, read in a worker', async ()
   // pdf.js falls back to the main thread when its worker doesn't start, and says so.
   expect(logs.join('\n')).not.toContain('fake worker')
   expect(logs.join('\n')).not.toContain('Content Security Policy')
+})
+
+test('an attached picture reaches the model as an image part, scaled and re-encoded', async () => {
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const copies = conversation.getByRole('button', { name: 'Copy answer' })
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await expect(mainWindow.getByRole('heading', { level: 1 })).toHaveText('New chat')
+  await mainWindow.locator('input[type="file"]').setInputFiles({
+    name: 'photo.png',
+    mimeType: 'image/png',
+    buffer: solidPng(2000, 1000, [200, 40, 40, 255])
+  })
+  await expect(mainWindow.getByRole('status', { name: 'Uploading photo.png' })).toHaveCount(0, {
+    timeout: 20_000
+  })
+  await expect(mainWindow.getByRole('list', { name: 'Attached files' }).locator('img')).toBeVisible()
+  await box.fill('describe')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(1, { timeout: 20_000 })
+
+  const bodies = await sent()
+  const content = bodies[bodies.length - 1].messages.at(-1)?.content
+  expect(Array.isArray(content)).toBe(true)
+  const parts = content as { type: string; text?: string; image_url?: { url: string } }[]
+  expect(parts[0].type).toBe('image_url')
+  expect(parts[0].image_url?.url.startsWith('data:image/jpeg;base64,')).toBe(true)
+  expect(parts[parts.length - 1]).toEqual({ type: 'text', text: 'describe' })
 })
 
 test('Branch on the first answer opens a new chat with only the first turn, and Back returns', async () => {

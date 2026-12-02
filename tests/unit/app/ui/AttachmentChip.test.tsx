@@ -32,4 +32,34 @@ describe('AttachmentChip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview notes.md' }))
     expect(onOpen).toHaveBeenCalledOnce()
   })
+
+  it('shows the thumbnail in place of the file icon', () => {
+    render(<AttachmentChip name="shot.png" status="done" thumbnail="data:image/png;base64,AAAA" />)
+    expect(screen.getByRole('presentation')).toHaveAttribute('src', 'data:image/png;base64,AAAA')
+  })
+
+  it('still shows the spinner while a thumbnail is there and the file uploads', () => {
+    render(<AttachmentChip name="shot.png" status="uploading" thumbnail="data:image/png;base64,AAAA" />)
+    expect(screen.getByRole('status', { name: 'Uploading shot.png' })).toBeInTheDocument()
+  })
+
+  it('shows a warning with its action, which a click runs', () => {
+    const onClick = vi.fn()
+    render(
+      <AttachmentChip
+        name="shot.png"
+        status="done"
+        warning={{ text: "This model can't see images", action: { label: 'Switch to Seer', onClick } }}
+      />
+    )
+    expect(screen.getByText("This model can't see images")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Seer' }))
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it('shows only the error when there is also a warning', () => {
+    render(<AttachmentChip name="shot.png" status="error" error="No." warning={{ text: 'A warning' }} />)
+    expect(screen.getByText('No.')).toBeInTheDocument()
+    expect(screen.queryByText('A warning')).toBeNull()
+  })
 })

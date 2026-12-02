@@ -35,6 +35,7 @@ import { OverlayScroll } from '@app/ui/OverlayScroll'
 import { PixelBackdrop } from '@app/ui/PixelBackdrop'
 import { AnswerOptions } from './AnswerOptions'
 import { BranchedFrom } from './BranchedFrom'
+import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { Composer, type ComposerHandle } from './Composer'
 import { QuoteButton } from './QuoteButton'
 import { compactDescription, compactReason, compactState } from './compactState'
@@ -235,6 +236,25 @@ function ChatView(): React.JSX.Element {
   // so rebuilding the list each render costs nothing.
   const chatModels = useModels().filter((entry) => entry.kind === 'chat')
   const coreReady = useCoreState()?.status === 'ready'
+  const current = chatModels.find((entry) => entry.id === model)
+  const seer = chatModels.find((entry) => entry.vision && entry.state !== 'error')
+  const imageWarning: ChipWarning | null =
+    current === undefined || current.vision
+      ? null
+      : {
+          text: "This model can't see images",
+          action: seer
+            ? {
+                label: `Switch to ${seer.name}`,
+                onClick: () => {
+                  pick(seer.id).catch((error: unknown) => console.error('Could not switch the model', error))
+                }
+              }
+            : {
+                label: 'Get a vision model…',
+                onClick: () => dispatch(settingsOpened({ section: 'models', tab: 'more' }))
+              }
+        }
   const commands: Command[] = []
   if (view !== null) {
     // run() fires from an event, never during render, so the find bar ref that openFind reads is safe.
@@ -415,6 +435,7 @@ function ChatView(): React.JSX.Element {
               ref={composer}
               chatId={chatId}
               answering={answering}
+              imageWarning={imageWarning}
               onSend={send}
               onStop={stop}
               commands={

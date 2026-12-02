@@ -1,4 +1,5 @@
 import { waitFor } from '@testing-library/react'
+import { Blob as NodeBlob } from 'node:buffer'
 import { createElement } from 'react'
 import { describe, expect, it } from 'vitest'
 import { attachmentsApi } from '@app/core/attachments'
@@ -64,5 +65,24 @@ describe('attachmentText', () => {
       .dispatch(attachmentsApi.endpoints.attachmentText.initiate({ id: 'a1' }))
       .unwrap()
     expect(result).toBe('# Notes\nhello')
+  })
+})
+
+describe('attachmentImage', () => {
+  it.each([
+    [true, '/api/attachments/a1/content?thumb=1'],
+    [false, '/api/attachments/a1/content']
+  ])('with thumb %s asks %s and resolves to a data URL', async (thumb, path) => {
+    const { store, coreHttp } = await ready()
+    coreHttp.respond('GET', '/api/attachments/a1/content', () => ({
+      status: 200,
+      body: new NodeBlob(['png!'], { type: 'image/png' })
+    }))
+    const result = await store
+      .dispatch(attachmentsApi.endpoints.attachmentImage.initiate({ id: 'a1', thumb }))
+      .unwrap()
+    expect(result).toBe(`data:image/png;base64,${btoa('png!')}`)
+    const asked = coreHttp.requests.find((r) => r.method === 'GET' && r.url.includes('/content'))
+    expect(asked && new URL(asked.url).pathname + new URL(asked.url).search).toBe(path)
   })
 })

@@ -1,12 +1,23 @@
-import { FileText, LoaderCircle, X } from 'lucide-react'
+import { FileText, Image, LoaderCircle, X } from 'lucide-react'
 import { cn } from '@app/lib/utils'
 import { Hint } from '@app/ui/Hint'
+
+export interface ChipWarning {
+  text: string
+  action?: { label: string; onClick(): void }
+}
 
 interface AttachmentChipProps {
   name: string
   status: 'uploading' | 'done' | 'error'
   /** status 'error': shown under the name. */
   error?: string
+  /** Shown under the name, unless there is an error. */
+  warning?: ChipWarning
+  /** A data: URL shown in place of the file icon. */
+  thumbnail?: string
+  /** Shows the image icon instead of the file icon (an image whose thumbnail isn't there yet). */
+  image?: boolean
   onRemove?(): void
   /** The name becomes a button. */
   onOpen?(): void
@@ -17,6 +28,9 @@ export function AttachmentChip({
   name,
   status,
   error,
+  warning,
+  thumbnail,
+  image,
   onRemove,
   onOpen
 }: AttachmentChipProps): React.JSX.Element {
@@ -29,6 +43,7 @@ export function AttachmentChip({
         failed && 'border-destructive'
       )}
     >
+      {thumbnail && <img src={thumbnail} alt="" className="size-8 shrink-0 rounded-md object-cover" />}
       {status === 'uploading' ? (
         <LoaderCircle
           role="status"
@@ -36,7 +51,12 @@ export function AttachmentChip({
           className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin"
         />
       ) : (
-        <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        !thumbnail &&
+        (image ? (
+          <Image aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        ))
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {onOpen ? (
@@ -58,6 +78,20 @@ export function AttachmentChip({
           </span>
         )}
         {failed && <span className="text-xs leading-4 text-destructive">{error}</span>}
+        {!failed && warning && (
+          <span className="flex flex-col items-start gap-0.5 text-xs leading-4">
+            <span className="text-warning">{warning.text}</span>
+            {warning.action && (
+              <button
+                type="button"
+                onClick={warning.action.onClick}
+                className="rounded-sm text-left underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {warning.action.label}
+              </button>
+            )}
+          </span>
+        )}
       </div>
       {onRemove && (
         <Hint label="Remove">

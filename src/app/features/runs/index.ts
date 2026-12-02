@@ -17,6 +17,7 @@ export {
   type RunView,
   type TranscriptEntry
 } from './runView'
+export { FileChip } from './FileChip'
 export { FindBar, type FindBarHandle } from './FindBar'
 export { selectSched } from './liveSlice'
 export { Transcript } from './Transcript'

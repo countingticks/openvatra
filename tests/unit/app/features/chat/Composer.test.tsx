@@ -1,8 +1,10 @@
+import { Blob as NodeBlob } from 'node:buffer'
 import { createRef } from 'react'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Provider } from 'react-redux'
 import type { Attachment } from '@app/core/generated'
+import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
 import type { SlashCommand } from '@app/features/chat/slashCommands'
@@ -17,17 +19,32 @@ vi.mock('pdfjs-dist', () => ({
   getDocument: (params: unknown) => pdfjs.current.module.getDocument(params)
 }))
 
+const image = vi.hoisted(() => ({ prepare: vi.fn() }))
+vi.mock(import('@app/features/chat/imageFile'), async (original) => ({
+  ...(await original()),
+  prepareImage: image.prepare
+}))
+
 type OnSend = React.ComponentProps<typeof Composer>['onSend']
 
 function show(
   storage: Record<string, string> = {},
-  onSend: OnSend = vi.fn().mockResolvedValue(undefined)
+  onSend: OnSend = vi.fn().mockResolvedValue(undefined),
+  imageWarning?: ChipWarning
 ): ReturnType<typeof renderWithStore> & {
   handle: React.RefObject<ComposerHandle | null>
 } {
   const handle = createRef<ComposerHandle>()
   const rendered = renderWithStore(
-    <Composer chatId="c1" answering={false} onSend={onSend} onStop={vi.fn()} footer={null} ref={handle} />,
+    <Composer
+      chatId="c1"
+      answering={false}
+      imageWarning={imageWarning}
+      onSend={onSend}
+      onStop={vi.fn()}
+      footer={null}
+      ref={handle}
+    />,
     {},
     { storage }
   )
@@ -396,6 +413,14 @@ describe('Composer attachments', () => {
     tokens: 512,
     ...overrides
   })
+  beforeEach(() => {
+    image.prepare.mockReset()
+    // Built per call: a nested describe swaps in Node's Blob for its tests.
+    image.prepare.mockImplementation(async () => ({
+      ok: true,
+      blob: new Blob(['jpeg'], { type: 'image/jpeg' })
+    }))
+  })
   const file = (name = 'notes.txt', size?: number): File => {
     const made = new File(['hello'], name, { type: 'text/plain' })
     if (size !== undefined) Object.defineProperty(made, 'size', { value: size })
@@ -448,9 +473,99 @@ describe('Composer attachments', () => {
     const { coreHttp } = await showReady()
     refuse(coreHttp, "This file type can't be attached.")
 
-    pick(file('pic.png'))
+    pick(file('pic.gif'))
 
     expect(await screen.findByText("This file type can't be attached.")).toBeInTheDocument()
+  })
+
+  describe('images', () => {
+    useNodeUploads()
+
+    it('uploads the prepared blob of a picked image under its own name', async () => {
+      const { coreHttp } = await showUploading()
+
+      pick(file('shot.png'))
+      await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
+
+      const upload = coreHttp.requests.find((r) => r.url.endsWith('/api/attachments'))
+      expect(upload?.files).toEqual([{ field: 'file', filename: 'shot.png', text: 'jpeg' }])
+    })
+
+    it('shows the sentence of an image that cannot be read and uploads nothing', async () => {
+      const { coreHttp } = await showUploading()
+      image.prepare.mockResolvedValue({ ok: false, error: "This file couldn't be read." })
+
+      pick(file('shot.png'))
+
+      expect(await screen.findByText("This file couldn't be read.")).toBeInTheDocument()
+      expect(uploads(coreHttp)).toHaveLength(0)
+    })
+  })
+
+  it('shows the thumbnail of a stored image chip', async () => {
+    const { coreHttp, handle } = await showReady()
+    coreHttp.respond('GET', '/api/attachments/a1/content', () => ({
+      status: 200,
+      body: new NodeBlob(['png!'], { type: 'image/png' })
+    }))
+
+    act(() =>
+      handle.current?.fill('c1', '', [], [attachment({ kind: 'image', mime: 'image/png', name: 'shot.png' })])
+    )
+    const thumb = await within(screen.getByRole('list', { name: 'Attached files' })).findByRole(
+      'presentation'
+    )
+
+    expect(thumb).toHaveAttribute('src', `data:image/png;base64,${btoa('png!')}`)
+    const asked = coreHttp.requests.find((r) => r.url.includes('/content'))
+    expect(asked && new URL(asked.url).search).toBe('?thumb=1')
+  })
+
+  describe('image warning', () => {
+    const warning = { text: "This model can't see images" }
+    const imageStored = (): Record<string, string> => ({
+      'chat.attachments:c1': JSON.stringify([
+        attachment({ kind: 'image', mime: 'image/png', name: 'shot.png' })
+      ])
+    })
+    const textStored = (): Record<string, string> => ({
+      'chat.attachments:c1': JSON.stringify([attachment()])
+    })
+
+    it('shows the warning on an image chip, and Enter sends nothing and keeps the text', async () => {
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      show(imageStored(), onSend, warning)
+      fireEvent.change(box(), { target: { value: 'describe' } })
+
+      fireEvent.keyDown(box(), { key: 'Enter' })
+
+      expect(screen.getByText("This model can't see images")).toBeInTheDocument()
+      expect(onSend).not.toHaveBeenCalled()
+      expect(box()).toHaveValue('describe')
+      const send = screen.getByRole('button', { name: /^Send/ })
+      expect(send).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(send)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(await showHint(send)).toHaveTextContent("This model can't see images")
+    })
+
+    it('sends once the image chip is removed', async () => {
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      show(imageStored(), onSend, warning)
+      fireEvent.change(box(), { target: { value: 'hi' } })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }))
+      fireEvent.keyDown(box(), { key: 'Enter' })
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+    })
+
+    it('never shows the warning on a text chip', () => {
+      show(textStored(), undefined, warning)
+
+      expect(screen.getByText('notes.txt')).toBeInTheDocument()
+      expect(screen.queryByText("This model can't see images")).toBeNull()
+    })
   })
 
   it('refuses an 11th file without uploading it', async () => {
@@ -613,7 +728,7 @@ describe('Composer attachments', () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     const { coreHttp } = await showReady(onSend)
     refuse(coreHttp, 'no')
-    pick(file('pic.png'))
+    pick(file('pic.gif'))
 
     // Enter before the upload answers: the chip counts as sendable until it fails.
     fireEvent.keyDown(box(), { key: 'Enter' })
