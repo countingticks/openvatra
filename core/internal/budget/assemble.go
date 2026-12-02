@@ -15,11 +15,23 @@ type Message struct {
 	Role              string // "user" | "assistant" | "tool"
 	Parts             []event.MessagePart
 	Failed, Retracted bool
-	Files             []File // user messages: text attachments, in order
+	Files             []File  // user messages: text attachments, in order
+	Images            []Image // user messages: image attachments, in order
 }
 
 // File is a text attachment as the model reads it.
 type File struct{ Name, Text string }
+
+// Image is an image attachment as the prompt refers to it.
+type Image struct{ ID, Name string }
+
+// imageTurns is how many of the newest user messages send their images as parts (decision 5).
+const imageTurns = 4
+
+// ImagePlaceholder is how an image the model doesn't receive appears in the text: "[image: <name>]".
+func ImagePlaceholder(name string) string {
+	return "[image: " + name + "]"
+}
 
 // Summary is the latest compaction of the conversation's start.
 type Summary struct {
@@ -44,6 +56,7 @@ type Input struct {
 	Known           Known
 	PruneTo         int64 // tool messages with Seq <= PruneTo are sent as stubs
 	Force           bool  // plan as if over Trigger: the retry after the provider said the prompt is too long
+	Vision          bool  // the model sees images: the last imageTurns user messages send theirs as parts
 }
 
 // Verdict is what the caller does next.
@@ -83,8 +96,9 @@ var (
 const summaryHeading = "\n\nSummary of the earlier conversation:\n"
 
 // sentText is the text of m as the model reads it, and false when m is never sent: retracted and failed messages
-// and assistant messages without text. Reasoning is never sent.
-func sentText(m Message) (string, bool) {
+// and assistant messages without text. Reasoning is never sent. imageParts: m's images go as parts, so they get no
+// placeholder.
+func sentText(m Message, imageParts bool) (string, bool) {
 	if m.Retracted || m.Failed {
 		return "", false
 	}
@@ -103,6 +117,13 @@ func sentText(m Message) (string, bool) {
 	var pieces []string
 	if files := fileBlocks(m); files != "" {
 		pieces = append(pieces, files)
+	}
+	if !imageParts && len(m.Images) > 0 {
+		placeholders := make([]string, len(m.Images))
+		for i, img := range m.Images {
+			placeholders[i] = ImagePlaceholder(img.Name)
+		}
+		pieces = append(pieces, strings.Join(placeholders, "\n"))
 	}
 	if quotes := event.QuotesOf(m.Parts); len(quotes) > 0 {
 		pieces = append(pieces, Blockquotes(quotes))
@@ -168,10 +189,42 @@ func capTool(text string, toolCap int) string {
 }
 
 type sentMsg struct {
-	seq  int64
-	role string
-	text string
-	cost int
+	seq    int64
+	role   string
+	text   string
+	images []Image // sent as parts, before the text
+	cost   int
+}
+
+// message is s as the provider reads it: its image parts in order, then its text unless that is empty. A message
+// without image parts is one text part, as before images existed.
+func (s sentMsg) message() provider.Message {
+	if len(s.images) == 0 {
+		return provider.TextMessage(s.role, s.text)
+	}
+	parts := make([]provider.Part, 0, len(s.images)+1)
+	for _, img := range s.images {
+		parts = append(parts, provider.Part{Kind: provider.PartImage, Ref: img.ID, Text: img.Name})
+	}
+	if s.text != "" {
+		parts = append(parts, provider.Part{Kind: provider.PartText, Text: s.text})
+	}
+	return provider.Message{Role: s.role, Parts: parts}
+}
+
+// imageWindow is the positions in msgs of the user messages whose images go as parts: the newest imageTurns user
+// messages that are sent, and none when the model can't see.
+func imageWindow(msgs []Message, vision bool) map[int]bool {
+	window := map[int]bool{}
+	if !vision {
+		return window
+	}
+	for i := len(msgs) - 1; i >= 0 && len(window) < imageTurns; i-- {
+		if m := msgs[i]; m.Role == "user" && !m.Retracted && !m.Failed {
+			window[i] = true
+		}
+	}
+	return window
 }
 
 // Assemble plans one prompt: send it, prune old tool results, compact the start, or refuse.
@@ -189,13 +242,19 @@ func Assemble(in Input, w Window) Plan {
 	}
 	fixedCost += perMessageTokens
 
+	window := imageWindow(in.Messages, in.Vision)
 	sent := make([]sentMsg, 0, len(in.Messages))
 	index := map[int64]int{} // seq → position in sent
 	costOf := map[int]int{}  // position in in.Messages → cost, 0 when not sent
+	filesCost := 0
 	for i, m := range in.Messages {
-		text, ok := sentText(m)
+		text, ok := sentText(m, window[i])
 		if !ok {
 			continue
+		}
+		var images []Image
+		if window[i] {
+			images = m.Images
 		}
 		if m.Role == "tool" {
 			if m.Seq <= in.PruneTo {
@@ -204,16 +263,15 @@ func Assemble(in Input, w Window) Plan {
 				text = capTool(text, w.ToolCap)
 			}
 		}
-		c := EstimateTokens(text) + perMessageTokens
+		c := EstimateTokens(text) + perMessageTokens + ImageTokens*len(images)
 		index[m.Seq] = len(sent)
 		costOf[i] = c
-		sent = append(sent, sentMsg{m.Seq, m.Role, text, c})
-	}
-
-	filesCost := 0
-	for _, m := range in.Messages {
-		if _, ok := sentText(m); ok && m.Role == "user" && len(m.Files) > 0 {
-			filesCost += EstimateTokens(fileBlocks(m))
+		sent = append(sent, sentMsg{m.Seq, m.Role, text, images, c})
+		if m.Role == "user" {
+			if len(m.Files) > 0 {
+				filesCost += EstimateTokens(fileBlocks(m))
+			}
+			filesCost += ImageTokens * len(images)
 		}
 	}
 
@@ -245,7 +303,7 @@ func Assemble(in Input, w Window) Plan {
 		msgs := make([]provider.Message, 0, len(sent)+1)
 		msgs = append(msgs, provider.TextMessage("system", system))
 		for _, s := range sent {
-			msgs = append(msgs, provider.TextMessage(s.role, s.text))
+			msgs = append(msgs, s.message())
 		}
 		plan.Verdict = Send
 		plan.Request = provider.Request{Model: in.Model, CacheKey: in.CacheKey, Messages: msgs}
