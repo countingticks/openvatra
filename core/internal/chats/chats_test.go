@@ -88,7 +88,7 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 		st.Close()
 	})
 	f.model, f.eng, f.files = model, eng, files
-	f.svc = New(Config{Store: st, Engine: eng, Config: cfg, Models: models})
+	f.svc = New(Config{Store: st, Engine: eng, Config: cfg, Models: models, Files: files})
 	return f
 }
 
@@ -1335,5 +1335,140 @@ func TestSendWithAnotherChatsAttachmentIsNotFound(t *testing.T) {
 	_, err = f.svc.Send(bg, SendInput{RequestID: "r2", Text: "hi", Attachments: []string{a.ID}})
 	if !errors.Is(err, attachments.ErrNotFound) {
 		t.Errorf("Send = %v, want attachments.ErrNotFound", err)
+	}
+}
+
+// seedFile uploads a text file into chatID and returns its metadata.
+func (f *fixture) seedFile(chatID, name, text string) event.Attachment {
+	f.t.Helper()
+	a, err := f.files.Put(bg, attachments.Upload{Name: name, Data: []byte(text), ChatID: chatID})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return a
+}
+
+func seedFileInput(chatID, text string, files ...event.Attachment) event.InputReceived {
+	in := seedInput(chatID, text)
+	in.Attachments = files
+	return in
+}
+
+// inputFiles is the attachments of the first user message of chatID.
+func (f *fixture) inputFiles(chatID string) []event.Attachment {
+	f.t.Helper()
+	msgs, _ := f.transcript(chatID)
+	for _, m := range msgs {
+		if m.Role == "user" {
+			var parts []event.MessagePart
+			if err := json.Unmarshal(m.Parts, &parts); err != nil {
+				f.t.Fatal(err)
+			}
+			return event.AttachmentsOf(parts)
+		}
+	}
+	f.t.Fatal("no user message")
+	return nil
+}
+
+// failingDelete is ChatFiles whose DeleteChat always fails.
+type failingDelete struct{ ChatFiles }
+
+func (failingDelete) DeleteChat(context.Context, string) error { return errors.New("disk locked") }
+
+func TestDeleteRemovesTheChatsAttachments(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	a := f.seedFile(src, "notes.md", "# Notes")
+	f.seedRun(src, "m1", runDone, seedFileInput(src, "one", a), seedAnswer(src, "a1", false))
+
+	if err := f.svc.Delete(bg, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.files.Get(bg, a.ID); !errors.Is(err, attachments.ErrNotFound) {
+		t.Errorf("Get after Delete = %v, want attachments.ErrNotFound", err)
+	}
+	if _, err := f.files.Text(bg, a.ID); !errors.Is(err, attachments.ErrNotFound) {
+		t.Errorf("Text after Delete = %v, want attachments.ErrNotFound", err)
+	}
+}
+
+func TestDeleteStillDeletesTheChatWhenItsFilesFail(t *testing.T) {
+	f := newFixture(t, installed)
+	f.svc = New(Config{Store: f.store, Engine: f.eng, Config: f.cfg, Files: failingDelete{f.files},
+		Models: func(context.Context) ([]provider.Model, error) { return installed, nil }})
+	src := f.seedChat("Trip")
+	if err := f.svc.Delete(bg, src); err != nil {
+		t.Fatalf("Delete = %v, want nil", err)
+	}
+	if _, _, err := f.svc.Get(bg, src); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
+	}
+}
+
+func TestBranchCopiesTheAttachmentsUnderNewIDs(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	a := f.seedFile(src, "notes.md", "# Notes")
+	_, seqs := f.seedRun(src, "m1", runDone, seedFileInput(src, "one", a), seedAnswer(src, "a1", false))
+
+	id := f.branch(src, seqs[1])
+
+	got := f.inputFiles(id)
+	if len(got) != 1 || got[0].ID == a.ID || got[0].Name != a.Name || got[0].Size != a.Size || got[0].Tokens != a.Tokens {
+		t.Fatalf("branch files = %+v, source %+v", got, a)
+	}
+	text, err := f.files.Text(bg, got[0].ID)
+	if err != nil || text != "# Notes" {
+		t.Errorf("copy text = %q, %v", text, err)
+	}
+	if err := f.svc.Delete(bg, src); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := f.files.Text(bg, got[0].ID); err != nil || text != "# Notes" {
+		t.Errorf("after deleting the source, copy text = %q, %v", text, err)
+	}
+}
+
+func TestBranchLeavesOutAnAttachmentWhoseRowIsGone(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	a := f.seedFile(src, "notes.md", "# Notes")
+	b := f.seedFile(src, "other.md", "other")
+	_, seqs := f.seedRun(src, "m1", runDone, seedFileInput(src, "one", a, b), seedAnswer(src, "a1", false))
+	if err := f.store.DeleteAttachments(bg, []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	id := f.branch(src, seqs[1])
+
+	if got := f.inputFiles(id); len(got) != 1 || got[0].Name != "other.md" {
+		t.Errorf("branch files = %+v, want only other.md", got)
+	}
+}
+
+func TestExportListsAttachmentsBeforeTheText(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	a := f.seedFile(src, "notes.md", strings.Repeat("n", 2048))
+	f.seedRun(src, "m1", runDone, seedFileInput(src, "see this", a), seedAnswer(src, "a1", false))
+
+	got, err := f.svc.Export(bg, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "# Trip\n\n## You\n\nAttached: notes.md (2 KB)\n\nsee this\n\n## m1\n\na1\n"; got != want {
+		t.Errorf("export =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestFileSize(t *testing.T) {
+	for _, tt := range []struct {
+		n    int64
+		want string
+	}{{0, "0 B"}, {512, "512 B"}, {2048, "2 KB"}, {3_565_158, "3.4 MB"}, {2_097_152, "2 MB"}} {
+		if got := fileSize(tt.n); got != tt.want {
+			t.Errorf("fileSize(%d) = %q, want %q", tt.n, got, tt.want)
+		}
 	}
 }

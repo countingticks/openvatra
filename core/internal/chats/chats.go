@@ -81,6 +81,13 @@ type Config struct {
 	Config *config.Store
 	Models func(ctx context.Context) ([]provider.Model, error) // in the model list's order
 	Logger *slog.Logger                                        // nil = discard
+	Files  ChatFiles                                           // nil = no attachments
+}
+
+// ChatFiles is what a chat's attachments need beyond a send: they go with a deleted chat and are copied by a branch.
+type ChatFiles interface {
+	DeleteChat(ctx context.Context, chatID string) error
+	CopyToChat(ctx context.Context, ids []string, chatID string) (map[string]string, error)
 }
 
 // SendInput is one send from a client; ChatID "" makes a new chat, Model "" keeps the chat's or picks the default.
@@ -378,6 +385,9 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 					sections = append(sections, q.Reply)
 				}
 			}
+			for _, a := range event.AttachmentsOf(parts) {
+				sections = append(sections, "Attached: "+a.Name+" ("+fileSize(a.Size)+")")
+			}
 		}
 		if t := strings.TrimRight(textOf(parts), " \t\r\n"); t != "" {
 			sections = append(sections, t)
@@ -391,6 +401,18 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 		}
 	}
 	return strings.Join(sections, "\n\n") + "\n", nil
+}
+
+// fileSize is a size for a person: "512 B", "2 KB", "3.4 MB"; whole megabytes drop the ".0".
+func fileSize(n int64) string {
+	const kb, mb = 1 << 10, 1 << 20
+	switch {
+	case n < kb:
+		return strconv.FormatInt(n, 10) + " B"
+	case n < mb:
+		return strconv.FormatInt((n+kb/2)/kb, 10) + " KB"
+	}
+	return strings.TrimSuffix(strconv.FormatFloat(float64(n)/mb, 'f', 1, 64), ".0") + " MB"
 }
 
 // Get is one chat, or store.ErrNotFound.
@@ -526,6 +548,12 @@ func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChat
 	}
 
 	newChatID = store.NewID()
+	var copies map[string]string // source attachment id -> its copy under the branch; nil = none copied
+	if ids := branchAttachmentIDs(plan); len(ids) > 0 && s.c.Files != nil {
+		if copies, err = s.c.Files.CopyToChat(ctx, ids, newChatID); err != nil {
+			return "", 0, err
+		}
+	}
 	chatPayloads := []event.Payload{
 		event.ChatCreated{Model: chat.Model, Profile: chat.Profile},
 		event.ChatTitled{Title: branchTitle(chat.Title), Source: "user"},
@@ -549,14 +577,37 @@ func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChat
 		batches := []store.Batch{{Stream: "chat:" + newChatID, Payloads: chatPayloads}}
 		for _, r := range plan {
 			batches = append(batches, store.Batch{Stream: "run:" + store.NewID(),
-				Payloads: branchRunPayloads(newChatID, r, seq, func(src int64) int64 { return first + bySeq[src].index })})
+				Payloads: branchRunPayloads(newChatID, r, seq, copies, func(src int64) int64 { return first + bySeq[src].index })})
 		}
 		return batches, nil
 	})
 	if err != nil {
+		if copies != nil {
+			if derr := s.c.Files.DeleteChat(ctx, newChatID); derr != nil {
+				s.log.Warn("delete branch attachments", "chat", newChatID, "error", derr)
+			}
+		}
 		return "", 0, err
 	}
 	return newChatID, events[len(events)-1].Seq, nil
+}
+
+// branchAttachmentIDs is the id of every attachment in the copied user messages, each once, in order.
+func branchAttachmentIDs(plan []branchRun) []string {
+	var ids []string
+	for _, r := range plan {
+		for _, m := range r.msgs {
+			if m.row.Role != "user" {
+				continue
+			}
+			for _, a := range event.AttachmentsOf(m.parts) {
+				if !slices.Contains(ids, a.ID) {
+					ids = append(ids, a.ID)
+				}
+			}
+		}
+	}
+	return ids
 }
 
 // planBranch is the source runs a branch copies, in run order, each with its visible messages up to seq. A summary
@@ -603,9 +654,10 @@ func planBranch(msgs []store.MessageRow, runs []store.RunRow, seq int64) ([]bran
 	return plan, nil
 }
 
-// branchRunPayloads is the copy of one source run on the branch newChatID; newSeq maps a copied message's source
-// seq to its seq on the branch.
-func branchRunPayloads(newChatID string, r branchRun, seq int64, newSeq func(int64) int64) []event.Payload {
+// branchRunPayloads is the copy of one source run on the branch newChatID; copies maps a source attachment id to its
+// copy (an attachment with none is left out) and newSeq a copied message's source seq to its seq on the branch.
+func branchRunPayloads(newChatID string, r branchRun, seq int64, copies map[string]string,
+	newSeq func(int64) int64) []event.Payload {
 	action := ""
 	if r.row.Action == "compact" {
 		action = "compact"
@@ -617,8 +669,15 @@ func branchRunPayloads(newChatID string, r branchRun, seq int64, newSeq func(int
 		holdsSeq = holdsSeq || m.row.Seq == seq
 		switch m.row.Role {
 		case "user":
+			var files []event.Attachment
+			for _, a := range event.AttachmentsOf(m.parts) {
+				if id, ok := copies[a.ID]; ok {
+					a.ID = id
+					files = append(files, a)
+				}
+			}
 			ps = append(ps, event.InputReceived{ChatID: newChatID, Text: textOf(m.parts), Quotes: event.QuotesOf(m.parts),
-				RequestID: fmt.Sprintf("branch:%s:%d", newChatID, m.row.Seq)})
+				Attachments: files, RequestID: fmt.Sprintf("branch:%s:%d", newChatID, m.row.Seq)})
 		case "assistant":
 			var stats event.MessageStats
 			if len(m.row.Stats) > 0 {
@@ -699,5 +758,13 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	return s.c.Store.DeleteChat(ctx, id)
+	if err := s.c.Store.DeleteChat(ctx, id); err != nil {
+		return err
+	}
+	if s.c.Files != nil {
+		if err := s.c.Files.DeleteChat(ctx, id); err != nil {
+			s.log.Warn("delete chat attachments", "chat", id, "error", err)
+		}
+	}
+	return nil
 }
