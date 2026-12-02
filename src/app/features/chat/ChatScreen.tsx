@@ -205,7 +205,7 @@ function ChatView(): React.JSX.Element {
       .catch((error: unknown) => console.error('Could not regenerate the answer', error))
   }
 
-  async function edit(runId: string, text: string, quotes: Quote[]): Promise<void> {
+  async function edit(runId: string, text: string, quotes: Quote[], attachments: string[]): Promise<void> {
     if (chatId === undefined) return
     try {
       await startRun({
@@ -214,7 +214,8 @@ function ChatView(): React.JSX.Element {
           chatId,
           text,
           replaceFrom: runId,
-          ...(quotes.length > 0 ? { quotes } : {})
+          ...(quotes.length > 0 ? { quotes } : {}),
+          ...(attachments.length > 0 ? { attachments } : {})
         }
       }).unwrap()
     } catch (error) {
@@ -456,8 +457,11 @@ function ChatView(): React.JSX.Element {
         </div>
       </div>
       {dropping && (
-        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center border-2 border-dashed border-ring bg-background/80 text-sm font-medium">
-          Drop to attach
+        // Inset from the edges so no side is clipped by the window or the sidebar: one even, solid outline.
+        <div className="pointer-events-none absolute inset-0 z-20 bg-background/80 p-3">
+          <div className="grid size-full place-items-center rounded-xl border-2 border-ring text-sm font-medium">
+            Drop to attach
+          </div>
         </div>
       )}
     </div>

@@ -228,7 +228,7 @@ describe('ChatScreen', () => {
     fireEvent.change(input as HTMLInputElement, {
       target: { files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })] }
     })
-    await screen.findByText('2 KB · 512 tokens')
+    await screen.findByText('notes.txt')
     await type('with a file')
     enter()
 
@@ -278,7 +278,8 @@ describe('ChatScreen', () => {
       fireEvent.drop(root, { dataTransfer: { types: ['Files'], files: [textFile()] } })
 
       expect(screen.queryByText('Drop to attach')).toBeNull()
-      expect(await screen.findByText('2 KB · 512 tokens')).toBeInTheDocument()
+      expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull())
     })
   })
 
@@ -1183,6 +1184,31 @@ describe('ChatScreen', () => {
           text: 'hi',
           replaceFrom: 'r1',
           quotes: [{ text: 'q' }]
+        })
+      )
+    })
+
+    it('Edit that keeps a file posts replaceFrom with its id', async () => {
+      const file = { id: 'a1', kind: 'text' as const, mime: 'text/plain', name: 'n.txt', size: 5, tokens: 2 }
+      const { coreHttp } = show({
+        open: {
+          transcript: transcript({
+            seq: 3,
+            items: [{ ...input(2, 'hi'), attachments: [file] }, answer(3, 'old answer')],
+            runs: [run()]
+          })
+        }
+      })
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit message' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() =>
+        expect(runPosts(coreHttp)).toContainEqual({
+          requestId: expect.any(String),
+          chatId: 'c1',
+          text: 'hi',
+          replaceFrom: 'r1',
+          attachments: ['a1']
         })
       )
     })

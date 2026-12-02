@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { coreEvent } from '@app/core/events'
 import type {
+  Attachment,
   Event,
   MessageStats,
   Quote,
@@ -89,7 +90,7 @@ interface Shown extends ReturnType<typeof renderWithStore> {
   onContinue: Mock<(runId: string) => void>
   onOpenModelSettings: Mock<() => void>
   onRegenerate: Mock<() => void>
-  onEdit: Mock<(runId: string, text: string, quotes: Quote[]) => Promise<void>>
+  onEdit: Mock<(runId: string, text: string, quotes: Quote[], attachments: string[]) => Promise<void>>
   onRewind: Mock<(runId: string) => Promise<void>>
   onBranch: Mock<(seq: number) => void>
   /** Dispatches a core event and lets the next animation frame render it. */
@@ -100,7 +101,7 @@ function show(
   wire: Wire,
   options: {
     modelLoading?: boolean
-    onEdit?: Mock<(runId: string, text: string, quotes: Quote[]) => Promise<void>>
+    onEdit?: Mock<(runId: string, text: string, quotes: Quote[], attachments: string[]) => Promise<void>>
     onRewind?: Mock<(runId: string) => Promise<void>>
     scroller?: React.RefObject<HTMLElement | null>
     header?: React.ReactNode
@@ -112,7 +113,9 @@ function show(
   const onRegenerate = vi.fn<() => void>()
   const onEdit =
     options.onEdit ??
-    vi.fn<(runId: string, text: string, quotes: Quote[]) => Promise<void>>().mockResolvedValue(undefined)
+    vi
+      .fn<(runId: string, text: string, quotes: Quote[], attachments: string[]) => Promise<void>>()
+      .mockResolvedValue(undefined)
   const onBranch = vi.fn<(seq: number) => void>()
   const onRewind = options.onRewind ?? vi.fn<(runId: string) => Promise<void>>().mockResolvedValue(undefined)
   const rendered = renderWithStore(
@@ -598,7 +601,7 @@ describe('Transcript', () => {
       const shown = show(transcript([{ ...input(1, ''), quotes: [{ text: 'q', reply: 'why' }] }, answer(2)]))
       fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      expect(shown.onEdit).toHaveBeenCalledWith('r1', '', [{ text: 'q', reply: 'why' }])
+      expect(shown.onEdit).toHaveBeenCalledWith('r1', '', [{ text: 'q', reply: 'why' }], [])
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
     })
 
@@ -613,7 +616,7 @@ describe('Transcript', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
       expect(screen.getByRole('button', { name: 'Remove quote' })).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Explain', [{ text: 'line one\nline two' }])
+      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Explain', [{ text: 'line one\nline two' }], [])
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
     })
 
@@ -622,7 +625,7 @@ describe('Transcript', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
       fireEvent.click(screen.getByRole('button', { name: 'Remove quote' }))
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Explain', [])
+      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Explain', [], [])
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
     })
   })
@@ -642,7 +645,7 @@ describe('Transcript', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
       fireEvent.click(screen.getAllByRole('button', { name: 'Remove quote' })[0]!)
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Explain', [{ text: 'second' }])
+      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Explain', [{ text: 'second' }], [])
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
     })
   })
@@ -675,13 +678,13 @@ describe('Transcript', () => {
       expect(shown.onEdit).not.toHaveBeenCalled()
       fireEvent.keyDown(editor(), { key: 'Enter' })
 
-      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'B2', [])
+      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'B2', [], [])
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
     })
 
     it('stays open with its text when sending fails', async () => {
       const onEdit = vi
-        .fn<(runId: string, text: string, quotes: Quote[]) => Promise<void>>()
+        .fn<(runId: string, text: string, quotes: Quote[], attachments: string[]) => Promise<void>>()
         .mockRejectedValue(new Error('no'))
       show(two(), { onEdit })
       fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
@@ -710,7 +713,7 @@ describe('Transcript', () => {
       fireEvent.change(editor(), { target: { value: 'A2' } })
       fireEvent.keyDown(editor(), { key: 'Enter' })
 
-      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'A2', [])
+      expect(shown.onEdit).toHaveBeenCalledWith('r1', 'A2', [], [])
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
     })
 
@@ -737,6 +740,100 @@ describe('Transcript', () => {
 
       expect(screen.getAllByRole('textbox', { name: 'Edit message' })).toHaveLength(1)
       expect(editor()).toHaveValue('C')
+    })
+  })
+
+  describe('a message with files', () => {
+    const notes: Attachment = {
+      id: 'a1',
+      kind: 'text',
+      mime: 'text/markdown',
+      name: 'notes.md',
+      size: 2048,
+      tokens: 512
+    }
+    const withFiles = (text: string, files = [notes]): Wire =>
+      transcript([{ ...input(1, text), attachments: files }, answer(2)])
+
+    it('lists the files by name above the text', () => {
+      show(withFiles('Read this'))
+      const list = screen.getByRole('list', { name: 'Attached files' })
+      expect(within(list).getByText('notes.md')).toBeInTheDocument()
+      expect(within(list).queryByText('2 KB')).toBeNull()
+      expect(screen.getByText('Read this')).toHaveAttribute('data-quote')
+      expect(list.closest('[data-quote]')).toBeNull()
+      expect(
+        list.compareDocumentPosition(screen.getByText('Read this')) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+    })
+
+    it('a files-only message shows no text block', () => {
+      const shown = show(withFiles(''))
+      const message = shown.container.querySelector('[data-entry="seq:1"]')
+      expect(message?.querySelector('[data-quote]')).toBeNull()
+      expect(message?.querySelector('.bg-bubble')).toBeNull()
+      expect(screen.getByRole('list', { name: 'Attached files' })).toBeInTheDocument()
+    })
+
+    it('opens a preview with the text, and Esc closes it', async () => {
+      const shown = show(withFiles('Read this'))
+      shown.coreHttp.respond('GET', '/api/attachments/a1/content', () => ({ status: 200, body: '# Notes' }))
+      await waitFor(() => expect(shown.store.getState().coreConnection).not.toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Preview notes.md' }))
+      const dialog = await screen.findByRole('dialog', { name: 'notes.md' })
+      expect(within(dialog).getByText('2 KB')).toBeInTheDocument()
+      expect(within(dialog).queryByText(/tokens/)).toBeNull()
+      expect(await within(dialog).findByText('# Notes')).toBeInTheDocument()
+      fireEvent.keyDown(dialog, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it("says so when the file can't be loaded", async () => {
+      const shown = show(withFiles('Read this'))
+      shown.coreHttp.respond('GET', '/api/attachments/a1/content', () => ({
+        status: 404,
+        body: { error: 'not_found', message: 'gone' }
+      }))
+      await waitFor(() => expect(shown.store.getState().coreConnection).not.toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Preview notes.md' }))
+      expect(await screen.findByText("Couldn't load this file.")).toBeInTheDocument()
+    })
+
+    describe('editing it', () => {
+      const two = [notes, { ...notes, id: 'a2', name: 'b.txt' }]
+
+      it('shows the files with a remove button, and Send keeps the others', async () => {
+        const shown = show(withFiles('Read these', two))
+        fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+        const list = screen.getByRole('list', { name: 'Attached files' })
+        expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Remove notes.md' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+        expect(shown.onEdit).toHaveBeenCalledWith('r1', 'Read these', [], ['a2'])
+        await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull())
+      })
+
+      it('a files-only message is sendable with blank text', () => {
+        const shown = show(withFiles(''))
+        fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+        expect(shown.onEdit).toHaveBeenCalledWith('r1', '', [], ['a1'])
+      })
+
+      it("a files-only message isn't sendable after its only file is removed", () => {
+        const shown = show(withFiles(''))
+        fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Remove notes.md' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+        expect(shown.onEdit).not.toHaveBeenCalled()
+      })
+    })
+
+    it('Copy message of a files-only message copies the names', () => {
+      show(withFiles('', [notes, { ...notes, id: 'a2', name: 'b.txt' }]))
+      fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+      expect(writeText).toHaveBeenCalledWith('notes.md\nb.txt')
     })
   })
 

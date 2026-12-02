@@ -325,6 +325,27 @@ describe('applyRunEvent', () => {
     expect(quoted).toBeGreaterThan(plain)
   })
 
+  it("an input's files come from the item, and from input.received with their tokens in the context", () => {
+    const files = [
+      { id: 'a1', kind: 'text', mime: 'text/plain', name: 'a.txt', size: 10, tokens: 100 },
+      { id: 'a2', kind: 'text', mime: 'text/plain', name: 'b.txt', size: 10, tokens: 50 }
+    ] as const
+    const at = (data: object): Event =>
+      ({ type: 'input.received', stream: 'run:r1', seq: 4, v: 1, time: 0, data }) as Event
+    const item = { kind: 'input', seq: 1, runId: 'r1', time: 0, text: 'A' } as const
+    const attached = (t: Transcript): unknown => {
+      const found = runView(t).entries.find((e) => e.kind === 'input')
+      return found?.kind === 'input' ? found.attachments : undefined
+    }
+    expect(attached({ ...emptyTranscript, items: [{ ...item, attachments: [...files] }] })).toEqual(files)
+    expect(attached({ ...emptyTranscript, items: [item] })).toEqual([])
+
+    const folded = fold([at({ chatId: 'c1', requestId: 'x', text: 'B', attachments: [...files] })])
+    expect(attached(folded)).toEqual(files)
+    expect(folded.context.used).toBe(estimateTokens('B') + 150)
+    expect(folded.context.parts.files).toBe(150)
+  })
+
   it("items added from events carry the event's time", () => {
     const at = (type: string, seq: number, time: number, data: object): Event =>
       ({ type, stream: 'run:r1', seq, v: 1, time, data }) as Event

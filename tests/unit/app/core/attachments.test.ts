@@ -55,3 +55,14 @@ describe('uploadAttachment', () => {
     ).rejects.toEqual({ status: 415, data: body })
   })
 })
+
+describe('attachmentText', () => {
+  it('returns the body text of the content route', async () => {
+    const { store, coreHttp } = await ready()
+    coreHttp.respond('GET', '/api/attachments/a1/content', () => ({ status: 200, body: '# Notes\nhello' }))
+    const result = await store
+      .dispatch(attachmentsApi.endpoints.attachmentText.initiate({ id: 'a1' }))
+      .unwrap()
+    expect(result).toBe('# Notes\nhello')
+  })
+})

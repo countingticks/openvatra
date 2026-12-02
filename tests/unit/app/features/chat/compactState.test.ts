@@ -27,6 +27,7 @@ const inputs = (count: number): TranscriptEntry[] =>
     time: 0,
     text: `q${i + 1}`,
     quotes: [],
+    attachments: [],
     queued: false
   }))
 

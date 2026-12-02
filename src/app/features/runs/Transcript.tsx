@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Pencil } from 'lucide-react'
-import type { Quote } from '@app/core/generated'
+import type { Attachment, Quote } from '@app/core/generated'
 import { cn } from '@app/lib/utils'
+import { AttachmentChip } from '@app/ui/AttachmentChip'
 import { Button } from '@app/ui/button'
 import { Hint } from '@app/ui/Hint'
 import { AnswerActions } from './AnswerActions'
 import { AnswerBlock } from './AnswerBlock'
+import { AttachmentPreview } from './AttachmentPreview'
 import { thoughtLabel } from './answerText'
 import { InputEditor } from './InputEditor'
 import { LiveEntry } from './LiveEntry'
@@ -34,7 +36,7 @@ interface TranscriptProps {
    * Sends this run's first message again with this text, removing that run and every later one; rejects when
    * it could not be sent.
    */
-  onEdit(runId: string, text: string, quotes: Quote[]): Promise<void>
+  onEdit(runId: string, text: string, quotes: Quote[], attachments: string[]): Promise<void>
   /** Removes this run and every later one and puts its first message in the box; resolves when that is done or failed. */
   onRewind(runId: string): Promise<void>
   /** Makes a new chat with the conversation up to this answer and opens it. */
@@ -72,6 +74,7 @@ export function Transcript({
   reveal
 }: TranscriptProps): React.JSX.Element {
   const [editing, setEditing] = useState<string | null>(null)
+  const [previewing, setPreviewing] = useState<Attachment | null>(null)
   const { start, sentinel } = useWindow(view.entries, scroller, reveal ?? null)
   // Only the last turn can be regenerated, and nothing is redone while a run is at work.
   // A summary, the "summarising" line and a compact run's notice are not turns.
@@ -89,29 +92,46 @@ export function Transcript({
             <InputEditor
               text={entry.text}
               quotes={entry.quotes}
+              attachments={entry.attachments}
               after={messagesAfter(view.entries, entry.key)}
-              onSend={(text, quotes) => onEdit(entry.runId, text, quotes).then(() => setEditing(null))}
+              onSend={(text, quotes, attachments) =>
+                onEdit(entry.runId, text, quotes, attachments).then(() => setEditing(null))
+              }
               onCancel={() => setEditing(null)}
             />
           )
         }
         return (
           <div className="flex flex-col items-end gap-1">
-            <div
-              data-find
-              className={cn(
-                'max-w-[80%] rounded-2xl bg-bubble px-4 py-2.5 text-[15px] leading-[1.55] whitespace-pre-wrap',
-                entry.queued && 'opacity-60'
-              )}
-            >
-              {entry.quotes.map((quote, index) => (
-                <div key={index}>
-                  <QuoteBlock text={quote.text} />
-                  {quote.reply && <p className="mb-2 whitespace-pre-wrap">{quote.reply}</p>}
-                </div>
-              ))}
-              {entry.text.trim() !== '' && <div data-quote>{entry.text}</div>}
-            </div>
+            {entry.attachments.length > 0 && (
+              <ul
+                aria-label="Attached files"
+                className={cn('flex max-w-[80%] gap-2 overflow-x-auto pb-1', entry.queued && 'opacity-60')}
+              >
+                {entry.attachments.map((file) => (
+                  <li key={file.id} className="shrink-0">
+                    <AttachmentChip name={file.name} status="done" onOpen={() => setPreviewing(file)} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(entry.text.trim() !== '' || entry.quotes.length > 0) && (
+              <div
+                data-find
+                className={cn(
+                  'max-w-[80%] rounded-2xl bg-bubble px-4 py-2.5 text-[15px] leading-[1.55] whitespace-pre-wrap',
+                  entry.queued && 'opacity-60'
+                )}
+              >
+                {entry.quotes.map((quote, index) => (
+                  <div key={index}>
+                    <QuoteBlock text={quote.text} />
+                    {quote.reply && <p className="mb-2 whitespace-pre-wrap">{quote.reply}</p>}
+                  </div>
+                ))}
+                {entry.text.trim() !== '' && <div data-quote>{entry.text}</div>}
+              </div>
+            )}
             {entry.queued && <span className="text-xs text-muted-foreground">Queued</span>}
             <MessageActions>
               <CopyButton
@@ -121,7 +141,7 @@ export function Transcript({
                     : entry.quotes
                         .map((quote) => quote.reply)
                         .filter(Boolean)
-                        .join('\n\n')
+                        .join('\n\n') || entry.attachments.map((file) => file.name).join('\n')
                 }
                 label="Copy message"
               />
@@ -221,6 +241,7 @@ export function Transcript({
 
   return (
     <>
+      <AttachmentPreview attachment={previewing} onClose={() => setPreviewing(null)} />
       {start > 0 && <div ref={sentinel} aria-hidden />}
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
         {start === 0 && header}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import type { Quote } from '@app/core/generated'
+import type { Attachment, Quote } from '@app/core/generated'
+import { AttachmentChip } from '@app/ui/AttachmentChip'
 import { Button } from '@app/ui/button'
 import { Hint } from '@app/ui/Hint'
 import { QuoteBlock } from './QuoteBlock'
@@ -9,19 +10,22 @@ import { QuoteBlock } from './QuoteBlock'
 export function InputEditor({
   text,
   quotes,
+  attachments,
   after,
   onSend,
   onCancel
 }: {
   text: string
   quotes: Quote[]
+  attachments: Attachment[]
   /** Messages that sending removes (messagesAfter); 0 shows no hint. */
   after: number
-  onSend(text: string, quotes: Quote[]): Promise<void>
+  onSend(text: string, quotes: Quote[], attachments: string[]): Promise<void>
   onCancel(): void
 }): React.JSX.Element {
   const [value, setValue] = useState(text)
   const [kept, setKept] = useState(quotes)
+  const [files, setFiles] = useState(attachments)
   const [pending, setPending] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
 
@@ -32,17 +36,34 @@ export function InputEditor({
     el.setSelectionRange(el.value.length, el.value.length)
   }, [])
 
-  const sendable = value.trim() !== '' || kept.some((quote) => quote.reply)
+  const sendable = value.trim() !== '' || kept.some((quote) => quote.reply) || files.length > 0
 
   function send(): void {
     if (pending || !sendable) return
     setPending(true)
     // On failure the editor stays open with its text; the caller has logged the error.
-    onSend(value, kept).catch(() => setPending(false))
+    onSend(
+      value,
+      kept,
+      files.map((file) => file.id)
+    ).catch(() => setPending(false))
   }
 
   return (
     <div className="flex w-full max-w-[80%] flex-col items-end gap-2 self-end">
+      {files.length > 0 && (
+        <ul aria-label="Attached files" className="flex max-w-full gap-2 overflow-x-auto pb-1">
+          {files.map((file) => (
+            <li key={file.id} className="shrink-0">
+              <AttachmentChip
+                name={file.name}
+                status="done"
+                onRemove={pending ? undefined : () => setFiles(files.filter((x) => x.id !== file.id))}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
       {kept.map((quote, index) => (
         <div key={index} className="flex w-full items-start gap-1">
           <div className="min-w-0 flex-1 [&_button]:line-clamp-2 [&_button]:mb-0">
