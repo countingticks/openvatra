@@ -211,6 +211,31 @@ describe('ChatScreen', () => {
     expect(runPosts(coreHttp)[0]).not.toHaveProperty('options')
   })
 
+  it('sends the ids of the done files with the message, and no attachments without files', async () => {
+    const { coreHttp } = show()
+    coreHttp.respond('POST', '/api/attachments', () => ({
+      status: 201,
+      body: { id: 'a1', kind: 'text', mime: 'text/plain', name: 'notes.txt', size: 2048, tokens: 512 }
+    }))
+    await screen.findByRole('button', { name: /^Model: tiny,/ })
+
+    await type('plain')
+    enter()
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+    expect(runPosts(coreHttp)[0]).not.toHaveProperty('attachments')
+
+    const input = document.querySelector('input[type="file"]')
+    fireEvent.change(input as HTMLInputElement, {
+      target: { files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })] }
+    })
+    await screen.findByText('2 KB · 512 tokens')
+    await type('with a file')
+    enter()
+
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(2))
+    expect(runPosts(coreHttp)[1]).toMatchObject({ text: 'with a file', attachments: ['a1'] })
+  })
+
   it('starts a new chat with the first chat model, then shows it in place', async () => {
     const { coreHttp, store, push } = show()
     await screen.findByRole('button', { name: /^Model: tiny,/ })
@@ -1145,6 +1170,25 @@ describe('ChatScreen', () => {
 
       await waitFor(() => expect(message()).toHaveValue('hi'))
       expect(screen.getByRole('group', { name: 'Quote' })).toHaveTextContent('q')
+    })
+
+    it('Rewind of a message with files puts them back as chips', async () => {
+      const { coreHttp } = show({ open: { transcript: done() } })
+      coreHttp.respond('POST', '/api/chats/c1/rewind', () => ({
+        status: 200,
+        body: {
+          seq: 4,
+          text: 'hi',
+          attachments: [
+            { id: 'a1', kind: 'text', mime: 'text/plain', name: 'notes.txt', size: 2048, tokens: 512 }
+          ]
+        }
+      }))
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Rewind message' }))
+
+      const list = await screen.findByRole('list', { name: 'Attached files' })
+      expect(within(list).getByText('notes.txt')).toBeInTheDocument()
     })
 
     it('a refused rewind is logged and leaves the box as it was', async () => {

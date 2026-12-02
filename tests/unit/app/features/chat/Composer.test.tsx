@@ -1,17 +1,19 @@
 import { createRef } from 'react'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { Quote } from '@app/core/generated'
+import { Provider } from 'react-redux'
+import type { Attachment } from '@app/core/generated'
+import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
 import type { SlashCommand } from '@app/features/chat/slashCommands'
 import { renderWithStore } from '../../../renderWithStore'
 import { showHint } from '../../../showHint'
 
+type OnSend = React.ComponentProps<typeof Composer>['onSend']
+
 function show(
   storage: Record<string, string> = {},
-  onSend: (text: string, requestId: string, quotes: Quote[]) => Promise<void> = vi
-    .fn()
-    .mockResolvedValue(undefined)
+  onSend: OnSend = vi.fn().mockResolvedValue(undefined)
 ): ReturnType<typeof renderWithStore> & {
   handle: React.RefObject<ComposerHandle | null>
 } {
@@ -157,7 +159,7 @@ describe('Composer quote', () => {
   })
 
   it('a replied quote with an empty box shows Send and sends', async () => {
-    const onSend = vi.fn<(text: string, requestId: string, quotes: Quote[]) => Promise<void>>()
+    const onSend = vi.fn<OnSend>()
     onSend.mockResolvedValue(undefined)
     const { handle } = show({}, onSend)
     act(() => handle.current?.quote('c1', { text: 'q', reply: 'why' }))
@@ -165,15 +167,12 @@ describe('Composer quote', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send (Enter)' }))
 
     await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith('', expect.any(String), [{ text: 'q', reply: 'why' }])
+      expect(onSend).toHaveBeenCalledWith('', expect.any(String), [{ text: 'q', reply: 'why' }], [])
     )
   })
 
   it('send passes the quotes and clears them once accepted; a failed send keeps them', async () => {
-    const onSend = vi
-      .fn<(text: string, requestId: string, quotes: Quote[]) => Promise<void>>()
-      .mockRejectedValueOnce(new Error('no'))
-      .mockResolvedValue(undefined)
+    const onSend = vi.fn<OnSend>().mockRejectedValueOnce(new Error('no')).mockResolvedValue(undefined)
     const { handle, platform } = show({}, onSend)
     act(() => handle.current?.quote('c1', { text: 'q' }))
     fireEvent.change(box(), { target: { value: 'Explain' } })
@@ -185,7 +184,7 @@ describe('Composer quote', () => {
 
     fireEvent.keyDown(box(), { key: 'Enter' })
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Quote' })).toBeNull())
-    expect(onSend).toHaveBeenLastCalledWith('Explain', expect.any(String), [{ text: 'q' }])
+    expect(onSend).toHaveBeenLastCalledWith('Explain', expect.any(String), [{ text: 'q' }], [])
     expect(box()).toHaveValue('')
     expect(platform.storage.values.has('chat.quotes:c1')).toBe(false)
   })
@@ -359,7 +358,7 @@ describe('Composer slash commands', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
     fireEvent.keyDown(box(), { key: 'Enter' })
 
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith('/compact', expect.any(String), []))
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('/compact', expect.any(String), [], []))
   })
 
   it('shows no listbox when nothing matches', () => {
@@ -376,5 +375,186 @@ describe('Composer slash commands', () => {
     type('/')
 
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+})
+
+describe('Composer attachments', () => {
+  const attachment = (overrides: Partial<Attachment> = {}): Attachment => ({
+    id: 'a1',
+    kind: 'text',
+    mime: 'text/plain',
+    name: 'notes.txt',
+    size: 2048,
+    tokens: 512,
+    ...overrides
+  })
+  const file = (name = 'notes.txt', size?: number): File => {
+    const made = new File(['hello'], name, { type: 'text/plain' })
+    if (size !== undefined) Object.defineProperty(made, 'size', { value: size })
+    return made
+  }
+  const picker = (): HTMLInputElement => {
+    const input = document.querySelector('input[type="file"]')
+    if (!(input instanceof HTMLInputElement)) throw new Error('no file input')
+    return input
+  }
+  const pick = (...files: File[]): void => {
+    fireEvent.change(picker(), { target: { files } })
+  }
+  const uploads = (http: ReturnType<typeof renderWithStore>['coreHttp']): unknown[] =>
+    http.requests.filter((r) => r.method === 'POST' && r.url.endsWith('/api/attachments')).map((r) => r.body)
+  const chips = (): HTMLElement[] =>
+    within(screen.getByRole('list', { name: 'Attached files' })).getAllByRole('listitem')
+  const refuse = (http: ReturnType<typeof renderWithStore>['coreHttp'], message: string): void =>
+    http.respond('POST', '/api/attachments', () => ({
+      status: 415,
+      body: { error: 'unsupported_type', message }
+    }))
+
+  // An upload needs the connection to core, which the window gets a moment after it renders.
+  async function showReady(onSend?: OnSend): Promise<ReturnType<typeof show>> {
+    const rendered = show({}, onSend)
+    await waitFor(() => expect(rendered.store.getState().coreConnection).not.toBeNull())
+    return rendered
+  }
+
+  async function showUploading(onSend?: OnSend): Promise<ReturnType<typeof show>> {
+    const rendered = await showReady(onSend)
+    rendered.coreHttp.respond('POST', '/api/attachments', () => ({ status: 201, body: attachment() }))
+    return rendered
+  }
+
+  it('has a paperclip; picked files become chips that upload, then show the size and tokens of core', async () => {
+    const { coreHttp } = await showUploading()
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
+
+    pick(file('a.txt'), file('b.txt'))
+
+    expect(chips()).toHaveLength(2)
+    expect(screen.getByRole('status', { name: 'Uploading a.txt' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('2 KB · 512 tokens')).toHaveLength(2))
+    expect(uploads(coreHttp)).toEqual([{ chatId: 'c1' }, { chatId: 'c1' }])
+  })
+
+  it('shows the sentence of core for a file type it refuses', async () => {
+    const { coreHttp } = await showReady()
+    refuse(coreHttp, "This file type can't be attached.")
+
+    pick(file('pic.png'))
+
+    expect(await screen.findByText("This file type can't be attached.")).toBeInTheDocument()
+  })
+
+  it('refuses an 11th file without uploading it', async () => {
+    const { coreHttp } = await showUploading()
+
+    pick(...Array.from({ length: 10 }, (_, i) => file(`f${i}.txt`)))
+    pick(file('eleventh.txt'))
+
+    expect(screen.getByText('A message can have at most 10 files.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('2 KB · 512 tokens')).toHaveLength(10))
+    expect(uploads(coreHttp)).toHaveLength(10)
+  })
+
+  it('refuses a file over 20 MB without uploading it', async () => {
+    const { coreHttp } = await showUploading()
+
+    pick(file('big.txt', 21 * 1024 * 1024))
+
+    expect(screen.getByText('This file is too large to attach (at most 20 MB).')).toBeInTheDocument()
+    expect(uploads(coreHttp)).toHaveLength(0)
+  })
+
+  it('× removes a chip, and a removed uploading chip stays gone after its upload', async () => {
+    await showUploading()
+    pick(file('a.txt'), file('b.txt'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove a.txt' }))
+    expect(box()).toHaveFocus()
+    await waitFor(() => expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument())
+
+    expect(chips()).toHaveLength(1)
+    expect(screen.queryByText('a.txt')).toBeNull()
+  })
+
+  it('pasting a file attaches it; pasting text types it', async () => {
+    await showUploading()
+
+    const pasted = fireEvent.paste(box(), { clipboardData: { files: [file('pasted.txt')] } })
+    expect(pasted).toBe(false)
+    expect(chips()).toHaveLength(1)
+    await waitFor(() => expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument())
+
+    const typed = fireEvent.paste(box(), { clipboardData: { files: [] } })
+    expect(typed).toBe(true)
+  })
+
+  it('Enter while a chip uploads sends after the upload, with its id', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    await showUploading(onSend)
+    pick(file())
+
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('', expect.any(String), [], ['a1']))
+    expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull()
+  })
+
+  it('only a failed chip and no text: nothing is sent and the box says no file could be attached', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const { coreHttp } = await showReady(onSend)
+    refuse(coreHttp, 'no')
+    pick(file('pic.png'))
+
+    // Enter before the upload answers: the chip counts as sendable until it fails.
+    fireEvent.keyDown(box(), { key: 'Enter' })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No file could be attached.')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('clears the chips and their stored list after a send; a failed send keeps them', async () => {
+    const onSend = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue(undefined)
+    const { platform } = await showUploading(onSend)
+    pick(file())
+    await waitFor(() => expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument())
+    expect(platform.storage.values.get('chat.attachments:c1')).toBeDefined()
+
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await screen.findByRole('alert')
+    expect(chips()).toHaveLength(1)
+    expect(platform.storage.values.get('chat.attachments:c1')).toBeDefined()
+
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Attached files' })).toBeNull())
+    expect(platform.storage.values.get('chat.attachments:c1')).toBeUndefined()
+  })
+
+  it('shows the stored chips of a chat, and those of another chat after a switch', () => {
+    const { platform, store, rerender } = show({
+      'chat.attachments:c1': JSON.stringify([attachment()]),
+      'chat.attachments:c2': JSON.stringify([attachment({ id: 'a2', name: 'other.md' })])
+    })
+    expect(screen.getByText('notes.txt')).toBeInTheDocument()
+
+    rerender(
+      <PlatformProvider platform={platform.platform}>
+        <Provider store={store}>
+          <Composer chatId="c2" answering={false} onSend={vi.fn()} onStop={vi.fn()} footer={null} />
+        </Provider>
+      </PlatformProvider>
+    )
+
+    expect(screen.getByText('other.md')).toBeInTheDocument()
+    expect(screen.queryByText('notes.txt')).toBeNull()
+  })
+
+  it('fill puts attachments back as done chips', () => {
+    const { handle } = show()
+
+    act(() => handle.current?.fill('c1', 't', [], [attachment()]))
+
+    expect(screen.getByText('2 KB · 512 tokens')).toBeInTheDocument()
   })
 })

@@ -165,7 +165,12 @@ function ChatView(): React.JSX.Element {
     if (status === 'notFound') dispatch(routeReplaced({ tab: 'chat' }))
   }, [status, dispatch])
 
-  async function send(text: string, requestId: string, quotes: Quote[]): Promise<void> {
+  async function send(
+    text: string,
+    requestId: string,
+    quotes: Quote[],
+    attachments: string[]
+  ): Promise<void> {
     // A new chat carries the options it was given; a saved chat's are core's.
     const options = chatId ? null : parseChatOptions(storage.get(newChatOptionsKey))
     const ref = await startRun({
@@ -175,7 +180,8 @@ function ChatView(): React.JSX.Element {
         text,
         ...(chatId ? { chatId } : model ? { model } : {}),
         ...(options ? { options } : {}),
-        ...(quotes.length > 0 ? { quotes } : {})
+        ...(quotes.length > 0 ? { quotes } : {}),
+        ...(attachments.length > 0 ? { attachments } : {})
       }
     }).unwrap()
     if (!chatId) storage.set(newChatOptionsKey, null)
@@ -267,7 +273,7 @@ function ChatView(): React.JSX.Element {
     if (chatId === undefined) return
     try {
       const result = await rewindChat({ id: chatId, body: { runId } }).unwrap()
-      composer.current?.fill(chatId, result.text, result.quotes)
+      composer.current?.fill(chatId, result.text, result.quotes, result.attachments ?? [])
     } catch (error) {
       console.error('Could not rewind the chat', error)
     }
