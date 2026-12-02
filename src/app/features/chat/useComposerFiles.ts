@@ -3,6 +3,7 @@ import { useUploadAttachmentMutation } from '@app/core/attachments'
 import type { Attachment } from '@app/core/generated'
 import { usePlatform } from '@app/platform/usePlatform'
 import { sendErrorMessage } from './composerMachine'
+import { isImageFile, prepareImage } from './imageFile'
 import { readPdfText } from './pdfText'
 
 export interface ComposerFile {
@@ -10,6 +11,8 @@ export interface ComposerFile {
   key: string
   name: string
   size: number
+  /** An image chip: known from the name while uploading, from the attachment once done. */
+  image: boolean
   status: 'uploading' | 'done' | 'error'
   /** status 'done' */
   attachment?: Attachment
@@ -54,6 +57,7 @@ const doneChip = (attachment: Attachment): ComposerFile => ({
   key: crypto.randomUUID(),
   name: attachment.name,
   size: attachment.size,
+  image: attachment.kind === 'image',
   status: 'done',
   attachment
 })
@@ -117,6 +121,11 @@ export function useComposerFiles(chatId: string | undefined): {
     const forKey = latest.current.key
     const send = async (): Promise<Attachment | string> => {
       const chat = chatId ? { chatId } : {}
+      if (isImageFile(file.name)) {
+        const image = await prepareImage(file)
+        if (!image.ok) return image.error
+        return upload({ file: image.blob, name: file.name, ...chat }).unwrap()
+      }
       if (!isPdf(file)) return upload({ file, name: file.name, ...chat }).unwrap()
       const pdf = await readPdfText(await file.arrayBuffer())
       if (!pdf.ok) return pdf.error
@@ -151,6 +160,7 @@ export function useComposerFiles(chatId: string | undefined): {
           key: crypto.randomUUID(),
           name: file.name,
           size: file.size,
+          image: isImageFile(file.name),
           status: 'uploading'
         }
         if (next.filter((c) => c.status !== 'error').length >= MAX_FILES) {

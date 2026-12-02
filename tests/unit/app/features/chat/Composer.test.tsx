@@ -17,6 +17,12 @@ vi.mock('pdfjs-dist', () => ({
   getDocument: (params: unknown) => pdfjs.current.module.getDocument(params)
 }))
 
+const image = vi.hoisted(() => ({ prepare: vi.fn() }))
+vi.mock(import('@app/features/chat/imageFile'), async (original) => ({
+  ...(await original()),
+  prepareImage: image.prepare
+}))
+
 type OnSend = React.ComponentProps<typeof Composer>['onSend']
 
 function show(
@@ -396,6 +402,14 @@ describe('Composer attachments', () => {
     tokens: 512,
     ...overrides
   })
+  beforeEach(() => {
+    image.prepare.mockReset()
+    // Built per call: a nested describe swaps in Node's Blob for its tests.
+    image.prepare.mockImplementation(async () => ({
+      ok: true,
+      blob: new Blob(['jpeg'], { type: 'image/jpeg' })
+    }))
+  })
   const file = (name = 'notes.txt', size?: number): File => {
     const made = new File(['hello'], name, { type: 'text/plain' })
     if (size !== undefined) Object.defineProperty(made, 'size', { value: size })
@@ -448,9 +462,33 @@ describe('Composer attachments', () => {
     const { coreHttp } = await showReady()
     refuse(coreHttp, "This file type can't be attached.")
 
-    pick(file('pic.png'))
+    pick(file('pic.gif'))
 
     expect(await screen.findByText("This file type can't be attached.")).toBeInTheDocument()
+  })
+
+  describe('images', () => {
+    useNodeUploads()
+
+    it('uploads the prepared blob of a picked image under its own name', async () => {
+      const { coreHttp } = await showUploading()
+
+      pick(file('shot.png'))
+      await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
+
+      const upload = coreHttp.requests.find((r) => r.url.endsWith('/api/attachments'))
+      expect(upload?.files).toEqual([{ field: 'file', filename: 'shot.png', text: 'jpeg' }])
+    })
+
+    it('shows the sentence of an image that cannot be read and uploads nothing', async () => {
+      const { coreHttp } = await showUploading()
+      image.prepare.mockResolvedValue({ ok: false, error: "This file couldn't be read." })
+
+      pick(file('shot.png'))
+
+      expect(await screen.findByText("This file couldn't be read.")).toBeInTheDocument()
+      expect(uploads(coreHttp)).toHaveLength(0)
+    })
   })
 
   it('refuses an 11th file without uploading it', async () => {
@@ -613,7 +651,7 @@ describe('Composer attachments', () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     const { coreHttp } = await showReady(onSend)
     refuse(coreHttp, 'no')
-    pick(file('pic.png'))
+    pick(file('pic.gif'))
 
     // Enter before the upload answers: the chip counts as sendable until it fails.
     fireEvent.keyDown(box(), { key: 'Enter' })
