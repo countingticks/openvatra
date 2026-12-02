@@ -976,6 +976,16 @@ func TestStartRunWithAnUnknownAttachmentAnswers404(t *testing.T) {
 	wantErrorCode(t, rec, http.StatusNotFound, "attachment_not_found")
 }
 
+func TestStartRunWithAnImageForATextOnlyModelIs409(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	a := uploaded(t, uploadTo(t, f.h, "shot.png", testPNG(t, 10, 10), nil))
+	rec := f.call(http.MethodPost, "/api/runs", fmt.Sprintf(`{"requestId":"r1","text":"look","attachments":[%q]}`, a.ID))
+	wantErrorCode(t, rec, http.StatusConflict, "model_no_vision")
+	if msg := errorBody(t, rec)["message"]; msg != "This model can't see images." {
+		t.Errorf("message = %q", msg)
+	}
+}
+
 func TestStartRunWith11AttachmentsAnswers400(t *testing.T) {
 	f := newRunsFixture(t, chatModels, hiTurn)
 	ids := make([]string, 11)
