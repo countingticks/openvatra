@@ -17,9 +17,7 @@ function TextBody({ id }: { id: string }): React.JSX.Element {
 function ImageBody({ id, name }: { id: string; name: string }): React.JSX.Element {
   const { data, isError, isLoading } = useAttachmentImageQuery({ id, thumb: false })
   if (isLoading) return <p className="text-muted-foreground">Loading…</p>
-  // A failed answer comes back as core's error JSON, not as a data: URL.
-  if (isError || typeof data !== 'string')
-    return <p className="text-destructive">Couldn&apos;t load this image.</p>
+  if (isError || data === undefined) return <p className="text-destructive">Couldn&apos;t load this image.</p>
   return <img src={data} alt={name} className="mx-auto block max-h-[70vh] max-w-full object-contain" />
 }
 
