@@ -78,6 +78,26 @@ test.afterAll(async () => {
   await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
+interface Body {
+  max_tokens?: number
+  messages: { role: string; content: unknown }[]
+  chat_template_kwargs?: { enable_thinking?: boolean }
+}
+const lastText = (body: Body): string => {
+  const content = body.messages[body.messages.length - 1]?.content
+  return typeof content === 'string' ? content : JSON.stringify(content)
+}
+/** The answer requests the fake model server saw, in order. */
+const sent = async (): Promise<Body[]> => {
+  const log = await readFile(join(workDir, 'requests.jsonl'), 'utf8').catch(() => '')
+  // Title requests set max_tokens; the answers do not.
+  return log
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as Body)
+    .filter((body) => body.max_tokens === undefined)
+}
+
 async function savedRoute(): Promise<string> {
   const text = await readFile(join(userDataDir, 'settings.json'), 'utf8').catch(() => '{}')
   return (JSON.parse(text) as { lastRoute?: string }).lastRoute ?? ''
@@ -194,24 +214,6 @@ test('Quote with a reply puts a card in the box, and sends it on its own', async
 })
 
 test('Thinking off in the model menu reaches the model server with the next message', async () => {
-  interface Body {
-    max_tokens?: number
-    messages: { role: string; content: unknown }[]
-    chat_template_kwargs?: { enable_thinking?: boolean }
-  }
-  const lastText = (body: Body): string => {
-    const content = body.messages[body.messages.length - 1]?.content
-    return typeof content === 'string' ? content : JSON.stringify(content)
-  }
-  const sent = async (): Promise<Body[]> => {
-    const log = await readFile(join(workDir, 'requests.jsonl'), 'utf8').catch(() => '')
-    // Title requests set max_tokens; the answers do not.
-    return log
-      .split('\n')
-      .filter((line) => line !== '')
-      .map((line) => JSON.parse(line) as Body)
-      .filter((body) => body.max_tokens === undefined)
-  }
   const box = mainWindow.getByRole('textbox', { name: 'Message' })
   const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
   const copies = conversation.getByRole('button', { name: 'Copy answer' })
@@ -245,6 +247,30 @@ test('Thinking off in the model menu reaches the model server with the next mess
   expect(first).toBeDefined()
   expect(first?.chat_template_kwargs).toBeUndefined()
   expect(second?.chat_template_kwargs?.enable_thinking).toBe(false)
+})
+
+test('an attached text file reaches the model inside the message', async () => {
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+  const copies = conversation.getByRole('button', { name: 'Copy answer' })
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await expect(mainWindow.getByRole('heading', { level: 1 })).toHaveText('New chat')
+  await mainWindow
+    .locator('input[type="file"]')
+    .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('alpha beta') })
+  await expect(mainWindow.getByRole('list', { name: 'Attached files' }).getByText('notes.txt')).toBeVisible()
+  await expect(mainWindow.getByRole('status', { name: 'Uploading notes.txt' })).toHaveCount(0, {
+    timeout: 20_000
+  })
+  await box.fill('summarise')
+  await box.press('Enter')
+  await expect(copies).toHaveCount(1, { timeout: 20_000 })
+
+  const bodies = await sent()
+  expect(lastText(bodies[bodies.length - 1])).toContain(
+    'File: notes.txt\n````\nalpha beta\n````\n\nsummarise'
+  )
 })
 
 test('Branch on the first answer opens a new chat with only the first turn, and Back returns', async () => {
