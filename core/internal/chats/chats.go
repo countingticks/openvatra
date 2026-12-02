@@ -385,8 +385,12 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 					sections = append(sections, q.Reply)
 				}
 			}
+			var lines []string // one section: the lines stay adjacent
 			for _, a := range event.AttachmentsOf(parts) {
-				sections = append(sections, "Attached: "+a.Name+" ("+fileSize(a.Size)+")")
+				lines = append(lines, "Attached: "+a.Name+" ("+fileSize(a.Size)+")")
+			}
+			if len(lines) > 0 {
+				sections = append(sections, strings.Join(lines, "\n"))
 			}
 		}
 		if t := strings.TrimRight(textOf(parts), " \t\r\n"); t != "" {

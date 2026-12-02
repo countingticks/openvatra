@@ -1451,13 +1451,14 @@ func TestExportListsAttachmentsBeforeTheText(t *testing.T) {
 	f := newFixture(t, installed)
 	src := f.seedChat("Trip")
 	a := f.seedFile(src, "notes.md", strings.Repeat("n", 2048))
-	f.seedRun(src, "m1", runDone, seedFileInput(src, "see this", a), seedAnswer(src, "a1", false))
+	b := f.seedFile(src, "data.csv", "x,y")
+	f.seedRun(src, "m1", runDone, seedFileInput(src, "see this", a, b), seedAnswer(src, "a1", false))
 
 	got, err := f.svc.Export(bg, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "# Trip\n\n## You\n\nAttached: notes.md (2 KB)\n\nsee this\n\n## m1\n\na1\n"; got != want {
+	if want := "# Trip\n\n## You\n\nAttached: notes.md (2 KB)\nAttached: data.csv (3 B)\n\nsee this\n\n## m1\n\na1\n"; got != want {
 		t.Errorf("export =\n%s\nwant\n%s", got, want)
 	}
 }
