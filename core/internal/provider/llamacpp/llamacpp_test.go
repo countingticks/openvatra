@@ -134,6 +134,13 @@ func newServerProvider(events *eventLog, urlFor func(id string) string) *Provide
 	})
 }
 
+// newImageProvider is newServerProvider with every model answering on url and image parts read by image.
+func newImageProvider(url string, image func(context.Context, string) (string, []byte, error)) *Provider {
+	p := newServerProvider(&eventLog{}, func(string) string { return url })
+	p.cfg.Image = image
+	return p
+}
+
 func equal(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
