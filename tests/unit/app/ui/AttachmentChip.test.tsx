@@ -32,4 +32,14 @@ describe('AttachmentChip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview notes.md' }))
     expect(onOpen).toHaveBeenCalledOnce()
   })
+
+  it('shows the thumbnail in place of the file icon', () => {
+    render(<AttachmentChip name="shot.png" status="done" thumbnail="data:image/png;base64,AAAA" />)
+    expect(screen.getByRole('presentation')).toHaveAttribute('src', 'data:image/png;base64,AAAA')
+  })
+
+  it('still shows the spinner while a thumbnail is there and the file uploads', () => {
+    render(<AttachmentChip name="shot.png" status="uploading" thumbnail="data:image/png;base64,AAAA" />)
+    expect(screen.getByRole('status', { name: 'Uploading shot.png' })).toBeInTheDocument()
+  })
 })

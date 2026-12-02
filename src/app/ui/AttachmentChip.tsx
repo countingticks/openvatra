@@ -1,4 +1,4 @@
-import { FileText, LoaderCircle, X } from 'lucide-react'
+import { FileText, Image, LoaderCircle, X } from 'lucide-react'
 import { cn } from '@app/lib/utils'
 import { Hint } from '@app/ui/Hint'
 
@@ -7,6 +7,10 @@ interface AttachmentChipProps {
   status: 'uploading' | 'done' | 'error'
   /** status 'error': shown under the name. */
   error?: string
+  /** A data: URL shown in place of the file icon. */
+  thumbnail?: string
+  /** Shows the image icon instead of the file icon (an image whose thumbnail isn't there yet). */
+  image?: boolean
   onRemove?(): void
   /** The name becomes a button. */
   onOpen?(): void
@@ -17,6 +21,8 @@ export function AttachmentChip({
   name,
   status,
   error,
+  thumbnail,
+  image,
   onRemove,
   onOpen
 }: AttachmentChipProps): React.JSX.Element {
@@ -29,6 +35,7 @@ export function AttachmentChip({
         failed && 'border-destructive'
       )}
     >
+      {thumbnail && <img src={thumbnail} alt="" className="size-8 shrink-0 rounded-md object-cover" />}
       {status === 'uploading' ? (
         <LoaderCircle
           role="status"
@@ -36,7 +43,12 @@ export function AttachmentChip({
           className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin"
         />
       ) : (
-        <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        !thumbnail &&
+        (image ? (
+          <Image aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        ))
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {onOpen ? (

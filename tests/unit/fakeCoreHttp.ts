@@ -75,9 +75,14 @@ const encoder = new TextEncoder()
 const encodeFrame = (frame: Frame): Uint8Array =>
   encoder.encode(`${frame.event ? `event: ${frame.event}\n` : ''}data: ${JSON.stringify(frame.data)}\n\n`)
 
+// A Node Blob in tests (jsdom's cannot be streamed), so not an instanceof check.
+const isBlob = (body: unknown): body is Blob =>
+  typeof body === 'object' && body !== null && 'arrayBuffer' in body && 'type' in body
+
 function reply(status: number, body: unknown): Response {
   if (body === undefined) return new Response(null, { status })
   // A string is a text body as it is (an attachment's content); everything else is JSON.
+  if (isBlob(body)) return new Response(body, { status, headers: { 'content-type': body.type } })
   if (typeof body === 'string')
     return new Response(body, { status, headers: { 'content-type': 'text/plain' } })
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })

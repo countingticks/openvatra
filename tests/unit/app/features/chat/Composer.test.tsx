@@ -1,3 +1,4 @@
+import { Blob as NodeBlob } from 'node:buffer'
 import { createRef } from 'react'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -489,6 +490,25 @@ describe('Composer attachments', () => {
       expect(await screen.findByText("This file couldn't be read.")).toBeInTheDocument()
       expect(uploads(coreHttp)).toHaveLength(0)
     })
+  })
+
+  it('shows the thumbnail of a stored image chip', async () => {
+    const { coreHttp, handle } = await showReady()
+    coreHttp.respond('GET', '/api/attachments/a1/content', () => ({
+      status: 200,
+      body: new NodeBlob(['png!'], { type: 'image/png' })
+    }))
+
+    act(() =>
+      handle.current?.fill('c1', '', [], [attachment({ kind: 'image', mime: 'image/png', name: 'shot.png' })])
+    )
+    const thumb = await within(screen.getByRole('list', { name: 'Attached files' })).findByRole(
+      'presentation'
+    )
+
+    expect(thumb).toHaveAttribute('src', `data:image/png;base64,${btoa('png!')}`)
+    const asked = coreHttp.requests.find((r) => r.url.includes('/content'))
+    expect(asked && new URL(asked.url).search).toBe('?thumb=1')
   })
 
   it('refuses an 11th file without uploading it', async () => {

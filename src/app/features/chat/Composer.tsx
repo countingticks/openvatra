@@ -6,7 +6,7 @@ import { QuoteCard } from './QuoteCard'
 import { SlashMenu } from './SlashMenu'
 import { commandReason, matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
 import { Hint } from '@app/ui/Hint'
-import { AttachmentChip } from '@app/ui/AttachmentChip'
+import { FileChip } from '@app/features/runs'
 import { useComposerFiles } from './useComposerFiles'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
 
@@ -279,9 +279,11 @@ export function Composer({
           <ul aria-label="Attached files" className="flex gap-1.5 overflow-x-auto pb-1">
             {files.map((file) => (
               <li key={file.key} className="shrink-0">
-                <AttachmentChip
+                <FileChip
                   name={file.name}
                   status={file.status}
+                  image={file.image}
+                  attachment={file.attachment}
                   error={file.error}
                   onRemove={() => removeFile(file.key)}
                 />
