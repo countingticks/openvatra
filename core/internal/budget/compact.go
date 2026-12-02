@@ -56,6 +56,8 @@ func Pieces(msgs []Message, w Window, systemTokens int) [][]Message {
 			prefix := len([]rune(l)) - len([]rune(text))
 			runes := []rune(text)
 			m.Parts = []event.MessagePart{{Kind: "text", Text: string(runes[:max(min(keep-prefix, len(runes)), 0)]) + cutMark}}
+			// The cut text already holds the file blocks; kept, line would render them again.
+			m.Files = nil
 			cost = limit
 		}
 		if used+cost > limit {
