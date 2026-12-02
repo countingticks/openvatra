@@ -27,6 +27,8 @@ type Operation struct {
 	Status       int          // success status
 	ContentType  string       // success content type; "" = "application/json"
 	Errors       []string     // codes listed in the default response's description
+
+	BodyContentType string // request body content type; "" = "application/json"
 }
 
 type obj = map[string]any
@@ -65,7 +67,11 @@ func operation(op Operation, r *Reflector, errorType reflect.Type) obj {
 			o["parameters"] = params
 		}
 		if body != nil {
-			o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": body}}}
+			bct := op.BodyContentType
+			if bct == "" {
+				bct = "application/json"
+			}
+			o["requestBody"] = obj{"required": true, "content": obj{bct: obj{"schema": body}}}
 		}
 	}
 
