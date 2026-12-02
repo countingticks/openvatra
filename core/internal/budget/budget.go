@@ -3,6 +3,7 @@
 package budget
 
 import (
+	"strings"
 	"unicode/utf8"
 )
 
@@ -19,4 +20,20 @@ const (
 // EstimateTokens guesses the token count of a text as characters ÷ 3.5, rounded up.
 func EstimateTokens(s string) int {
 	return int(float64(utf8.RuneCountInString(s))/charsPerToken + 0.999999)
+}
+
+// FileBlock is how an attached file's text appears in the prompt: its name, then the text in a backtick fence longer
+// than any run of backticks inside it, so the file can't close the fence early.
+func FileBlock(name, text string) string {
+	longest, run := 0, 0
+	for _, r := range text {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(4, longest+1))
+	return "File: " + name + "\n" + fence + "\n" + text + "\n" + fence
 }
