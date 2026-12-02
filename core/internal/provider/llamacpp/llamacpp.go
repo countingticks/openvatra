@@ -48,6 +48,9 @@ type Config struct {
 	// Record keeps what a load or an answer measured; nil = nothing is recorded. Called on the load's or the
 	// answer's goroutine, never under a slot lock.
 	Record func(Measurement)
+	// Image reads an image part's bytes by its Ref; nil = a request with an image part fails before it is sent.
+	// provider.ErrImageGone sends the image as a line saying it is no longer available.
+	Image func(ctx context.Context, ref string) (mime string, data []byte, err error)
 }
 
 // Measurement is what one chat load or answer measured, for the spec the plan gave.

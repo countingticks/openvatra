@@ -16,7 +16,8 @@ func SummaryMax(w Window) int {
 
 // line renders a message for the compaction prompt; false when Assemble would not send it.
 func line(m Message) (string, bool) {
-	text, ok := sentText(m)
+	// Always placeholders: the summary model reads text only.
+	text, ok := sentText(m, false)
 	if !ok {
 		return "", false
 	}
@@ -52,7 +53,7 @@ func Pieces(msgs []Message, w Window, systemTokens int) [][]Message {
 		if cost > limit {
 			// Cut at a rune boundary; the label stays, the text ends with the mark.
 			keep := max(int(float64(limit)*charsPerToken)-len([]rune(cutMark)), 0)
-			text, _ := sentText(m)
+			text, _ := sentText(m, false)
 			prefix := len([]rune(l)) - len([]rune(text))
 			runes := []rune(text)
 			m.Parts = []event.MessagePart{{Kind: "text", Text: string(runes[:max(min(keep-prefix, len(runes)), 0)]) + cutMark}}

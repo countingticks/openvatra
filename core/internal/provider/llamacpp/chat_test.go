@@ -2,6 +2,7 @@ package llamacpp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,6 +260,91 @@ func TestCompleteImagePartFailsBeforeSending(t *testing.T) {
 	if n := len(up.bodies()); n != 0 {
 		t.Fatalf("%d requests reached the server", n)
 	}
+}
+
+// completeImages runs one Complete for model "qwen" against up, image parts read by image.
+func completeImages(t *testing.T, up *upstream, image func(context.Context, string) (string, []byte, error), req provider.Request) error {
+	t.Helper()
+	p := newImageProvider(up.start(t), image)
+	req.Model = "qwen"
+	_, err := p.Complete(context.Background(), req, func(provider.Delta) {})
+	return err
+}
+
+// lastContent is the content of the last message of a request body, as JSON.
+func lastContent(t *testing.T, body string) string {
+	t.Helper()
+	var b struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &b); err != nil || len(b.Messages) == 0 {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	return string(b.Messages[len(b.Messages)-1].Content)
+}
+
+func TestCompleteSendsImagePartsAsDataURLs(t *testing.T) {
+	png := []byte("\x89PNG fake bytes")
+	image := func(_ context.Context, ref string) (string, []byte, error) {
+		switch ref {
+		case "a":
+			return "image/png", png, nil
+		case "gone":
+			return "", nil, provider.ErrImageGone
+		}
+		return "", nil, errors.New("disk on fire")
+	}
+	done := func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }
+	user := func(parts ...provider.Part) provider.Request {
+		return provider.Request{Messages: []provider.Message{provider.TextMessage("system", "s"), {Role: "user", Parts: parts}}}
+	}
+	img := func(ref string) provider.Part {
+		return provider.Part{Kind: provider.PartImage, Ref: ref, Text: "a.png"}
+	}
+	text := func(s string) provider.Part { return provider.Part{Kind: provider.PartText, Text: s} }
+
+	t.Run("an image then a text is a two-item content array", func(t *testing.T) {
+		up := &upstream{handler: done}
+		if err := completeImages(t, up, image, user(img("a"), text("look"))); err != nil {
+			t.Fatal(err)
+		}
+		want := `[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(png) +
+			`"}},{"type":"text","text":"look"}]`
+		if got := lastContent(t, up.bodies()[0]); got != want {
+			t.Fatalf("content = %s\nwant      %s", got, want)
+		}
+	})
+	t.Run("text parts alone stay a plain string", func(t *testing.T) {
+		up := &upstream{handler: done}
+		if err := completeImages(t, up, image, user(text("one "), text("two"))); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastContent(t, up.bodies()[0]); got != `"one two"` {
+			t.Fatalf("content = %s", got)
+		}
+	})
+	t.Run("an image whose file is gone is sent as a line saying so", func(t *testing.T) {
+		up := &upstream{handler: done}
+		if err := completeImages(t, up, image, user(img("gone"), text("look"))); err != nil {
+			t.Fatal(err)
+		}
+		want := `[{"type":"text","text":"[image: a.png] (this file is no longer available)"},{"type":"text","text":"look"}]`
+		if got := lastContent(t, up.bodies()[0]); got != want {
+			t.Fatalf("content = %s", got)
+		}
+	})
+	t.Run("any other read error fails before sending", func(t *testing.T) {
+		up := &upstream{handler: done}
+		err := completeImages(t, up, image, user(img("broken"), text("look")))
+		if err == nil || !strings.Contains(err.Error(), "image broken: disk on fire") {
+			t.Fatalf("err = %v", err)
+		}
+		if n := len(up.bodies()); n != 0 {
+			t.Fatalf("%d requests reached the server", n)
+		}
+	})
 }
 
 func TestCompleteNon200(t *testing.T) {

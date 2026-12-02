@@ -112,12 +112,14 @@ type fixture struct {
 	thinking     provider.Thinking // what the model reports about thinking; the zero value is none
 	instructions string            // the user's global instructions; read at each run's first answer
 	files        *fakeFiles        // the engine's Files; nil until a test sets one before newEngine
+	vision       bool              // whether the model reports it sees images, read at each call
 }
 
-// fakeFiles is a Files over a map of id to text; Check and Claim record their calls.
+// fakeFiles is a Files over a map of id to text, and of id to name for images; Check and Claim record their calls.
 type fakeFiles struct {
 	mu       sync.Mutex
 	texts    map[string]string
+	images   map[string]string
 	checks   [][]string // the ids of each Check
 	chatIDs  []string   // the chat id of each Check
 	claims   [][]string // chat id first, then the ids, of each Claim
@@ -131,6 +133,10 @@ func (ff *fakeFiles) Check(_ context.Context, chatID string, ids []string) ([]ev
 	ff.chatIDs = append(ff.chatIDs, chatID)
 	out := make([]event.Attachment, 0, len(ids))
 	for _, id := range ids {
+		if name, ok := ff.images[id]; ok {
+			out = append(out, event.Attachment{ID: id, Kind: "image", Name: name, Mime: "image/png", Size: 1, Tokens: budget.ImageTokens})
+			continue
+		}
 		text, ok := ff.texts[id]
 		if !ok {
 			return nil, attachments.ErrNotFound
@@ -189,7 +195,7 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 			if err := f.modelErrs[id]; err != nil {
 				return provider.Model{}, err
 			}
-			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking}, nil
+			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking, Vision: f.vision}, nil
 		},
 		Sched:        f.sched,
 		Profiles:     f.profiles,
@@ -377,7 +383,8 @@ func (f *fixture) runState(runID string) string {
 	return row.State
 }
 
-// prompt is the role and text of each message of request i (from 0) after the system prompt.
+// prompt is the role and parts of each message of request i (from 0) after the system prompt: text as is, an image
+// as <image:REF>, concatenated.
 func (f *fixture) prompt(i int) []string {
 	f.t.Helper()
 	reqs := f.model.Requests()
@@ -386,7 +393,15 @@ func (f *fixture) prompt(i int) []string {
 	}
 	var out []string
 	for _, m := range reqs[i].Messages[1:] {
-		out = append(out, m.Role+":"+m.Parts[0].Text)
+		var b strings.Builder
+		for _, p := range m.Parts {
+			if p.Kind == provider.PartImage {
+				b.WriteString("<image:" + p.Ref + ">")
+			} else {
+				b.WriteString(p.Text)
+			}
+		}
+		out = append(out, m.Role+":"+b.String())
 	}
 	return out
 }
@@ -2849,6 +2864,150 @@ func TestTextAttachmentsReachTheModel(t *testing.T) {
 		if want := budget.EstimateTokens(budget.FileBlock("a.txt", "alpha")); use.Parts.Files != want {
 			t.Errorf("Parts.Files = %d, want %d (parts %+v)", use.Parts.Files, want, use.Parts)
 		}
+	})
+}
+
+func TestImageAttachmentsReachTheModel(t *testing.T) {
+	img := event.Attachment{ID: "img1", Kind: "image", Name: "img1.png", Mime: "image/png", Size: 1, Tokens: budget.ImageTokens}
+	newImageFixture := func(t *testing.T, vision bool) (*fixture, Ref) {
+		t.Helper()
+		f := newFixture(t)
+		f.vision = vision
+		f.useFiles(map[string]string{}, answer("ok"))
+		return f, f.resumeWithFiles("why?", img)
+	}
+	t.Run("a model with vision gets the image as a part before the text", func(t *testing.T) {
+		f, _ := newImageFixture(t, true)
+		if got, want := f.prompt(0), []string{"user:<image:img1>why?"}; !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+	t.Run("a model without vision gets the placeholder", func(t *testing.T) {
+		f, _ := newImageFixture(t, false)
+		if got, want := f.prompt(0), []string{"user:[image: img1.png]\n\nwhy?"}; !slices.Equal(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
+	t.Run("ContextUse with vision counts the image under Parts.Files", func(t *testing.T) {
+		f, ref := newImageFixture(t, true)
+		use, err := f.eng.ContextUse(bg, ref.ChatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if use.Parts.Files != budget.ImageTokens {
+			t.Errorf("Parts.Files = %d, want %d (parts %+v)", use.Parts.Files, budget.ImageTokens, use.Parts)
+		}
+	})
+}
+
+func TestImagesNeedAVisionModel(t *testing.T) {
+	newVisionFixture := func(t *testing.T, vision bool, turns ...providertest.Turn) *fixture {
+		t.Helper()
+		f := newFixture(t)
+		f.vision = vision
+		f.files = &fakeFiles{texts: map[string]string{"a": "alpha"}, images: map[string]string{"img": "shot.png", "img2": "two.png"}}
+		f.newEngine(turns...)
+		return f
+	}
+	withImage := func(s Spec) Spec {
+		s.Attachments = append(s.Attachments, "img")
+		return s
+	}
+
+	t.Run("a new chat with an image is refused and leaves no chat", func(t *testing.T) {
+		f := newVisionFixture(t, false, answer("ok"))
+		_, err := f.eng.Start(bg, withImage(Spec{Model: "m1", Text: "look", RequestID: "r1"}))
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		if n := len(f.stored()); n != 0 {
+			t.Errorf("%d events written, want none", n)
+		}
+	})
+	t.Run("with vision a new chat with an image is queued", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("ok"))
+		ref, err := f.eng.Start(bg, withImage(Spec{Model: "m1", Text: "look", RequestID: "r1"}))
+		if err != nil || ref.RunID == "" {
+			t.Fatalf("Start = %+v, %v", ref, err)
+		}
+		f.finished(ref.RunID)
+	})
+	t.Run("an idle chat refuses an image without appending an input", func(t *testing.T) {
+		f := newVisionFixture(t, false, answer("ok"))
+		first := f.send("hi", "r1")
+		f.finished(first.RunID)
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: first.ChatID, Text: "look", RequestID: "r2"}))
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		if n := len(f.storedOf("input.received")); n != 1 {
+			t.Errorf("%d inputs, want only the first", n)
+		}
+	})
+	t.Run("a send queued while a run answers is refused", func(t *testing.T) {
+		f := newVisionFixture(t, false, answer("ok"))
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: ref.ChatID, Text: "two", RequestID: "r2"}))
+		release()
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		f.finished(ref.RunID)
+		if n := len(f.storedOf("input.received")); n != 1 {
+			t.Errorf("%d inputs, want only the first", n)
+		}
+	})
+	t.Run("an Edit adding an image retracts nothing", func(t *testing.T) {
+		f := newVisionFixture(t, false, answer("ok"))
+		first := f.send("hi", "r1")
+		f.finished(first.RunID)
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: first.ChatID, Text: "edited", RequestID: "ed", ReplaceFrom: first.RunID}))
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		if n := len(f.storedOf("turn.retracted")); n != 0 {
+			t.Errorf("%d turns retracted, want none", n)
+		}
+	})
+	t.Run("a Regenerate of a turn with an image after the model lost vision retracts nothing", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("ok"))
+		first := f.start(withImage(Spec{Model: "m1", Text: "look", RequestID: "r1"}))
+		f.finished(first.RunID)
+		f.vision = false
+		_, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, RequestID: "re", Replace: true})
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		if n := len(f.storedOf("turn.retracted")); n != 0 {
+			t.Errorf("%d turns retracted, want none", n)
+		}
+	})
+	t.Run("a Replace that edits away the image is sent", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("a1"), answer("a2"))
+		first := f.start(withImage(Spec{Model: "m1", Text: "look", RequestID: "r1"}))
+		f.finished(first.RunID)
+		f.vision = false
+		if _, done := f.replace(first.ChatID, "just text"); done.State != string(Done) {
+			t.Fatalf("replace finished %+v", done)
+		}
+	})
+	t.Run("text-only sends go without vision", func(t *testing.T) {
+		f := newVisionFixture(t, false, answer("ok"), answer("ok2"))
+		first := f.send("hi", "r1")
+		f.finished(first.RunID)
+		next := f.start(Spec{ChatID: first.ChatID, Text: "file", RequestID: "r2", Attachments: []string{"a"}})
+		f.finished(next.RunID)
+	})
+	t.Run("a model that can't be looked up is not refused here", func(t *testing.T) {
+		f := newVisionFixture(t, false)
+		f.modelErrs["m1"] = provider.ErrUnknownModel
+		ref, err := f.eng.Start(bg, withImage(Spec{Model: "m1", Text: "look", RequestID: "r1"}))
+		if err != nil {
+			t.Fatalf("Start = %v, want queued", err)
+		}
+		f.finished(ref.RunID)
 	})
 }
 

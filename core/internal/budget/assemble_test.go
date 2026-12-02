@@ -2,10 +2,12 @@ package budget
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/countingticks/openvatra/core/internal/event"
+	"github.com/countingticks/openvatra/core/internal/provider"
 )
 
 func msg(seq int64, role, text string) Message {
@@ -366,6 +368,143 @@ func TestAssembleSendsTextAttachmentsBeforeTheText(t *testing.T) {
 		p := Assemble(Input{Fixed: "S", Messages: []Message{m}}, w)
 		if p.Verdict != Refuse || !errors.Is(p.Err, ErrMessageTooLong) {
 			t.Errorf("plan = %+v", p)
+		}
+	})
+}
+
+func withImages(m Message, names ...string) Message {
+	for _, n := range names {
+		m.Images = append(m.Images, Image{ID: strings.TrimSuffix(n, ".png"), Name: n})
+	}
+	return m
+}
+
+// partsOf renders a provider message's parts: text as is, an image as <image:REF|NAME>, joined by " + ".
+func partsOf(m provider.Message) string {
+	out := make([]string, len(m.Parts))
+	for i, p := range m.Parts {
+		switch p.Kind {
+		case provider.PartImage:
+			out[i] = "<image:" + p.Ref + "|" + p.Text + ">"
+		default:
+			out[i] = p.Text
+		}
+	}
+	return strings.Join(out, " + ")
+}
+
+func TestAssembleImages(t *testing.T) {
+	w := NewWindow(32768)
+	plan := func(vision bool, msgs ...Message) Plan {
+		t.Helper()
+		p := Assemble(Input{Fixed: "S", Vision: vision, Messages: msgs}, w)
+		if p.Verdict != Send {
+			t.Fatalf("plan = %+v", p)
+		}
+		return p
+	}
+	// fiveTurns is five user messages with one image each (1.png … 5.png), each answered but the last.
+	fiveTurns := func() []Message {
+		var msgs []Message
+		for i := 1; i <= 5; i++ {
+			n := strconv.Itoa(i)
+			msgs = append(msgs, withImages(msg(int64(2*i-1), "user", "q"+n), n+".png"))
+			if i < 5 {
+				msgs = append(msgs, msg(int64(2*i), "assistant", "a"+n))
+			}
+		}
+		return msgs
+	}
+
+	t.Run("with vision, the last user message's image goes as a part before its text", func(t *testing.T) {
+		p := plan(true, withImages(msg(1, "user", "look"), "a.png"))
+		if got := partsOf(p.Request.Messages[1]); got != "<image:a|a.png> + look" {
+			t.Fatalf("parts = %q", got)
+		}
+	})
+	t.Run("a message of only an image has no text part", func(t *testing.T) {
+		m := withImages(Message{Seq: 1, Role: "user", Parts: event.InputParts("", nil, nil)}, "a.png")
+		p := plan(true, m)
+		if parts := p.Request.Messages[1].Parts; len(parts) != 1 || parts[0].Kind != provider.PartImage {
+			t.Fatalf("parts = %q", partsOf(p.Request.Messages[1]))
+		}
+	})
+	t.Run("only the newest four user messages send their images as parts", func(t *testing.T) {
+		p := plan(true, fiveTurns()...)
+		var users []string
+		for _, m := range p.Request.Messages {
+			if m.Role == "user" {
+				users = append(users, partsOf(m))
+			}
+		}
+		want := []string{"[image: 1.png]\n\nq1", "<image:2|2.png> + q2", "<image:3|3.png> + q3", "<image:4|4.png> + q4", "<image:5|5.png> + q5"}
+		if strings.Join(users, ",") != strings.Join(want, ",") {
+			t.Fatalf("users = %q", users)
+		}
+	})
+	t.Run("without vision every image is a placeholder", func(t *testing.T) {
+		p := plan(false, fiveTurns()...)
+		for _, m := range p.Request.Messages {
+			for _, part := range m.Parts {
+				if part.Kind == provider.PartImage {
+					t.Fatalf("image part in %q", partsOf(m))
+				}
+			}
+		}
+		if got := partsOf(p.Request.Messages[len(p.Request.Messages)-1]); got != "[image: 5.png]\n\nq5" {
+			t.Fatalf("last = %q", got)
+		}
+	})
+	t.Run("placeholders come after the file blocks and before the quotes and text", func(t *testing.T) {
+		m := withImages(withFiles(quoted(1, "why?", "a quote"), File{Name: "f.txt", Text: "file"}), "a.png")
+		p := plan(false, m)
+		want := FileBlock("f.txt", "file") + "\n\n[image: a.png]\n\n> a quote\n\nwhy?"
+		if got := partsOf(p.Request.Messages[1]); got != want {
+			t.Fatalf("sent = %q, want %q", got, want)
+		}
+	})
+	t.Run("two placeholders are one per line", func(t *testing.T) {
+		p := plan(false, withImages(msg(1, "user", "both"), "a.png", "b.png"))
+		if got := partsOf(p.Request.Messages[1]); got != "[image: a.png]\n[image: b.png]\n\nboth" {
+			t.Fatalf("sent = %q", got)
+		}
+	})
+	t.Run("each image part adds ImageTokens to Files and to the tokens", func(t *testing.T) {
+		f := File{Name: "f.txt", Text: "file"}
+		plain := plan(true, withFiles(msg(1, "user", "look"), f))
+		with := plan(true, withImages(withFiles(msg(1, "user", "look"), f), "a.png", "b.png"))
+		if want := EstimateTokens(FileBlock("f.txt", "file")) + 2*768; with.Parts.Files != want {
+			t.Errorf("Files = %d, want %d", with.Parts.Files, want)
+		}
+		if with.Tokens != plain.Tokens+2*768 {
+			t.Errorf("tokens = %d, want %d", with.Tokens, plain.Tokens+2*768)
+		}
+		if with.Parts.System+with.Parts.Messages+with.Parts.Files != with.Tokens {
+			t.Errorf("parts = %+v, tokens %d", with.Parts, with.Tokens)
+		}
+	})
+	t.Run("a retracted user message doesn't count toward the window", func(t *testing.T) {
+		msgs := fiveTurns()[:7] // q1 … q4 with their answers
+		gone := withImages(msg(8, "user", "gone"), "x.png")
+		gone.Retracted = true
+		msgs = append(msgs, gone)
+		p := plan(true, msgs...)
+		var images int
+		for _, m := range p.Request.Messages {
+			for _, part := range m.Parts {
+				if part.Kind == provider.PartImage {
+					images++
+				}
+			}
+		}
+		if images != 4 {
+			t.Fatalf("image parts = %d, want 4", images)
+		}
+	})
+	t.Run("a message with no images is one text part as before", func(t *testing.T) {
+		p := plan(true, msg(1, "user", "hi"))
+		if parts := p.Request.Messages[1].Parts; len(parts) != 1 || parts[0].Kind != provider.PartText || parts[0].Text != "hi" {
+			t.Fatalf("parts = %+v", parts)
 		}
 	})
 }

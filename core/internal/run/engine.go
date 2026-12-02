@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +93,7 @@ var (
 	ErrNothingToCompact = errors.New("nothing to compact")
 	ErrCompactPending   = errors.New("compact already pending")
 	ErrBadFocus         = errors.New("bad focus")
+	ErrNoVision         = errors.New("model can't see images")
 )
 
 const (
@@ -236,6 +238,9 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
 			return Ref{}, err
 		}
+		if err := e.checkVision(ctx, model, sent); err != nil {
+			return Ref{}, err
+		}
 		created := []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
 		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
 			created = append(created, *s.Options)
@@ -249,6 +254,9 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 			return Ref{}, err
 		}
 		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
+			return Ref{}, err
+		}
+		if err := e.checkVision(ctx, chat.Model, sent); err != nil {
 			return Ref{}, err
 		}
 		if chat.ActiveRun != "" {
@@ -343,14 +351,25 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, "")
+	// The inputs the run will send: the target's, the last replaced by the new one when s.Text is set.
+	resend := func(inputs []userInput) []userInput {
+		inputs = slices.Clone(inputs)
+		if s.Text != "" {
+			inputs[len(inputs)-1] = userInput{Text: s.Text, Quotes: s.Quotes, Attachments: sent}
+		}
+		return inputs
+	}
+	r, err := e.retractFrom(ctx, chat, "", func(inputs []userInput) error {
+		var files [][]event.Attachment
+		for _, in := range resend(inputs) {
+			files = append(files, in.Attachments)
+		}
+		return e.checkVision(ctx, chat.Model, files...)
+	})
 	if err != nil {
 		return Ref{}, err
 	}
-	inputs := r.Inputs
-	if s.Text != "" {
-		inputs[len(inputs)-1] = userInput{Text: s.Text, Quotes: s.Quotes, Attachments: sent}
-	}
+	inputs := resend(r.Inputs)
 
 	runID := store.NewID()
 	payloads := []event.Payload{
@@ -385,7 +404,10 @@ func (e *Engine) replaceFromLocked(ctx context.Context, s Spec) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, s.ReplaceFrom)
+	if err := e.checkVision(ctx, chat.Model, sent); err != nil {
+		return Ref{}, err
+	}
+	r, err := e.retractFrom(ctx, chat, s.ReplaceFrom, nil)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -422,7 +444,7 @@ func (e *Engine) Rewind(ctx context.Context, chatID, runID string) (Rewound, err
 	if err != nil {
 		return Rewound{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, runID)
+	r, err := e.retractFrom(ctx, chat, runID, nil)
 	if err != nil {
 		return Rewound{}, err
 	}
@@ -446,8 +468,11 @@ type retraction struct {
 }
 
 // retractFrom retracts runID and every later run of chat that still has a message; runID "" means only the last
-// run with an input left (a compact-only run has none, so Replace skips it). The caller holds mu.
-func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID string) (retraction, error) {
+// run with an input left (a compact-only run has none, so Replace skips it). check, when not nil, is called with the
+// target's inputs after they are read and before anything is appended; its error is returned as is. The caller
+// holds mu.
+func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID string,
+	check func([]userInput) error) (retraction, error) {
 	if chat.ActiveRun != "" {
 		return retraction{}, ErrChatBusy
 	}
@@ -502,6 +527,11 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 	if len(inputs) == 0 {
 		return retraction{}, ErrBadInput
 	}
+	if check != nil {
+		if err := check(inputs); err != nil {
+			return retraction{}, err
+		}
+	}
 	var payloads []event.Payload
 	for _, r := range runs[from:] {
 		if has[r.ID] && (runID != "" || r.ID == runs[from].ID) {
@@ -536,6 +566,23 @@ func (e *Engine) checkFiles(ctx context.Context, chatID string, ids []string) ([
 		return nil, nil
 	}
 	return e.c.Files.Check(ctx, chatID, ids)
+}
+
+// checkVision is ErrNoVision when inputs carry an image and model can't see. A model it can't look up passes: the
+// run fails later, as without images. A send without images never looks the model up. The caller holds mu.
+func (e *Engine) checkVision(ctx context.Context, model string, inputs ...[]event.Attachment) error {
+	hasImage := false
+	for _, in := range inputs {
+		hasImage = hasImage || slices.ContainsFunc(in, func(a event.Attachment) bool { return a.Kind == "image" })
+	}
+	if !hasImage {
+		return nil
+	}
+	m, err := e.c.Model(ctx, model)
+	if err != nil || m.Vision {
+		return nil
+	}
+	return ErrNoVision
 }
 
 // claimFiles moves a sent input's files under its chat. A failure is logged and the send stands: the files stay
@@ -690,6 +737,7 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 		p, _ = e.c.Profiles.Get(defaultProfile)
 	}
 	window := defaultContextSize
+	vision := false // an unknown model sees nothing
 	model, err := e.c.Model(ctx, chat.Model)
 	var refused *provider.RefusedError
 	switch {
@@ -701,11 +749,13 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 			window = model.Context
 		}
 		size = window
+		vision = model.Vision
 	}
 	in, err := e.input(ctx, State{ChatID: chatID, Model: chat.Model}, p.SystemPrompt(e.now()))
 	if err != nil {
 		return ContextUse{}, err
 	}
+	in.Vision = vision
 	plan := budget.Assemble(in, budget.NewWindow(window))
 	return ContextUse{Used: plan.Tokens, Size: size, Parts: plan.Parts}, nil
 }
@@ -893,6 +943,7 @@ func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepare
 		return fail(err)
 	}
 	in.FixedTokens = w.fixedTokens
+	in.Vision = model.Vision
 	return st, prepared{lease: lease, model: model, contextSize: contextSize, in: in, win: budget.NewWindow(contextSize)}, stepOutcome{}
 }
 
@@ -1465,7 +1516,7 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 		}
 		msg := budget.Message{Seq: m.Seq, Role: m.Role, Parts: parts, Failed: m.Failed, Retracted: m.Retracted}
 		if m.Role == "user" && !m.Retracted {
-			if msg.Files, err = e.files(ctx, parts); err != nil {
+			if msg.Files, msg.Images, err = e.files(ctx, parts); err != nil {
 				return in, err
 			}
 		}
@@ -1479,11 +1530,16 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 	return in, nil
 }
 
-// files reads the text attachments of a user message; a file that is gone is sent as missingFile, and images are
-// left out until the model can see them.
-func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget.File, error) {
+// files reads the text attachments of a user message, a file that is gone sent as missingFile, and lists its
+// images; their bytes are read by the provider when it sends them.
+func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget.File, []budget.Image, error) {
 	var out []budget.File
+	var images []budget.Image
 	for _, a := range event.AttachmentsOf(parts) {
+		if a.Kind == "image" {
+			images = append(images, budget.Image{ID: a.ID, Name: a.Name})
+			continue
+		}
 		if a.Kind != "text" {
 			continue
 		}
@@ -1494,12 +1550,12 @@ func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget
 			case err == nil:
 				text = t
 			case !errors.Is(err, attachments.ErrNotFound):
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		out = append(out, budget.File{Name: a.Name, Text: text})
 	}
-	return out, nil
+	return out, images, nil
 }
 
 // summary reads the compaction behind a summary row: the row has its text, the event its first kept message.

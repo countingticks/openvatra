@@ -143,7 +143,7 @@ type Part struct {
 	Kind PartKind
 	Text string
 	Call *ToolCall // PartToolCall; PartToolResult carries the call's ID here
-	Ref  string    // PartImage: image or file reference
+	Ref  string    // PartImage: the attachment id; Text is then its name
 }
 
 type ToolCall struct {
@@ -214,6 +214,8 @@ var (
 	// ErrNoEmbeddingModel means no embedding model has been chosen yet.
 	ErrNoEmbeddingModel = errors.New("no embedding model chosen")
 	ErrContextExceeded  = errors.New("context exceeded")
+	// ErrImageGone is what an image reader returns for an image whose file no longer exists.
+	ErrImageGone = errors.New("image no longer available")
 )
 
 // LoadError says loading a model failed.
