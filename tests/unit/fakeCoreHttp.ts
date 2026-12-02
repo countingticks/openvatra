@@ -11,7 +11,7 @@ export interface CoreRequest {
   url: string
   method: string
   authorization: string | null
-  /** The JSON-parsed request body; undefined when there is none. */
+  /** The JSON-parsed request body; undefined when there is none. A multipart body is its text fields. */
   body: unknown
 }
 
@@ -85,20 +85,40 @@ function bodyText(input: RequestInfo | URL, init?: RequestInit): string | Promis
   return null
 }
 
-const parseBody = (text: string | null): unknown =>
-  text === null || text === '' ? undefined : JSON.parse(text)
+/** The text fields of a multipart body; file parts (those with a filename) are left out. */
+function multipartFields(text: string, boundary: string): Record<string, string> {
+  const fields: Record<string, string> = {}
+  for (const part of text.split(`--${boundary}`)) {
+    const split = part.indexOf('\r\n\r\n')
+    if (split < 0) continue
+    const head = part.slice(0, split)
+    if (/filename=/i.test(head)) continue
+    const name = /name="([^"]*)"/i.exec(head)?.[1]
+    if (name === undefined) continue
+    fields[name] = part.slice(split + 4).replace(/\r\n$/, '')
+  }
+  return fields
+}
+
+const parseBody = (text: string | null, contentType: string | null): unknown => {
+  if (text === null || text === '') return undefined
+  const boundary = /^multipart\/form-data;.*boundary=("?)([^";]+)\1/i.exec(contentType ?? '')?.[2]
+  return boundary === undefined ? JSON.parse(text) : multipartFields(text, boundary)
+}
 
 /** The parts of a fetch call the fake needs, whether it got a Request (RTK Query) or a URL and init. */
 function describeCall(
   input: RequestInfo | URL,
   init?: RequestInit
-): Omit<CoreRequest, 'body'> & { signal: AbortSignal | null } {
+): Omit<CoreRequest, 'body'> & { signal: AbortSignal | null; contentType: string | null } {
   const request = input instanceof Request ? input : null
   const url = request ? request.url : input instanceof URL ? input.href : String(input)
+  const headers = new Headers(init?.headers ?? request?.headers)
   return {
     url,
     method: (init?.method ?? request?.method ?? 'GET').toUpperCase(),
-    authorization: new Headers(init?.headers ?? request?.headers).get('Authorization'),
+    authorization: headers.get('Authorization'),
+    contentType: headers.get('Content-Type') ?? request?.headers.get('Content-Type') ?? null,
     signal: init?.signal ?? request?.signal ?? null
   }
 }
@@ -178,12 +198,12 @@ export function createFakeCoreHttp(): FakeCoreHttp {
     },
     hello: { log: 'log-1', head: 0, reset: false },
     fetch: async (input, init) => {
-      const { signal, ...described } = describeCall(input, init)
+      const { signal, contentType, ...described } = describeCall(input, init)
       // Awaiting only when there is a body keeps a GET as quick as core's other answers (the stream tests count turns).
       const text = bodyText(input, init)
       const call: CoreRequest = {
         ...described,
-        body: parseBody(typeof text === 'string' || text === null ? text : await text)
+        body: parseBody(typeof text === 'string' || text === null ? text : await text, contentType)
       }
       fake.requests.push(call)
       if (signal?.aborted) throw new DOMException('The request was aborted', 'AbortError')
