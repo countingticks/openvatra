@@ -23,6 +23,12 @@ type AttachmentPath struct {
 	ID string `path:"id"`
 }
 
+// AttachmentContent is the input of GET /api/attachments/{id}/content.
+type AttachmentContent struct {
+	ID    string `path:"id"`
+	Thumb string `query:"thumb" doc:"1: an image's thumbnail, at most 512 px on its long side; ignored for text"`
+}
+
 // uploadCap is the largest upload body: the file plus room for the multipart framing and the other fields.
 const uploadCap = attachments.MaxSize + 1<<20
 
@@ -70,22 +76,42 @@ func attachmentRoutes(files *attachments.Service) []Route {
 			}).
 			WithErrors("attachment_not_found", "chat_unavailable"),
 		Raw(http.MethodGet, "/api/attachments/{id}/content", UI, "getAttachmentContent",
-			"An attachment's text, as the model reads it",
+			"An attachment's text as the model reads it, or an image's bytes (thumb=1: its thumbnail)",
 			func(w http.ResponseWriter, r *http.Request) {
 				if err := ready(); err != nil {
 					writeError(w, r, err)
 					return
 				}
-				text, err := files.Text(r.Context(), r.PathValue("id"))
+				id := r.PathValue("id")
+				a, err := files.Get(r.Context(), id)
+				if err != nil {
+					writeError(w, r, err)
+					return
+				}
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				if a.Kind == "image" {
+					read := files.Image
+					if r.URL.Query().Get("thumb") == "1" {
+						read = files.Thumbnail
+					}
+					mime, data, err := read(r.Context(), id)
+					if err != nil {
+						writeError(w, r, err)
+						return
+					}
+					w.Header().Set("Content-Type", mime)
+					_, _ = w.Write(data)
+					return
+				}
+				text, err := files.Text(r.Context(), id)
 				if err != nil {
 					writeError(w, r, err)
 					return
 				}
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				w.Header().Set("X-Content-Type-Options", "nosniff")
 				_, _ = io.WriteString(w, text)
 			}).
-			WithDoc(reflect.TypeFor[AttachmentPath](), reflect.TypeFor[string](), "text/plain").
+			WithDoc(reflect.TypeFor[AttachmentContent](), reflect.TypeFor[string](), "text/plain").
 			WithErrors("attachment_not_found", "chat_unavailable"),
 	}
 }

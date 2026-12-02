@@ -3221,6 +3221,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "thumb",
+            "required": false,
+            "schema": {
+              "description": "1: an image's thumbnail, at most 512 px on its long side; ignored for text",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3245,7 +3254,7 @@
             "description": "Error. Codes: attachment_not_found, chat_unavailable."
           }
         },
-        "summary": "An attachment's text, as the model reads it",
+        "summary": "An attachment's text as the model reads it, or an image's bytes (thumb=1: its thumbnail)",
         "tags": [
           "attachments"
         ],

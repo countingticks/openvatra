@@ -209,3 +209,28 @@ func TestUploadWithoutATokenIsUnauthorized(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	wantErrorCode(t, rec, http.StatusUnauthorized, "unauthorized")
 }
+
+func TestContentOfAnImage(t *testing.T) {
+	h := newAttachmentsHandler(t)
+	data := testPNG(t, 1000, 500)
+	a := uploaded(t, uploadTo(t, h, "big.png", data, nil))
+	path := "/api/attachments/" + a.ID + "/content"
+
+	rec := callHandler(h, http.MethodGet, path, "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" ||
+		rec.Header().Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("content = %d %q, %d bytes", rec.Code, rec.Header(), rec.Body.Len())
+	}
+
+	rec = callHandler(h, http.MethodGet, path+"?thumb=1", "")
+	cfg, err := png.DecodeConfig(rec.Body)
+	if rec.Code != http.StatusOK || err != nil || cfg.Width != 512 || cfg.Height != 256 {
+		t.Fatalf("thumb = %d, %+v, %v", rec.Code, cfg, err)
+	}
+
+	text := uploaded(t, uploadTo(t, h, "a.txt", []byte("hello"), nil))
+	rec = callHandler(h, http.MethodGet, "/api/attachments/"+text.ID+"/content?thumb=1", "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "hello" {
+		t.Fatalf("text with thumb = %d %q", rec.Code, rec.Body)
+	}
+}

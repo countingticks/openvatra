@@ -1,6 +1,7 @@
 package attachments
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"image/color"
@@ -329,5 +330,34 @@ func TestCleanPendingRemovesStaleAndOrphanFiles(t *testing.T) {
 	}
 	if f.text(t, fresh.ID) != "new" {
 		t.Fatal("fresh text lost")
+	}
+}
+
+func TestImageAndThumbnail(t *testing.T) {
+	f := newFixture(t)
+	data := encodeImage(t, "image/png", 1200, 600, color.NRGBA{9, 9, 9, 255})
+	a := f.put(t, Upload{Name: "big.png", Data: data})
+	mime, got, err := f.svc.Image(ctx, a.ID)
+	if err != nil || mime != "image/png" || !bytes.Equal(got, data) {
+		t.Fatalf("Image = %q, %d bytes, %v", mime, len(got), err)
+	}
+	mime, thumb, err := f.svc.Thumbnail(ctx, a.ID)
+	if err != nil || mime != "image/png" {
+		t.Fatalf("Thumbnail = %q, %v", mime, err)
+	}
+	if _, w, h := decodeSize(t, thumb); w != 512 || h != 256 {
+		t.Fatalf("thumbnail = %d x %d", w, h)
+	}
+
+	text := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+	if _, _, err := f.svc.Image(ctx, text.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("image of text: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(f.dir, "pending", a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Image(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("image without its file: %v", err)
 	}
 }

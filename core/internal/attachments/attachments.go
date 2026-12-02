@@ -432,3 +432,33 @@ func (s *Service) path(parts ...string) string {
 func toEvent(r store.AttachmentRow) event.Attachment {
 	return event.Attachment{ID: r.ID, Kind: r.Kind, Name: r.Name, Size: r.Size, Mime: r.Mime, Tokens: r.Tokens}
 }
+
+// Image returns an image attachment's stored bytes and mime; ErrNotFound when the id is unknown, the attachment is
+// not an image, or its file is gone.
+func (s *Service) Image(ctx context.Context, id string) (mime string, data []byte, err error) {
+	row, err := s.row(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	if row.Kind != "image" {
+		return "", nil, ErrNotFound
+	}
+	data, err = os.ReadFile(s.path(dataFolder(row), row.ID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil, ErrNotFound
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("attachment image: %w", err)
+	}
+	return row.Mime, data, nil
+}
+
+// Thumbnail returns the image scaled to at most ThumbSide on its long side, or the stored bytes when they are that
+// small already; errors as Image.
+func (s *Service) Thumbnail(ctx context.Context, id string) (mime string, data []byte, err error) {
+	mime, data, err = s.Image(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	return thumbnail(mime, data, ThumbSide)
+}
