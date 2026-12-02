@@ -236,6 +236,52 @@ describe('ChatScreen', () => {
     expect(runPosts(coreHttp)[1]).toMatchObject({ text: 'with a file', attachments: ['a1'] })
   })
 
+  describe('dropping files', () => {
+    const textFile = (): File => new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    const dragging = (...types: string[]): { dataTransfer: object } => ({
+      dataTransfer: { types, files: [], dropEffect: 'none' }
+    })
+
+    it('shows "Drop to attach" while a file is over the chat, and hides it on leaving', async () => {
+      show()
+      const root = (await screen.findByRole('log', { name: 'Conversation' })).closest('div.relative')
+      if (!(root instanceof HTMLElement)) throw new Error('no chat root')
+
+      fireEvent.dragEnter(root, dragging('Files'))
+      expect(screen.getByText('Drop to attach')).toBeInTheDocument()
+
+      fireEvent.dragLeave(root, dragging('Files'))
+      expect(screen.queryByText('Drop to attach')).toBeNull()
+    })
+
+    it('shows nothing for a drag of text', async () => {
+      show()
+      const root = (await screen.findByRole('log', { name: 'Conversation' })).closest('div.relative')
+      if (!(root instanceof HTMLElement)) throw new Error('no chat root')
+
+      fireEvent.dragEnter(root, dragging('text/plain'))
+
+      expect(screen.queryByText('Drop to attach')).toBeNull()
+    })
+
+    it('uploads a dropped file and shows its chip', async () => {
+      const { coreHttp } = show()
+      coreHttp.respond('POST', '/api/attachments', () => ({
+        status: 201,
+        body: { id: 'a1', kind: 'text', mime: 'text/plain', name: 'notes.txt', size: 2048, tokens: 512 }
+      }))
+      const root = (await screen.findByRole('log', { name: 'Conversation' })).closest('div.relative')
+      if (!(root instanceof HTMLElement)) throw new Error('no chat root')
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+
+      fireEvent.dragEnter(root, dragging('Files'))
+      fireEvent.drop(root, { dataTransfer: { types: ['Files'], files: [textFile()] } })
+
+      expect(screen.queryByText('Drop to attach')).toBeNull()
+      expect(await screen.findByText('2 KB · 512 tokens')).toBeInTheDocument()
+    })
+  })
+
   it('starts a new chat with the first chat model, then shows it in place', async () => {
     const { coreHttp, store, push } = show()
     await screen.findByRole('button', { name: /^Model: tiny,/ })
