@@ -304,6 +304,12 @@ func TestShapeFromHeader(t *testing.T) {
 			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, ExpertBytes: 2000 + 2000},
 		},
 		{
+			"input tables, the last running to the end of the file", denseKeys(), []tensor{
+				{"token_embd.weight", []uint64{4}, 0}, {"blk.0.attn_q.weight", []uint64{4}, 100}, {"per_layer_token_embd.weight", []uint64{4}, 300},
+			}, 1000,
+			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, InputBytes: 100 + 700},
+		},
+		{
 			"expert tensors without expert_count", denseKeys(), moeTensors, 5000,
 			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96},
 		},

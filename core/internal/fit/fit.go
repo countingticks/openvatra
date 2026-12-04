@@ -174,11 +174,12 @@ func (f fitter) vram() int64 {
 	return int64(f.r.GPU.TotalBytes)
 }
 
-// label: fits is VRAM within 90% of the GPU and nothing in RAM; slower also lets RAM take up to 80% of the total.
+// label: fits is VRAM within 90% of the GPU and nothing in RAM but the input tables llama.cpp always keeps there;
+// slower also lets RAM take up to 80% of the total.
 func (f fitter) label(res engine.Resources) string {
 	inVRAM := res.VRAMBytes*10 <= f.vram()*9
 	switch {
-	case inVRAM && res.RAMBytes == 0 && f.r.GPU != nil:
+	case inVRAM && res.RAMBytes <= f.shape.InputBytes && f.r.GPU != nil:
 		return FitFits
 	case inVRAM && res.RAMBytes*5 <= int64(f.r.RAMBytes)*4:
 		return FitSlower
@@ -222,13 +223,13 @@ func (f fitter) build(context int, placement string, layers int) Choice {
 // the experts; as many experts as the budget (90% of the GPU less the margin) has room for move to the GPU. tooBig
 // says even the rest does not fit, or there is no GPU.
 func (f fitter) spreadExperts(res engine.Resources) (engine.Resources, bool) {
-	base, experts := res.VRAMBytes, res.RAMBytes
+	base, experts := res.VRAMBytes, res.RAMBytes-f.shape.InputBytes
 	budget := f.vram()*9/10 - ExpertsMarginBytes
 	if f.r.GPU == nil || base > budget {
 		return res, true
 	}
 	moved := min(experts, budget-base)
-	res.VRAMBytes, res.RAMBytes = base+moved, experts-moved
+	res.VRAMBytes, res.RAMBytes = base+moved, experts-moved+f.shape.InputBytes
 	return res, false
 }
 

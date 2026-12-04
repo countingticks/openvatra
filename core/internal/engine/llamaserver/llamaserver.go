@@ -111,7 +111,8 @@ func (e *Engine) Start(ctx context.Context, spec engine.Spec) (engine.Instance, 
 const computeAllowance int64 = 512 << 20
 
 // Needs estimates the memory spec takes: the weights and projector, a KV cache for the attention layers at the cache
-// types in spec.Args (q8_0 by default) and a fixed compute allowance, split by the placement. Unknown (zero
+// types in spec.Args (q8_0 by default) and a fixed compute allowance, split by the placement. The input tables are in
+// RAM in every placement, as llama.cpp keeps its input layer on the CPU. Unknown (zero
 // Resources) when the shape or context is missing. It leaves out recurrent state; measurements correct it later.
 func (e *Engine) Needs(spec engine.Spec) engine.Resources {
 	s := spec.Shape
@@ -127,17 +128,18 @@ func (e *Engine) Needs(spec engine.Spec) engine.Resources {
 	kv := int64(spec.Context) * int64(attn) * int64(s.KVHeads) * (int64(s.KeyLen)*kNum + int64(s.ValueLen)*vNum) / 32
 	fixed := s.ProjectorBytes + kv + computeAllowance
 	r := engine.Resources{Known: true, Source: "estimate"}
+	layered := s.FileBytes - s.InputBytes
 	switch spec.Placement.Kind {
 	case engine.PlaceExperts:
-		r.VRAMBytes, r.RAMBytes = s.FileBytes-s.ExpertBytes+fixed, s.ExpertBytes
+		r.VRAMBytes, r.RAMBytes = layered-s.ExpertBytes+fixed, s.ExpertBytes+s.InputBytes
 	case engine.PlaceLayers:
 		n := int64(min(max(spec.Placement.Layers, 0), s.Layers))
-		onGPU := s.FileBytes * n / int64(s.Layers)
+		onGPU := layered * n / int64(s.Layers)
 		r.VRAMBytes, r.RAMBytes = onGPU+fixed, s.FileBytes-onGPU
 	case engine.PlaceCPU:
 		r.RAMBytes = s.FileBytes + fixed
 	default:
-		r.VRAMBytes = s.FileBytes + fixed
+		r.VRAMBytes, r.RAMBytes = layered+fixed, s.InputBytes
 	}
 	return r
 }

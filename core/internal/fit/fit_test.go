@@ -244,3 +244,34 @@ func TestOwnersCaseFillsTheBudgetWithExperts(t *testing.T) {
 		t.Fatalf("choice = %+v, want VRAM within %d and some experts in RAM", got, limit)
 	}
 }
+
+// like Qwen4 35B A3B at Q4_K_S: 31 GiB, of which 10.7 GiB is a per_layer_token_embd lookup table.
+var qwen4 = engine.Shape{
+	FileBytes: 31 * gib, ExpertBytes: 17 * gib, InputBytes: 10*gib + 7*gib/10, Layers: 40, AttentionLayers: 10,
+	KVHeads: 2, KeyLen: 256, ValueLen: 256, MaxContext: 262144,
+}
+
+func TestInputTablesStayInRAM(t *testing.T) {
+	const context = 8192
+	t.Run("experts move to the GPU, the input tables never do", func(t *testing.T) {
+		got := Check(qwen4, machine(48, 64), needs, context, PlaceExperts)
+		if got.RAMBytes != qwen4.InputBytes || got.Fit != FitFits {
+			t.Fatalf("choice = %+v, want fits with only the input tables (%d) in RAM", got, qwen4.InputBytes)
+		}
+	})
+	t.Run("the owner's 12 GB GPU holds the rest and some experts", func(t *testing.T) {
+		got := Check(qwen4, machine(12, 32), needs, context, PlaceExperts)
+		limit := int64(12*gib)*9/10 - ExpertsMarginBytes
+		if got.VRAMBytes > limit || got.VRAMBytes <= qwen4.FileBytes-qwen4.ExpertBytes-qwen4.InputBytes ||
+			got.RAMBytes+got.VRAMBytes < qwen4.FileBytes {
+			t.Fatalf("choice = %+v, want VRAM within %d holding some experts, and every byte placed", got, limit)
+		}
+	})
+	t.Run("a dense model whose input tables are in RAM still fits", func(t *testing.T) {
+		dense := engine.Shape{FileBytes: 5 * gib, InputBytes: 2 * gib, Layers: 30, KVHeads: 2, KeyLen: 256, ValueLen: 256, MaxContext: 32768}
+		got := Check(dense, machine(8, 32), needs, context, PlaceGPU)
+		if got.Fit != FitFits || got.RAMBytes != dense.InputBytes {
+			t.Fatalf("choice = %+v, want fits with the input tables in RAM", got)
+		}
+	})
+}
