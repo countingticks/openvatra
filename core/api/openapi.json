@@ -4581,6 +4581,20 @@
           },
           {
             "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "description": "default trending",
+              "enum": [
+                "trending",
+                "downloads",
+                "newest"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": false,
             "schema": {

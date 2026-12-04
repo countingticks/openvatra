@@ -1,13 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { HfResults } from './HfResults'
 import { SuggestedRow } from './SuggestedRow'
 import { useSetup } from './useSetup'
 import { formatSize } from './modelText'
+import type { SearchHfApiArg } from '@app/core/generated'
+import { SegmentedControl } from '@app/ui/SegmentedControl'
+
+type Sort = NonNullable<SearchHfApiArg['sort']>
 
 const minQuery = 2
 const maxQuery = 100
 const debounceMs = 400
+// Trending first: sorting by downloads alone buried new releases, which have none yet.
+const sorts: readonly { value: Sort; label: string }[] = [
+  { value: 'trending', label: 'Trending' },
+  { value: 'downloads', label: 'Most downloaded' },
+  { value: 'newest', label: 'Newest' }
+]
 
 /**
  * The models we suggest, and a search of Hugging Face that runs 400 ms after the last key, or at once on Enter.
@@ -18,6 +28,8 @@ export function GetMoreModels(): React.JSX.Element {
   const { catalog, downloads } = useSetup()
   const [text, setText] = useState('')
   const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<Sort>('trending')
+  const sortLabel = useId()
   // Enter again remounts the results: a failed search is asked again, an answered one comes from the cache.
   const [attempt, setAttempt] = useState(0)
 
@@ -86,8 +98,16 @@ export function GetMoreModels(): React.JSX.Element {
         </p>
       </form>
 
+      {query !== '' && (
+        <div className="flex items-center gap-2">
+          <span id={sortLabel} className="text-xs text-muted-foreground">
+            Sort by
+          </span>
+          <SegmentedControl labelledBy={sortLabel} value={sort} options={sorts} onChange={setSort} />
+        </div>
+      )}
       {query !== '' ? (
-        <HfResults key={`${attempt}:${query}`} query={query} />
+        <HfResults key={`${attempt}:${sort}:${query}`} query={query} sort={sort} />
       ) : !catalog ? (
         <p role="status">Loading the list…</p>
       ) : (

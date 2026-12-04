@@ -198,6 +198,7 @@ const injectedRtkApi = api
           url: `/api/hf/search`,
           params: {
             q: queryArg.q,
+            sort: queryArg.sort,
             page: queryArg.page
           }
         }),
@@ -429,6 +430,7 @@ export type ListHfFilesApiArg = {
 export type SearchHfApiResponse = /** status 200 OK */ HfSearchBody
 export type SearchHfApiArg = {
   q?: string
+  sort?: 'trending' | 'downloads' | 'newest'
   page?: number
 }
 export type ListModelsApiResponse = /** status 200 OK */ StateBody

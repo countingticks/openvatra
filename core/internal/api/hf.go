@@ -9,13 +9,14 @@ import (
 
 // HF is what the hf routes need; *hf.Client in production, a stub in tests.
 type HF interface {
-	Search(ctx context.Context, q string, page int) (hf.SearchPage, error)
+	Search(ctx context.Context, q, sort string, page int) (hf.SearchPage, error)
 	Files(ctx context.Context, owner, name string) (hf.Listing, error)
 	Check(ctx context.Context, repo, revision string, f hf.GroupFile) (string, error)
 }
 
 type HFSearchQuery struct {
 	Q    string `query:"q" doc:"2 to 100 characters after trimming"`
+	Sort string `query:"sort" enum:"trending,downloads,newest" doc:"default trending"`
 	Page int    `query:"page" doc:"0 to 9; default 0"`
 }
 
@@ -35,7 +36,7 @@ func hfRoutes(h HF) []Route {
 	return []Route{
 		JSON(http.MethodGet, "/api/hf/search", UI, "searchHf", "Search Hugging Face for GGUF models",
 			func(ctx context.Context, in HFSearchQuery) (HFSearchBody, error) {
-				p, err := h.Search(ctx, in.Q, in.Page)
+				p, err := h.Search(ctx, in.Q, in.Sort, in.Page)
 				if err != nil {
 					return HFSearchBody{}, err
 				}

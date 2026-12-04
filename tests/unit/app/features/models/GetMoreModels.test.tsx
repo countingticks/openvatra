@@ -648,6 +648,30 @@ describe('Get more models: pages of results', () => {
     expect([last?.searchParams.get('q'), last?.searchParams.get('page')]).toEqual(['llama', '0'])
   })
 
+  it('sorts by trending first, and a new sort asks again from page 0', async () => {
+    const { coreHttp, dialog } = await firstPage()
+    fireEvent.click(next(dialog))
+    await within(dialog).findByText('Results 11–20')
+    const sortBy = within(dialog).getByRole('radiogroup', { name: 'Sort by' })
+    expect(within(sortBy).getByRole('radio', { name: 'Trending' })).toBeChecked()
+
+    fireEvent.click(within(sortBy).getByRole('radio', { name: 'Newest' }))
+    await within(dialog).findByText('Results 1–10')
+
+    const sent = searchRequests(coreHttp).map((url) => [
+      url.searchParams.get('sort'),
+      url.searchParams.get('page')
+    ])
+    expect(sent[0]).toEqual(['trending', '0'])
+    expect(sent.at(-1)).toEqual(['newest', '0'])
+  })
+
+  it('shows no sort before a search', async () => {
+    const { dialog } = await openDialog(catalog(qwen))
+    await within(dialog).findByRole('searchbox', { name: 'Search Hugging Face' })
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Sort by' })).not.toBeInTheDocument()
+  })
+
   it("shows core's wait when Hugging Face is rate limited", async () => {
     const { coreHttp, dialog } = await openDialog(catalog(qwen))
     coreHttp.answer(

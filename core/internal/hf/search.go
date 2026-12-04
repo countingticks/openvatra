@@ -33,6 +33,7 @@ type SearchPage struct {
 }
 
 var ErrBadPage = errors.New("the page must be 0 to 9")
+var ErrBadSort = errors.New("the sort must be trending, downloads or newest")
 
 // hfModel is the part of a Hugging Face model listing core reads.
 type hfModel struct {
@@ -64,15 +65,32 @@ type searchEntry struct {
 	done  bool
 }
 
-// Search returns page (0–9) of the GGUF repos matching q (trimmed, 2–100 characters), 10 a page, in Hugging Face's
-// order. ErrBadQuery is checked before ErrBadPage; neither sends a request. A query's repos so far are cached for
+// Sort orders for Search, and the Hugging Face sort key each one sends. Downloads alone buried new releases: a
+// day-old repo has none, so it sank below every older match.
+const (
+	SortTrending  = "trending"
+	SortDownloads = "downloads"
+	SortNewest    = "newest"
+)
+
+var sortKeys = map[string]string{SortTrending: "trendingScore", SortDownloads: "downloads", SortNewest: "createdAt"}
+
+// Search returns page (0–9) of the GGUF repos matching q (trimmed, 2–100 characters), 10 a page, in the order sort
+// asks for ("" is SortTrending). ErrBadQuery is checked before ErrBadSort and ErrBadPage; none sends a request. A query's repos so far are cached for
 // ten minutes, and a page past them reads on from Hugging Face's next cursor. The log holds counts and times, never q.
-func (c *Client) Search(ctx context.Context, q string, page int) (SearchPage, error) {
+func (c *Client) Search(ctx context.Context, q, sort string, page int) (SearchPage, error) {
 	start := time.Now()
 	q = strings.TrimSpace(q)
 	if n := utf8.RuneCountInString(q); n < 2 || n > 100 {
 		c.log.Warn("hf search failed", "reason", reason(ErrBadQuery), "ms", time.Since(start).Milliseconds())
 		return SearchPage{}, ErrBadQuery
+	}
+	if sort == "" {
+		sort = SortTrending
+	}
+	if _, ok := sortKeys[sort]; !ok {
+		c.log.Warn("hf search failed", "reason", reason(ErrBadSort), "ms", time.Since(start).Milliseconds())
+		return SearchPage{}, ErrBadSort
 	}
 	if page < 0 || page > searchMaxPage {
 		c.log.Warn("hf search failed", "reason", reason(ErrBadPage), "ms", time.Since(start).Milliseconds())
@@ -87,7 +105,7 @@ func (c *Client) Search(ctx context.Context, q string, page int) (SearchPage, er
 	}
 	defer func() { <-c.searchSem }()
 
-	key := "search:" + strings.ToLower(q)
+	key := "search:" + sort + ":" + strings.ToLower(q)
 	e := searchEntry{}
 	if v, ok := c.cache.get(key); ok {
 		e = v.(searchEntry)
@@ -96,7 +114,7 @@ func (c *Client) Search(ctx context.Context, q string, page int) (SearchPage, er
 	requests := 0
 	var err error
 	if len(e.repos) < need && !e.done {
-		e, requests, err = c.extendSearch(ctx, q, e, need)
+		e, requests, err = c.extendSearch(ctx, q, sort, e, need)
 		if requests > 0 {
 			c.cache.put(key, e) // progress stays, also when a later request failed (decision 22)
 		}
@@ -112,7 +130,7 @@ func (c *Client) Search(ctx context.Context, q string, page int) (SearchPage, er
 		answer.Repos = slices.Clone(e.repos[lo:min(lo+searchPageSize, len(e.repos))])
 	}
 	if requests > 0 {
-		c.log.Info("hf search", "results", len(answer.Repos), "page", page, "requests", requests, "ms", ms)
+		c.log.Info("hf search", "sort", sort, "results", len(answer.Repos), "page", page, "requests", requests, "ms", ms)
 	}
 	return answer, nil
 }
@@ -120,7 +138,7 @@ func (c *Client) Search(ctx context.Context, q string, page int) (SearchPage, er
 // extendSearch asks Hugging Face for more of q until e holds need repos, has no next page, or has asked
 // searchMaxAsks times. It works on a copy and returns it with the number of pages read; a page that fails leaves
 // the copy as the pages before it made it.
-func (c *Client) extendSearch(ctx context.Context, q string, e searchEntry, need int) (searchEntry, int, error) {
+func (c *Client) extendSearch(ctx context.Context, q, sort string, e searchEntry, need int) (searchEntry, int, error) {
 	e.repos = slices.Clone(e.repos)
 	e.seen = maps.Clone(e.seen)
 	if e.seen == nil {
@@ -137,7 +155,7 @@ func (c *Client) extendSearch(ctx context.Context, q string, e searchEntry, need
 			u = c.endpoint("/api/models", url.Values{
 				"search":    {q},
 				"filter":    {"gguf"},
-				"sort":      {"downloads"},
+				"sort":      {sortKeys[sort]},
 				"direction": {"-1"},
 				"limit":     {searchLimit},
 				"expand[]":  {"downloads", "likes", "lastModified", "tags", "pipeline_tag", "siblings"},
