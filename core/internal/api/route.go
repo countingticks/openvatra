@@ -233,6 +233,10 @@ func decodeIn(w http.ResponseWriter, r *http.Request, t reflect.Type) (any, erro
 			if err := setParam(v.Field(i), query.Get(name), "query parameter", name); err != nil {
 				return nil, err
 			}
+			// A body's enums are checked below; a query parameter has no body to be part of.
+			if list, ok := sf.Tag.Lookup("enum"); ok && !slices.Contains(strings.Split(list, ","), query.Get(name)) {
+				return nil, invalidRequest("query parameter %q must be one of %s", name, strings.ReplaceAll(list, ",", ", "))
+			}
 		}
 	}
 

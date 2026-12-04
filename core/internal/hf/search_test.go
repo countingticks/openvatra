@@ -62,7 +62,7 @@ func wantIDs(from, to int) []string {
 
 func searchPage(t *testing.T, c *Client, q string, page int) SearchPage {
 	t.Helper()
-	p, err := c.Search(context.Background(), q, page)
+	p, err := c.Search(context.Background(), q, "", page)
 	if err != nil {
 		t.Fatalf("page %d: %v", page, err)
 	}
@@ -248,14 +248,14 @@ func TestSearchBadPageAndQuerySendNothing(t *testing.T) {
 	f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": serveBody("[]")})
 	c := f.client(t, Config{})
 	for _, page := range []int{-1, 10} {
-		if _, err := c.Search(context.Background(), "qwen", page); !errors.Is(err, ErrBadPage) {
+		if _, err := c.Search(context.Background(), "qwen", "", page); !errors.Is(err, ErrBadPage) {
 			t.Errorf("page %d: %v, want ErrBadPage", page, err)
 		}
 	}
-	if _, err := c.Search(context.Background(), "a", 0); !errors.Is(err, ErrBadQuery) {
+	if _, err := c.Search(context.Background(), "a", "", 0); !errors.Is(err, ErrBadQuery) {
 		t.Errorf("q \"a\": %v, want ErrBadQuery", err)
 	}
-	if _, err := c.Search(context.Background(), "a", 10); !errors.Is(err, ErrBadQuery) {
+	if _, err := c.Search(context.Background(), "a", "", 10); !errors.Is(err, ErrBadQuery) {
 		t.Errorf("q \"a\" on page 10: %v, want ErrBadQuery first", err)
 	}
 	if n := len(f.requests()); n != 0 {
@@ -274,7 +274,7 @@ func TestSearchKeepsProgressBeforeAFailure(t *testing.T) {
 		pages(w, r)
 	}})
 	c := f.client(t, Config{})
-	if _, err := c.Search(context.Background(), "qwen", 0); !errors.Is(err, ErrUnreachable) {
+	if _, err := c.Search(context.Background(), "qwen", "", 0); !errors.Is(err, ErrUnreachable) {
 		t.Fatalf("err = %v, want ErrUnreachable", err)
 	}
 	p := searchPage(t, c, "qwen", 0)
@@ -300,9 +300,9 @@ func TestSearchConcurrentCallsSendOneRequest(t *testing.T) {
 		err error
 	}
 	a, b := make(chan result, 1), make(chan result, 1)
-	go func() { p, err := c.Search(context.Background(), "qwen", 0); a <- result{p, err} }()
+	go func() { p, err := c.Search(context.Background(), "qwen", "", 0); a <- result{p, err} }()
 	waitFor(t, func() bool { return len(f.requests()) == 1 })
-	go func() { p, err := c.Search(context.Background(), "Qwen", 0); b <- result{p, err} }()
+	go func() { p, err := c.Search(context.Background(), "Qwen", "", 0); b <- result{p, err} }()
 	close(release)
 	ra, rb := <-a, <-b
 	if ra.err != nil || rb.err != nil || !reflect.DeepEqual(ra.p, rb.p) || len(ra.p.Repos) != 3 {
@@ -318,7 +318,7 @@ func TestSearchRefusesANextPageOnAnotherHost(t *testing.T) {
 		w.Header().Set("Link", `<http://example.com/api/models?cursor=1>; rel="next"`)
 		serveBody("["+strings.Join(hits(1, 5, 1), ",")+"]")(w, r)
 	}})
-	if _, err := f.client(t, Config{}).Search(context.Background(), "qwen", 0); !errors.Is(err, ErrBadAnswer) {
+	if _, err := f.client(t, Config{}).Search(context.Background(), "qwen", "", 0); !errors.Is(err, ErrBadAnswer) {
 		t.Fatalf("err = %v, want ErrBadAnswer", err)
 	}
 }

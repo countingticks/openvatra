@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { HfRepoRow } from './HfRepoRow'
 import { resultRange } from './hfText'
 import { failureReason } from './modelText'
-import { useSearchHfQuery } from '@app/core/generated'
+import { useSearchHfQuery, type SearchHfApiArg } from '@app/core/generated'
 import { useReducedMotion } from '@app/ui/useReducedMotion'
 
 interface HfResultsProps {
   query: string
+  sort: NonNullable<SearchHfApiArg['sort']>
 }
 
 const pagerButton =
@@ -14,12 +15,12 @@ const pagerButton =
 
 /**
  * What Hugging Face found for the settled query, ten repos a page. It only exists once the pause after typing (or
- * Enter) has set a query, and the parent keys it by query so a new one starts on page 0. It reads currentData, so
+ * Enter) has set a query, and the parent keys it by query and sort so a new one starts on page 0. It reads currentData, so
  * the answer to an earlier query or page never shows under the new one.
  */
-export function HfResults({ query }: HfResultsProps): React.JSX.Element {
+export function HfResults({ query, sort }: HfResultsProps): React.JSX.Element {
   const [page, setPage] = useState(0)
-  const { currentData: data, isError, error } = useSearchHfQuery({ q: query, page })
+  const { currentData: data, isError, error } = useSearchHfQuery({ q: query, sort, page })
   const heading = useRef<HTMLHeadingElement>(null)
   // Focus moves to the header only after a page turn, never on the first answer.
   const turned = useRef(false)

@@ -156,7 +156,7 @@ func (f *fakeHF) filesClient(t *testing.T, dir string) *Client {
 
 func TestSearchRecordedAnswer(t *testing.T) {
 	f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": serveFile(t, "search-qwen-coder.json")})
-	answer, err := f.client(t, Config{}).Search(context.Background(), "qwen coder", 0)
+	answer, err := f.client(t, Config{}).Search(context.Background(), "qwen coder", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,12 +192,12 @@ func TestSearchRecordedAnswer(t *testing.T) {
 
 func TestSearchRequestCarriesEveryParameter(t *testing.T) {
 	f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": serveBody("[]")})
-	if _, err := f.client(t, Config{}).Search(context.Background(), "qwen coder", 0); err != nil {
+	if _, err := f.client(t, Config{}).Search(context.Background(), "qwen coder", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	q := f.requests()[0].URL.Query()
 	for key, want := range map[string]string{
-		"search": "qwen coder", "filter": "gguf", "sort": "downloads", "direction": "-1", "limit": "50",
+		"search": "qwen coder", "filter": "gguf", "sort": "trendingScore", "direction": "-1", "limit": "50",
 	} {
 		if got := q.Get(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -205,6 +205,30 @@ func TestSearchRequestCarriesEveryParameter(t *testing.T) {
 	}
 	if got, want := q["expand[]"], []string{"downloads", "likes", "lastModified", "tags", "pipeline_tag", "siblings"}; !slices.Equal(got, want) {
 		t.Errorf("expand[] = %v, want %v", got, want)
+	}
+}
+
+func TestSearchSortPicksHuggingFacesKeyAndItsOwnCache(t *testing.T) {
+	f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": serveBody("[]")})
+	c := f.client(t, Config{})
+	for _, sort := range []string{SortTrending, SortDownloads, SortNewest, SortNewest, ""} {
+		if _, err := c.Search(context.Background(), "qwen", sort, 0); err != nil {
+			t.Fatalf("sort %q: %v", sort, err)
+		}
+	}
+	got := []string{}
+	for _, r := range f.requests() {
+		got = append(got, r.URL.Query().Get("sort"))
+	}
+	// The second "newest" and "" (trending) come from the cache.
+	if want := []string{"trendingScore", "downloads", "createdAt"}; !slices.Equal(got, want) {
+		t.Fatalf("sort keys sent = %v, want %v", got, want)
+	}
+	if _, err := c.Search(context.Background(), "qwen", "likes", 0); !errors.Is(err, ErrBadSort) {
+		t.Fatalf("sort likes: err = %v, want ErrBadSort", err)
+	}
+	if len(f.requests()) != 3 {
+		t.Fatalf("a bad sort sent a request")
 	}
 }
 
@@ -216,7 +240,7 @@ func TestSearchSendsNoIdentityAlsoAfterARedirect(t *testing.T) {
 		},
 		"/moved": serveBody("[]"),
 	})
-	if _, err := f.client(t, Config{}).Search(context.Background(), "qwen", 0); err != nil {
+	if _, err := f.client(t, Config{}).Search(context.Background(), "qwen", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	reqs := f.requests()
@@ -240,7 +264,7 @@ func TestSearchRefusesARedirectToAnotherHost(t *testing.T) {
 			http.Redirect(w, r, other.srv.URL+"/api/models", http.StatusFound)
 		},
 	})
-	_, err := f.client(t, Config{}).Search(context.Background(), "qwen", 0)
+	_, err := f.client(t, Config{}).Search(context.Background(), "qwen", "", 0)
 	if !errors.Is(err, ErrBadAnswer) {
 		t.Fatalf("err = %v, want ErrBadAnswer", err)
 	}
@@ -260,7 +284,7 @@ func TestSearchLeavesOutNonGGUFAndUnsafeIDs(t *testing.T) {
 		{"id":"a b/c","tags":["gguf"],` + oneQuant + `},
 		{"id":"no-owner","tags":["gguf"],` + oneQuant + `}
 	]`)})
-	answer, err := f.client(t, Config{}).Search(context.Background(), "qwen", 0)
+	answer, err := f.client(t, Config{}).Search(context.Background(), "qwen", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +308,7 @@ func TestSearchTags(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": serveBody("[" + tc.model + "]")})
-			answer, err := f.client(t, Config{}).Search(context.Background(), "qwen", 0)
+			answer, err := f.client(t, Config{}).Search(context.Background(), "qwen", "", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -300,14 +324,14 @@ func TestSearchQueryLength(t *testing.T) {
 	f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": serveBody("[]")})
 	c := f.client(t, Config{})
 	for _, q := range []string{"q", strings.Repeat("q", 101), "   "} {
-		if _, err := c.Search(context.Background(), q, 0); !errors.Is(err, ErrBadQuery) {
+		if _, err := c.Search(context.Background(), q, "", 0); !errors.Is(err, ErrBadQuery) {
 			t.Errorf("Search(%d chars) = %v, want ErrBadQuery", len(q), err)
 		}
 	}
 	if n := len(f.requests()); n != 0 {
 		t.Fatalf("a bad query sent %d requests", n)
 	}
-	if _, err := c.Search(context.Background(), "  qw  ", 0); err != nil {
+	if _, err := c.Search(context.Background(), "  qw  ", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.requests()[0].URL.Query().Get("search"); got != "qw" {
@@ -324,7 +348,7 @@ func TestSearchUnreachable(t *testing.T) {
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": h})
-			_, err := f.client(t, Config{Timeout: 50 * time.Millisecond}).Search(context.Background(), "qwen", 0)
+			_, err := f.client(t, Config{Timeout: 50 * time.Millisecond}).Search(context.Background(), "qwen", "", 0)
 			if !errors.Is(err, ErrUnreachable) {
 				t.Fatalf("err = %v, want ErrUnreachable", err)
 			}
@@ -341,7 +365,7 @@ func TestSearchBadAnswer(t *testing.T) {
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeHF(t, map[string]http.HandlerFunc{"/api/models": h})
-			_, err := f.client(t, Config{}).Search(context.Background(), "qwen", 0)
+			_, err := f.client(t, Config{}).Search(context.Background(), "qwen", "", 0)
 			if !errors.Is(err, ErrBadAnswer) {
 				t.Fatalf("err = %v, want ErrBadAnswer", err)
 			}

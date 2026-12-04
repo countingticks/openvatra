@@ -126,6 +126,9 @@ func inputs(in reflect.Type, r *Reflector) ([]obj, *Schema) {
 		if doc := sf.Tag.Get("doc"); doc != "" {
 			s.Description = doc
 		}
+		if enum, ok := sf.Tag.Lookup("enum"); ok {
+			s.Enum = strings.Split(enum, ",")
+		}
 		p := obj{"name": name, "in": loc, "required": loc == "path", "schema": s}
 		if loc == "query" && sf.Type.Kind() == reflect.Slice {
 			p["style"], p["explode"] = "form", false

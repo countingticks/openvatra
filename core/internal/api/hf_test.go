@@ -19,6 +19,7 @@ type stubHF struct {
 	listing     hf.Listing
 	err         error
 	q           string
+	sort        string
 	page        int
 	owner, name string
 	checkText   string
@@ -31,8 +32,8 @@ func (s *stubHF) Check(_ context.Context, _, _ string, f hf.GroupFile) (string, 
 	return s.checkText, s.checkErr
 }
 
-func (s *stubHF) Search(_ context.Context, q string, page int) (hf.SearchPage, error) {
-	s.q, s.page = q, page
+func (s *stubHF) Search(_ context.Context, q, sort string, page int) (hf.SearchPage, error) {
+	s.q, s.sort, s.page = q, sort, page
 	return hf.SearchPage{Repos: s.repos, Page: page, HasMore: s.hasMore}, s.err
 }
 
@@ -72,6 +73,14 @@ func TestHFSearchPassesTheQueryThrough(t *testing.T) {
 	rec = getHF(t, &stubHF{}, "/api/hf/search?q=nothing")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"repos":[],"page":0,"hasMore":false}` {
 		t.Fatalf("empty result: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	stub = &stubHF{}
+	if rec = getHF(t, stub, "/api/hf/search?q=qwen&sort=newest"); rec.Code != http.StatusOK || stub.sort != "newest" {
+		t.Fatalf("sort=newest: status = %d, sort = %q, body = %s", rec.Code, stub.sort, rec.Body.String())
+	}
+	if rec = getHF(t, &stubHF{}, "/api/hf/search?q=qwen&sort=likes"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("sort=likes: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
 	rec = getHF(t, &stubHF{}, "/api/hf/search?q=qwen&page=x")

@@ -15,7 +15,7 @@ var limitStart = time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
 
 // searchOnce runs one search for q.
 func searchOnce(c *Client, q string) error {
-	_, err := c.Search(context.Background(), q, 0)
+	_, err := c.Search(context.Background(), q, "", 0)
 	return err
 }
 
@@ -249,7 +249,7 @@ func TestRateLimitCancelledWaitSendsNothing(t *testing.T) {
 	searchN(t, c, "q", 5)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Search(ctx, "sixth", 0); !errors.Is(err, context.Canceled) {
+	if _, err := c.Search(ctx, "sixth", "", 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 	if n := len(f.requests()); n != 5 {
