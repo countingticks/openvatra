@@ -89,12 +89,19 @@ func isShapeKey(key string) bool {
 	return key == "general.alignment"
 }
 
-// tensorRef is what the tensor table is kept for: where a tensor starts, whether it holds expert weights and the
-// layer it belongs to (the N of "blk.N.", -1 for any other name).
+// tensorRef is what the tensor table is kept for: where a tensor starts, whether it holds expert weights or an input
+// table, and the layer it belongs to (the N of "blk.N.", -1 for any other name).
 type tensorRef struct {
 	offset uint64
 	expert bool
+	input  bool
 	block  int
+}
+
+// inputTensors are the lookup tables llama.cpp's input layer reads a few rows of per token. It always keeps that
+// layer on the CPU, whatever the offload: Qwen4's 11.5 GB per_layer_token_embd stays in RAM.
+var inputTensors = map[string]bool{
+	"token_embd.weight": true, "per_layer_token_embd.weight": true, "position_embd.weight": true, "token_types.weight": true,
 }
 
 var blockName = regexp.MustCompile(`^blk\.(\d+)\.`)
@@ -342,7 +349,7 @@ func (g *ggufReader) readTable(count uint64, h *header) error {
 		if err != nil {
 			return err
 		}
-		refs = append(refs, tensorRef{off, strings.Contains(name, "_exps"), blockOf(name)})
+		refs = append(refs, tensorRef{off, strings.Contains(name, "_exps"), inputTensors[name], blockOf(name)})
 	}
 	h.tensors = refs
 	align := h.ints["general.alignment"]
@@ -455,31 +462,33 @@ func parseHeader(r io.Reader, requireArch bool) (header, error) {
 	return h, nil
 }
 
-// expertBytes sums the sizes of the expert tensors in a file of fileSize bytes. Each tensor runs to the next one's
+// tensorBytes sums the sizes of the expert tensors and of the input tables in a file of fileSize bytes. Each tensor runs to the next one's
 // offset, the last to the end of the file. false when the table failed or a size comes out negative.
-func (h header) expertBytes(fileSize int64) (int64, bool) {
+func (h header) tensorBytes(fileSize int64) (experts, inputs int64, ok bool) {
 	if !h.tableOK {
-		return 0, false
+		return 0, 0, false
 	}
 	t := append([]tensorRef(nil), h.tensors...)
 	sort.Slice(t, func(i, j int) bool { return t[i].offset < t[j].offset })
-	var sum int64
 	for i, x := range t {
 		next := fileSize - h.dataStart
 		if i+1 < len(t) {
 			if t[i+1].offset > math.MaxInt64 {
-				return 0, false
+				return 0, 0, false
 			}
 			next = int64(t[i+1].offset)
 		}
 		if x.offset > math.MaxInt64 || next < int64(x.offset) {
-			return 0, false
+			return 0, 0, false
 		}
-		if x.expert {
-			sum += next - int64(x.offset)
+		switch size := next - int64(x.offset); {
+		case x.expert:
+			experts += size
+		case x.input:
+			inputs += size
 		}
 	}
-	return sum, true
+	return experts, inputs, true
 }
 
 // shape is what the keys and the tensor table say about a file of fileSize bytes; FileBytes and ProjectorBytes are
@@ -515,7 +524,10 @@ func (h header) shape(fileSize int64) engine.Shape {
 		s.ValueLen = fallback
 	}
 	experts, _ := get(".expert_count")
-	bytes, tableOK := h.expertBytes(fileSize)
+	bytes, inputs, tableOK := h.tensorBytes(fileSize)
+	if tableOK {
+		s.InputBytes = inputs
+	}
 	switch {
 	case !tableOK:
 		s.Layers = 0
@@ -599,6 +611,7 @@ type fileInfo struct {
 	// rawExperts is the size of the expert tensors whatever expert_count says: the later parts of a split model
 	// carry no keys. tableOK says the tensor table read.
 	rawExperts int64
+	rawInputs  int64 // the input tables' size; a later part may hold them all (Qwen4's per_layer_token_embd)
 	tableOK    bool
 	moe        bool // expert_count > 0
 	name       string
@@ -620,10 +633,10 @@ func classify(path string, size int64, requireArch bool) fileInfo {
 	if err != nil {
 		return fileInfo{kind: KindUnreadable, msg: err.Error()}
 	}
-	raw, ok := h.expertBytes(size)
+	raw, inputs, ok := h.tensorBytes(size)
 	blockCount, nextn := h.layerCounts()
 	return fileInfo{
-		kind: h.kind(), shape: h.shape(size), rawExperts: raw, tableOK: ok, moe: h.ints[h.architecture+".expert_count"] > 0,
+		kind: h.kind(), shape: h.shape(size), rawExperts: raw, rawInputs: inputs, tableOK: ok, moe: h.ints[h.architecture+".expert_count"] > 0,
 		name: h.name, blocks: h.blocks(), blockCount: blockCount, nextn: nextn,
 		thinking: h.thinking,
 	}

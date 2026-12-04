@@ -44,6 +44,7 @@ type Placement struct {
 
 type Shape struct {
 	FileBytes, ProjectorBytes, ExpertBytes int64
+	InputBytes                             int64 // the input layer's tables, which llama.cpp keeps in RAM
 	Layers, KVHeads, KeyLen, ValueLen      int
 	MaxContext                             int
 	AttentionLayers                        int // layers that keep a KV cache; 0 = all of Layers

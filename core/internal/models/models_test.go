@@ -257,10 +257,12 @@ func TestDiscoverSplitMoE(t *testing.T) {
 		name        string
 		skipPart2   bool
 		wantExperts int64
+		wantInputs  int64
 		wantLayers  int
 	}{
-		{"all parts present", false, 100 + 200 + 300, 3},
-		{"part 2 missing", true, 0, 0},
+		// Part 3 ends with an input table, as Qwen4's last part is its per_layer_token_embd.
+		{"all parts present", false, 100 + 200 + 100, 200, 3},
+		{"part 2 missing", true, 0, 0, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -274,7 +276,9 @@ func TestDiscoverSplitMoE(t *testing.T) {
 			if !tt.skipPart2 {
 				put("big-00002-of-00003.gguf", part(2, exps("blk.1.ffn_up_exps.weight"), 200))
 			}
-			put("big-00003-of-00003.gguf", part(3, exps("blk.2.ffn_up_exps.weight"), 300))
+			put("big-00003-of-00003.gguf", part(3, []tensor{
+				{"blk.2.ffn_up_exps.weight", []uint64{1}, 0}, {"per_layer_token_embd.weight", []uint64{1}, 100},
+			}, 300))
 
 			got, err := Discover(root)
 			if err != nil {
@@ -283,8 +287,8 @@ func TestDiscoverSplitMoE(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("got %d models, want 1", len(got))
 			}
-			if s := got[0].Shape; s.ExpertBytes != tt.wantExperts || s.Layers != tt.wantLayers {
-				t.Fatalf("shape = %+v, want ExpertBytes %d and Layers %d", s, tt.wantExperts, tt.wantLayers)
+			if s := got[0].Shape; s.ExpertBytes != tt.wantExperts || s.InputBytes != tt.wantInputs || s.Layers != tt.wantLayers {
+				t.Fatalf("shape = %+v, want ExpertBytes %d, InputBytes %d and Layers %d", s, tt.wantExperts, tt.wantInputs, tt.wantLayers)
 			}
 		})
 	}
