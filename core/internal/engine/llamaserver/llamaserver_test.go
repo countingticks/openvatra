@@ -157,6 +157,9 @@ func TestNeeds(t *testing.T) {
 	}
 	moe := dense
 	moe.ExpertBytes = 3000 * mib
+	// 400 MiB of input tables, which llama.cpp keeps in RAM in every placement
+	inputs, moeInputs := dense, moe
+	inputs.InputBytes, moeInputs.InputBytes = 400*mib, 400*mib
 	// q8_0 keys and values: 8192 × 32 × 4 × (128 × 34 + 128 × 34) / 32 bytes
 	const kv = 8192 * 32 * 4 * (128*34 + 128*34) / 32
 	const fixed = 100*mib + kv + computeAllowance
@@ -181,6 +184,14 @@ func TestNeeds(t *testing.T) {
 		{"layers 0 puts the weights in RAM", spec(dense, engine.Placement{Kind: engine.PlaceLayers}),
 			engine.Resources{VRAMBytes: fixed, RAMBytes: 4000 * mib, Known: true, Source: "estimate"}},
 		{"cpu", spec(dense, engine.Placement{Kind: engine.PlaceCPU}),
+			engine.Resources{RAMBytes: 4000*mib + fixed, Known: true, Source: "estimate"}},
+		{"gpu keeps the input tables in RAM", spec(inputs, engine.Placement{}),
+			engine.Resources{VRAMBytes: 3600*mib + fixed, RAMBytes: 400 * mib, Known: true, Source: "estimate"}},
+		{"experts with input tables", spec(moeInputs, engine.Placement{Kind: engine.PlaceExperts}),
+			engine.Resources{VRAMBytes: 600*mib + fixed, RAMBytes: 3400 * mib, Known: true, Source: "estimate"}},
+		{"layers split what the input tables leave", spec(inputs, engine.Placement{Kind: engine.PlaceLayers, Layers: 8}),
+			engine.Resources{VRAMBytes: 900*mib + fixed, RAMBytes: 3100 * mib, Known: true, Source: "estimate"}},
+		{"cpu with input tables", spec(inputs, engine.Placement{Kind: engine.PlaceCPU}),
 			engine.Resources{RAMBytes: 4000*mib + fixed, Known: true, Source: "estimate"}},
 		{"embedding", engine.Spec{Shape: dense, Context: 8192, Embedding: true}, engine.Resources{}},
 		{"zero context", engine.Spec{Shape: dense}, engine.Resources{}},

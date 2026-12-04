@@ -237,7 +237,8 @@ func commonPrefixLen(a, b string) int {
 	return n
 }
 
-// withParts completes the shape of a split model from its other parts: the expert tensors of every part count, and a
+// withParts completes the shape of a split model from its other parts: the expert tensors and input tables of every
+// part count, and a
 // part that is missing or whose tensor table doesn't read leaves the shape unknown. The keys are the first part's.
 // blocks is the union of every part's layers, nil when the shape is unknown.
 func withParts(m Model, n int, first fileInfo) (engine.Shape, []int) {
@@ -257,10 +258,11 @@ func withParts(m Model, n int, first fileInfo) (engine.Shape, []int) {
 		if first.moe {
 			s.ExpertBytes += part.rawExperts
 		}
+		s.InputBytes += part.rawInputs
 		blocks = append(blocks, part.blocks...)
 	}
 	if !ok {
-		s.Layers, s.ExpertBytes = 0, 0
+		s.Layers, s.ExpertBytes, s.InputBytes = 0, 0, 0
 		return s, nil
 	}
 	return s, blocks
