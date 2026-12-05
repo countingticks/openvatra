@@ -14,15 +14,31 @@ type BundledEngine struct {
 
 // EnginesBody is the JSON of GET /api/engines.
 type EnginesBody struct {
-	Bundled BundledEngine `json:"bundled"`
-	Cuda    string        `json:"cuda" enum:"none,ready,stale" doc:"ready: installed for the pinned tag; stale: only an older one"`
+	Bundled   BundledEngine `json:"bundled"`
+	Cuda      string        `json:"cuda" enum:"none,ready,stale,updating" doc:"ready: installed for the pinned tag; stale: only an older one; updating: an older one runs while the pinned one downloads"`
+	CudaBytes int64         `json:"cudaBytes" doc:"size of the CUDA download (both zips); 0 when there is no CUDA pin"`
+	InUse     string        `json:"inUse" enum:"bundled,cuda,custom" doc:"the build the next load starts"`
+	InUseTag  *string       `json:"inUseTag" doc:"its llama.cpp tag; null for a custom build or when unknown"`
+	Fallback  *string       `json:"fallback" doc:"why the bundled build runs instead of an older CUDA one; null when it doesn't"`
+}
+
+// EnginesState is what Engines needs besides the disk.
+type EnginesState struct {
+	LlamaDir, EnginesDir, PinnedTag string
+	CudaBytes                       int64
+	Kind                            string // the resolved llamaserver.Build.Kind ("" counts as "bundled")
+	Tag                             string // the resolved build's tag ("" for bundled/custom)
+	Older                           bool   // the resolved build is an older CUDA build
+	Downloads                       []DownloadItem
+	Fallback                        string // the sentence to show; "" = no fallback
 }
 
 // CUDA engine states.
 const (
-	cudaNone  = "none"
-	cudaReady = "ready"
-	cudaStale = "stale"
+	cudaNone     = "none"
+	cudaReady    = "ready"
+	cudaStale    = "stale"
+	cudaUpdating = "updating"
 )
 
 // PinnedTag is llama.json's "tag"; "" when the file or field is unreadable. The bundled build and the CUDA download
@@ -42,8 +58,43 @@ func PinnedTag(manifestPath string) string {
 }
 
 // Engines reads the disk on every call: a CUDA download can finish and an app update can move the pinned tag.
-func Engines(llamaDir, enginesDir, pinnedTag string) EnginesBody {
-	return EnginesBody{Bundled: BundledEngine{Tag: bundledTag(llamaDir)}, Cuda: cudaStatus(enginesDir, pinnedTag)}
+func Engines(s EnginesState) EnginesBody {
+	bundled := bundledTag(s.LlamaDir)
+	body := EnginesBody{Bundled: BundledEngine{Tag: bundled}, Cuda: cudaStatus(s.EnginesDir, s.PinnedTag),
+		CudaBytes: s.CudaBytes}
+	if body.Cuda == cudaStale && s.Older && engineDownloading(s.Downloads) {
+		body.Cuda = cudaUpdating
+	}
+	switch s.Kind {
+	case "custom":
+		body.InUse = "custom"
+	case "cuda":
+		body.InUse = "cuda"
+		if s.Tag != "" {
+			tag := s.Tag
+			body.InUseTag = &tag
+		}
+	default:
+		body.InUse, body.InUseTag = "bundled", bundled
+	}
+	if s.Fallback != "" {
+		fb := s.Fallback
+		body.Fallback = &fb
+	}
+	return body
+}
+
+// engineDownloading reports whether the CUDA download is in the queue and not failed.
+func engineDownloading(items []DownloadItem) bool {
+	for _, it := range items {
+		if it.ID == EngineID {
+			switch it.State {
+			case Queued, Downloading, Verifying, Paused:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // bundledTag is the release tag the fetch script wrote beside the exe, or nil.

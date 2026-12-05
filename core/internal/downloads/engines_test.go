@@ -33,7 +33,7 @@ func TestEnginesBundledTag(t *testing.T) {
 			if tt.tag != nil {
 				writeFile(t, filepath.Join(dir, ".tag"), *tt.tag)
 			}
-			got := Engines(dir, "", "").Bundled.Tag
+			got := Engines(EnginesState{LlamaDir: dir}).Bundled.Tag
 			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
 				t.Errorf("tag = %v, want %v", deref(got), deref(tt.want))
 			}
@@ -67,10 +67,72 @@ func TestEnginesCuda(t *testing.T) {
 			for _, f := range tt.files {
 				writeFile(t, filepath.Join(engines, f), "x")
 			}
-			if got := Engines(dir, engines, tt.pinned).Cuda; got != tt.want {
+			if got := Engines(EnginesState{LlamaDir: dir, EnginesDir: engines, PinnedTag: tt.pinned}).Cuda; got != tt.want {
 				t.Errorf("cuda = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestEnginesUpdating(t *testing.T) {
+	engines := t.TempDir()
+	writeFile(t, filepath.Join(engines, "b1-cuda", "llama-server.exe"), "x")
+	tests := []struct {
+		name  string
+		state State
+		older bool
+		want  string
+	}{
+		{"older in use, downloading", Downloading, true, cudaUpdating},
+		{"older in use, queued", Queued, true, cudaUpdating},
+		{"older in use, paused", Paused, true, cudaUpdating},
+		{"older in use, failed", Failed, true, cudaStale},
+		{"bundled chosen, downloading", Downloading, false, cudaStale},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Engines(EnginesState{EnginesDir: engines, PinnedTag: "b2", Older: tt.older, Kind: "cuda", Tag: "b1",
+				Downloads: []DownloadItem{{ID: EngineID, State: tt.state}}}).Cuda
+			if got != tt.want {
+				t.Errorf("cuda = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEnginesInUse(t *testing.T) {
+	llamaDir := t.TempDir()
+	writeFile(t, filepath.Join(llamaDir, ".tag"), "b12078\n")
+	tests := []struct {
+		name    string
+		kind    string
+		tag     string
+		wantUse string
+		wantTag *string
+	}{
+		{"cuda", "cuda", "b1", "cuda", ptr("b1")},
+		{"bundled", "bundled", "", "bundled", ptr("b12078")},
+		{"unknown counts as bundled", "", "", "bundled", ptr("b12078")},
+		{"custom", "custom", "", "custom", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Engines(EnginesState{LlamaDir: llamaDir, Kind: tt.kind, Tag: tt.tag})
+			if got.InUse != tt.wantUse || deref(got.InUseTag) != deref(tt.wantTag) {
+				t.Errorf("inUse = %q / %s, want %q / %s", got.InUse, deref(got.InUseTag), tt.wantUse, deref(tt.wantTag))
+			}
+		})
+	}
+
+	if got := Engines(EnginesState{LlamaDir: llamaDir}).Fallback; got != nil {
+		t.Errorf("fallback = %q with none set, want null", *got)
+	}
+	const reason = "The older build didn't start."
+	if got := Engines(EnginesState{LlamaDir: llamaDir, Fallback: reason}).Fallback; deref(got) != reason {
+		t.Errorf("fallback = %s, want %q", deref(got), reason)
+	}
+	if got := Engines(EnginesState{CudaBytes: 730 << 20}).CudaBytes; got != 730<<20 {
+		t.Errorf("cudaBytes = %d, want it echoed", got)
 	}
 }
 

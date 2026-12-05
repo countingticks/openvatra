@@ -400,7 +400,23 @@ func run(args []string, stdout, stderr io.Writer) error {
 		List: listModels, Trash: trash.Move, Logger: logger,
 	})
 	pinned := downloads.PinnedTag(*llamaManifest)
-	engines := func() downloads.EnginesBody { return downloads.Engines(*llamaDir, *enginesDir, pinned) }
+	var cudaBytes int64
+	if cuda != nil {
+		for _, f := range cuda.Files {
+			cudaBytes += f.SizeBytes
+		}
+	}
+	engines := func() downloads.EnginesBody {
+		fallback := ""
+		if llama.Fallback() != nil {
+			fallback = llamaserver.FallbackReason
+		}
+		b := enginePath() // one resolve per call, so the fields agree with each other
+		return downloads.Engines(downloads.EnginesState{
+			LlamaDir: *llamaDir, EnginesDir: *enginesDir, PinnedTag: pinned, CudaBytes: cudaBytes,
+			Kind: b.Kind, Tag: b.Tag, Older: b.Older, Downloads: dl.Items(), Fallback: fallback,
+		})
+	}
 	// The list and the models event show the choice each model loads with, for the config and hardware of the moment.
 	choose := func(m models.Model) *fit.Choice {
 		c := resolve()
