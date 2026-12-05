@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { coreApi } from '@app/core/coreApi'
 import { Shell } from '@app/shell/Shell'
 import { coreWrites } from '../../../fakeCoreHttp'
-import { exampleConnection, renderWithStore } from '../../../renderWithStore'
+import { exampleConnection, exampleHardware, renderWithStore } from '../../../renderWithStore'
 import type { ModelInfo } from '@app/core/types'
 import type { DownloadItem } from '@app/core/types'
 import type { CatalogEntry, CatalogView } from '@app/features/models/catalogView'
@@ -32,6 +32,16 @@ const item = (patch: Partial<DownloadItem> = {}): DownloadItem => ({
   state: 'downloading',
   bytes: 4.1 * GB,
   total: 5 * GB,
+  speed: 0.5 * GB,
+  ...patch
+})
+
+const engineItem = (patch: Partial<DownloadItem> = {}): DownloadItem => ({
+  id: 'engine-cuda',
+  name: 'cuda.zip',
+  state: 'downloading',
+  bytes: 0.3 * GB,
+  total: 0.7 * GB,
   speed: 0.5 * GB,
   ...patch
 })
@@ -200,6 +210,161 @@ describe('welcome card', () => {
     // Then the page settles on Chat, the welcome card gone.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'New chat' })).toBeInTheDocument())
     expect(screen.queryByRole('heading', { name: "Let's get you a model" })).not.toBeInTheDocument()
+  })
+})
+
+describe('welcome card with the faster engine', () => {
+  const cudaBytes = 767_031_811
+  const posts = (http: Parameters<typeof coreWrites>[0]): unknown[] =>
+    coreWrites(http)
+      .filter((write) => write.method === 'POST' && write.path === '/api/downloads')
+      .map((write) => write.body)
+  const amd = {
+    ...exampleHardware,
+    gpu: { ...exampleHardware.gpu!, name: 'AMD Radeon RX 7800 XT', vendor: 'amd' }
+  }
+
+  it('offers the engine with the first model on an NVIDIA card, engine first', async () => {
+    const { coreHttp } = renderWithStore(
+      <Shell />,
+      {},
+      { coreState: ready, setup: { catalog }, engines: { cudaBytes } }
+    )
+
+    expect(
+      await screen.findByText('Includes the faster engine for your NVIDIA card (731 MB)')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+
+    await waitFor(() => expect(posts(coreHttp)).toHaveLength(2))
+    expect(posts(coreHttp)).toEqual([{ engine: 'cuda' }, { catalogId: 'qwen3-8b' }])
+  })
+
+  it('leaves the engine out on an AMD card', async () => {
+    const { coreHttp } = renderWithStore(
+      <Shell />,
+      {},
+      { coreState: ready, setup: { catalog, hardware: amd }, engines: { cudaBytes } }
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+
+    await waitFor(() => expect(posts(coreHttp)).toEqual([{ catalogId: 'qwen3-8b' }]))
+    expect(screen.queryByText(/Includes the faster engine/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['CUDA is stale', { engines: { cudaBytes, cuda: 'stale' as const } }],
+    ['the build is bundled', { engines: { cudaBytes }, engineSettings: { build: 'bundled' as const } }],
+    ['there is no CUDA pin', { engines: { cudaBytes: 0 } }]
+  ])('leaves the engine out when %s', async (_name, options) => {
+    const { coreHttp } = renderWithStore(<Shell />, {}, { coreState: ready, setup: { catalog }, ...options })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+
+    await waitFor(() => expect(posts(coreHttp)).toEqual([{ catalogId: 'qwen3-8b' }]))
+    expect(screen.queryByText(/Includes the faster engine/)).not.toBeInTheDocument()
+  })
+
+  it('still downloads the model when the engine is refused, without an alert', async () => {
+    const { coreHttp } = renderWithStore(
+      <Shell />,
+      {},
+      { coreState: ready, setup: { catalog }, engines: { cudaBytes } }
+    )
+    coreHttp.respond('POST', '/api/downloads', (request) =>
+      (request.body as { engine?: string }).engine
+        ? { status: 409, body: { error: 'busy', message: 'already downloading' } }
+        : { status: 202, body: {} }
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+
+    await waitFor(() => expect(posts(coreHttp)).toEqual([{ engine: 'cuda' }, { catalogId: 'qwen3-8b' }]))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('adds the downloading engine to the one progress', async () => {
+    renderWithStore(
+      <Shell />,
+      {},
+      {
+        coreState: ready,
+        setup: { catalog, downloads: [item({ state: 'queued', bytes: 0 }), engineItem()] },
+        engines: { cudaBytes }
+      }
+    )
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('0.3 of 5.7 GB · '))
+    expect(screen.getByRole('progressbar', { name: 'Download progress' })).toHaveValue(5)
+  })
+
+  it('counts a finished engine in full', async () => {
+    renderWithStore(
+      <Shell />,
+      {},
+      {
+        coreState: ready,
+        setup: {
+          catalog,
+          downloads: [item({ bytes: 2 * GB }), engineItem({ state: 'done', bytes: 0.7 * GB })]
+        }
+      }
+    )
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2.7 of 5.7 GB'))
+  })
+
+  it('leaves a failed engine out', async () => {
+    renderWithStore(
+      <Shell />,
+      {},
+      {
+        coreState: ready,
+        setup: {
+          catalog,
+          downloads: [item({ bytes: 1 * GB }), engineItem({ state: 'error', error: 'dropped' })]
+        }
+      }
+    )
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1.0 of 5.0 GB'))
+  })
+
+  it('cancels both downloads', async () => {
+    const { coreHttp } = renderWithStore(
+      <Shell />,
+      {},
+      { coreState: ready, setup: { catalog, downloads: [item(), engineItem()] } }
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(coreWrites(coreHttp)).toHaveLength(2))
+    expect(
+      coreWrites(coreHttp)
+        .map((write) => `${write.method} ${write.path}`)
+        .sort()
+    ).toEqual(['DELETE /api/downloads/engine-cuda', 'DELETE /api/downloads/qwen3-8b'])
+  })
+
+  it('resumes both downloads', async () => {
+    const { coreHttp, setup } = renderWithStore(
+      <Shell />,
+      {},
+      { coreState: ready, setup: { catalog, downloads: [item(), engineItem()] } }
+    )
+    await screen.findByRole('button', { name: 'Cancel' })
+    setup.emitDownloads([item({ state: 'paused' }), engineItem({ state: 'paused' })])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume', hidden: true }))
+
+    await waitFor(() => expect(coreWrites(coreHttp)).toHaveLength(2))
+    expect(
+      coreWrites(coreHttp)
+        .map((write) => write.path)
+        .sort()
+    ).toEqual(['/api/downloads/engine-cuda/resume', '/api/downloads/qwen3-8b/resume'])
   })
 })
 

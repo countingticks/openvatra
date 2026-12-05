@@ -32,7 +32,7 @@ export function GpuCard(): React.JSX.Element | null {
   const { fresh } = useFreshHardware()
   const { hardware } = useSetup()
   const models = useModels()
-  const { status, custom, item, progress } = useCudaEngine()
+  const { status, custom, item, progress, fallback } = useCudaEngine()
   const { value: engine, update } = useEngineSettings()
   const [startDownload] = useStartDownloadMutation()
   const [cancelDownload] = useCancelDownloadMutation()
@@ -56,7 +56,9 @@ export function GpuCard(): React.JSX.Element | null {
   const failed = item?.state === 'error'
   const build = engine.build
   const value: Engine =
-    (build === 'auto' || build === 'cuda') && (status === 'ready' || running) ? 'faster' : 'compatible'
+    (build === 'auto' || build === 'cuda') && (status === 'ready' || status === 'updating' || running)
+      ? 'faster'
+      : 'compatible'
   const nvidia = gpu.vendor === 'nvidia'
   const memory = gpuMemory(gpu, models)
   const percent = (bytes: number): string =>
@@ -85,7 +87,9 @@ export function GpuCard(): React.JSX.Element | null {
   let note: React.ReactNode
   if (custom) note = <span className="min-w-0 truncate">Your own llama-server.exe</span>
   else if (!nvidia) note = <span className="min-w-0 truncate">Vulkan</span>
-  else if (running && item) {
+  else if (status === 'updating' && !failed) {
+    note = <span className="min-w-0 truncate">Faster (updating…) · {progress ?? 0}%</span>
+  } else if (running && item) {
     note = (
       <>
         <span className="min-w-0 truncate">Downloading the faster engine · {progress}%</span>
@@ -171,6 +175,7 @@ export function GpuCard(): React.JSX.Element | null {
           ))}
           <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">{note}</span>
         </div>
+        {fallback && nvidia && !custom && <p className="text-[12.5px] text-warning">{fallback}</p>}
       </div>
       {problem && (
         <p role="alert" className="pt-2 text-destructive">

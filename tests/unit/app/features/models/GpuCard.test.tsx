@@ -35,7 +35,8 @@ const download = (state: DownloadItem['state'], extra: Partial<DownloadItem> = {
 })
 
 interface Setup {
-  cuda?: 'none' | 'ready' | 'stale'
+  cuda?: 'none' | 'ready' | 'stale' | 'updating'
+  fallback?: string | null
   engineSettings?: Partial<LlamaServerSettings>
   hardware?: HardwareReport
   downloads?: DownloadItem[]
@@ -43,7 +44,7 @@ interface Setup {
 }
 
 /** Renders the app with Settings open on Models; every POST of the hardware refresh is answered. */
-function show({ cuda, engineSettings, hardware, downloads, models }: Setup = {}): ReturnType<
+function show({ cuda, fallback, engineSettings, hardware, downloads, models }: Setup = {}): ReturnType<
   typeof renderWithStore
 > {
   const rendered = renderWithStore(
@@ -51,7 +52,7 @@ function show({ cuda, engineSettings, hardware, downloads, models }: Setup = {})
     {},
     {
       coreState: ready,
-      engines: { cuda: cuda ?? 'none' },
+      engines: { cuda: cuda ?? 'none', fallback },
       engineSettings,
       models: models ?? [],
       setup: { hardware, downloads }
@@ -163,6 +164,80 @@ describe('GpuCard', () => {
     fireEvent.click(within(group).getByRole('button', { name: 'Cancel' }))
 
     await waitFor(() => expect(writes(coreHttp, 'DELETE', '/api/downloads/engine-cuda')).toBe(1))
+  })
+
+  it('shows the automatic update’s progress, with Faster checked and no Cancel', async () => {
+    show({
+      cuda: 'updating',
+      engineSettings: { build: 'auto' },
+      downloads: [download('downloading', { bytes: 40 })]
+    })
+    const group = await card()
+
+    expect(await within(group).findByText('Faster (updating…) · 40%')).toBeInTheDocument()
+    expect(radio('Faster')).toBeChecked()
+    expect(within(group).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+  })
+
+  it('keeps Faster checked while a paused update waits', async () => {
+    show({
+      cuda: 'updating',
+      engineSettings: { build: 'auto' },
+      downloads: [download('paused', { bytes: 40 })]
+    })
+
+    // A paused download opens the "Finish downloading?" prompt, which hides Settings from the role queries.
+    const faster = await screen.findByRole('radio', { name: 'Faster', hidden: true })
+
+    expect(faster).toBeChecked()
+  })
+
+  it('shows a failed update’s error instead of the updating note', async () => {
+    show({
+      cuda: 'updating',
+      engineSettings: { build: 'auto' },
+      downloads: [download('error', { bytes: 10, error: 'The connection dropped.' })]
+    })
+    const group = await card()
+
+    expect(await within(group).findByRole('alert')).toHaveTextContent('The connection dropped.')
+    expect(within(group).queryByText(/updating/)).not.toBeInTheDocument()
+  })
+
+  it('picking Compatible while updating writes build bundled and cancels the download', async () => {
+    const { coreHttp } = show({
+      cuda: 'updating',
+      engineSettings: { build: 'auto' },
+      downloads: [download('downloading', { bytes: 5 })]
+    })
+    await card()
+    await waitFor(() => expect(radio('Faster')).toBeChecked())
+
+    fireEvent.click(radio('Compatible'))
+
+    await waitFor(() => expect(builds(coreHttp)).toEqual(['bundled']))
+    await waitFor(() => expect(writes(coreHttp, 'DELETE', '/api/downloads/engine-cuda')).toBe(1))
+  })
+
+  describe('the fallback sentence', () => {
+    const sentence =
+      'The previous fast engine didn’t start, so the compatible one is used until the update finishes.'
+
+    it('is shown below the legend while the update runs', async () => {
+      show({ cuda: 'updating', fallback: sentence, engineSettings: { build: 'auto' } })
+      const group = await card()
+
+      expect(await within(group).findByText(sentence)).toBeVisible()
+    })
+
+    it('is left out on an AMD card', async () => {
+      const gpu = { ...exampleHardware.gpu!, name: 'AMD Radeon RX 7800 XT', vendor: 'amd' }
+      show({ cuda: 'updating', fallback: sentence, hardware: { ...exampleHardware, gpu } })
+      const group = await card()
+
+      expect(within(group).getByText('Vulkan')).toBeInTheDocument()
+      expect(within(group).queryByText(sentence)).not.toBeInTheDocument()
+    })
   })
 
   it('shows a failed download’s error, with Compatible checked', async () => {

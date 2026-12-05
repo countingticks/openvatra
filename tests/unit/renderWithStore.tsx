@@ -133,8 +133,15 @@ interface Options {
   llamacppSettings?: Partial<LlamaCppSettings>
   /** engine.llamaserver's value core answers (rev 1), over core's defaults. */
   engineSettings?: Partial<LlamaServerSettings>
-  /** What GET /api/engines answers; default: tag b12078, CUDA not installed. */
-  engines?: { tag?: string | null; cuda?: 'none' | 'ready' | 'stale' }
+  /** What GET /api/engines answers; default: tag b12078, CUDA not installed, no CUDA pin, bundled in use. */
+  engines?: {
+    tag?: string | null
+    cuda?: 'none' | 'ready' | 'stale' | 'updating'
+    inUse?: 'bundled' | 'cuda' | 'custom'
+    inUseTag?: string | null
+    cudaBytes?: number
+    fallback?: string | null
+  }
 }
 
 export function renderWithStore(
@@ -161,9 +168,14 @@ export function renderWithStore(
     value: { ...defaultLlamacppSettings, ...options.llamacppSettings },
     effective: { modelsDir: 'C:\\Users\\me\\OpenVatra\\Models' }
   })
+  const bundledTag = options.engines?.tag === undefined ? 'b12078' : options.engines.tag
   coreHttp.answer('/api/engines', {
-    bundled: { tag: options.engines?.tag === undefined ? 'b12078' : options.engines.tag },
-    cuda: options.engines?.cuda ?? 'none'
+    bundled: { tag: bundledTag },
+    cuda: options.engines?.cuda ?? 'none',
+    cudaBytes: options.engines?.cudaBytes ?? 0,
+    fallback: options.engines?.fallback ?? null,
+    inUse: options.engines?.inUse ?? 'bundled',
+    inUseTag: options.engines?.inUseTag === undefined ? bundledTag : options.engines.inUseTag
   })
   const fake = fakePlatform({
     coreState: options.coreState ?? {
