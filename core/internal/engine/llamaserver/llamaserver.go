@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/countingticks/openvatra/core/internal/engine"
 	"github.com/countingticks/openvatra/core/internal/logs"
@@ -23,13 +24,35 @@ var (
 )
 
 type Engine struct {
-	path   func() string // read on every call: a Settings change applies to the next load
+	build  func() Build // read on every call: a Settings change applies to the next load
 	logOut io.Writer
 	runner engine.Runner
+
+	mu       sync.Mutex
+	fallback error // the first start error of an older CUDA build in this core run
 }
 
-func New(path func() string, logOut io.Writer) *Engine {
-	return &Engine{path: path, logOut: logOut}
+// New: build is read on every Command, Start and Check, so a Settings change applies to the next load.
+func New(build func() Build, logOut io.Writer) *Engine {
+	return &Engine{build: build, logOut: logOut}
+}
+
+// FallbackReason is the sentence GET /api/engines shows while a fallback is active.
+const FallbackReason = "The previous fast engine didn't start, so the compatible one is used until the update finishes."
+
+// Fallback is the start error of the older build that failed in this core run, nil when none failed. It never
+// resets: the older build stays unusable until core restarts.
+func (e *Engine) Fallback() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.fallback
+}
+
+func (e *Engine) currentBuild() Build {
+	if e.build == nil {
+		return Build{}
+	}
+	return e.build()
 }
 
 func (e *Engine) Describe() seam.Descriptor {
@@ -42,6 +65,10 @@ const FitMarginMiB = 384
 // Command is llama-server's command line for spec: core's own flags first, then the user's. llama.cpp keeps the last
 // value of a repeated flag, so a model's own -ctk, -ub, -np or -fitt win over core's defaults.
 func (e *Engine) Command(spec engine.Spec) engine.Command {
+	return e.command(spec, e.currentBuild().Path)
+}
+
+func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 	args := []string{"-m", longPath(spec.Path), "--host", "127.0.0.1"}
 	if spec.Embedding {
 		// Embedding servers keep llama-server's own size and placement, and never take images (a projector would
@@ -66,7 +93,7 @@ func (e *Engine) Command(spec engine.Spec) engine.Command {
 		}
 	}
 	return engine.Command{
-		Path:     e.path(),
+		Path:     path,
 		Args:     append(args, spec.Args...),
 		PortFlag: "--port",
 		Health:   "/health",
@@ -87,20 +114,37 @@ func placementArgs(p engine.Placement) []string {
 	}
 }
 
-// Start's load timeout is the caller's ctx; every output line goes to logOut prefixed with the model id.
+// Start's load timeout is the caller's ctx; every output line goes to logOut prefixed with the model id. When an
+// older CUDA build fails to start or exits before it is healthy (it may not know a flag core now passes), the
+// failure is kept as Fallback, which makes the resolver pick the bundled build, and the load is tried once more. A
+// timeout or cancel is returned as it is: a slow model must not wait through a second timeout.
 func (e *Engine) Start(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
+	b := e.currentBuild()
+	inst, err := e.start(ctx, spec, b.Path)
+	if err == nil || !b.Older || ctx.Err() != nil {
+		return inst, err
+	}
+	e.mu.Lock()
+	if e.fallback == nil {
+		e.fallback = err
+	}
+	e.mu.Unlock()
+	return e.start(ctx, spec, e.currentBuild().Path)
+}
+
+func (e *Engine) start(ctx context.Context, spec engine.Spec, path string) (engine.Instance, error) {
 	out := e.logOut
 	if out == nil {
 		out = io.Discard
 	}
 	if spec.Embedding {
-		return e.runner.Start(ctx, e.Command(spec), logs.Prefixed(out, spec.Model))
+		return e.runner.Start(ctx, e.command(spec, path), logs.Prefixed(out, spec.Model))
 	}
 	m := &measurer{}
 	if spec.Placement.Kind == engine.PlaceExperts {
 		m.layers = max(spec.Shape.Layers, 0)
 	}
-	inst, err := e.runner.Start(ctx, e.Command(spec), io.MultiWriter(m, logs.Prefixed(out, spec.Model)))
+	inst, err := e.runner.Start(ctx, e.command(spec, path), io.MultiWriter(m, logs.Prefixed(out, spec.Model)))
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +221,7 @@ func argValue(args []string, short, long string) string {
 }
 
 func (e *Engine) Check(context.Context) seam.Health {
-	p := e.path()
+	p := e.currentBuild().Path
 	if p == "" {
 		return seam.Health{Reason: "No llama-server.exe found."}
 	}

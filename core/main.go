@@ -262,6 +262,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// The report measures lazily, on its first Get, so it can exist before the sections do. It asks the engine with
 	// no NVIDIA answer: `auto` then probes with the bundled build (which lists NVIDIA cards too), and the report
 	// never waits for itself.
+	// Set below; Older reads it at call time. After an older CUDA build failed to start in this run, every resolve
+	// (loads, Effective, the hardware probe, /api/engines) picks the bundled build instead.
+	var llama *llamaserver.Engine
+	env.Older = func() string {
+		if llama != nil && llama.Fallback() != nil {
+			return ""
+		}
+		return llamaserver.NewestOlder(*enginesDir, env.Tag)
+	}
 	probeEnv := env
 	hardware := hw.NewChecker(func() string {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).Resolve(probeEnv)
@@ -271,14 +280,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return g != nil && g.Vendor == hw.VendorNVIDIA
 	}
 	registerSections(cfg, env, home)
-	enginePath := func() string {
-		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).Resolve(env)
+	enginePath := func() llamaserver.Build {
+		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(env)
 	}
 	resolve := func() llamacpp.Resolved {
 		return config.Get[llamacpp.LlamaCppSettings](cfg, llamacpp.ID).Resolve(home)
 	}
 	engineSeam := seam.NewRegistry[engine.Engine]()
-	llama := llamaserver.New(enginePath, logOut)
+	llama = llamaserver.New(enginePath, logOut)
 	engineSeam.Register(llama)
 	// Each model's size and placement are chosen for the hardware report.
 	providerSeam := seam.NewRegistry[provider.Provider]()
@@ -767,7 +776,11 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 func startFunc(llama *llamaserver.Engine, logger *slog.Logger) func(context.Context, engine.Spec) (engine.Instance, error) {
 	return func(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
 		logger.Info("starting llama-server", "model", spec.Model, "embedding", spec.Embedding)
+		before := llama.Fallback()
 		inst, err := llama.Start(ctx, spec)
+		if fb := llama.Fallback(); before == nil && fb != nil {
+			logger.Warn("older CUDA build failed to start; using the bundled build", "model", spec.Model, "err", fb)
+		}
 		if err != nil {
 			return nil, err
 		}
