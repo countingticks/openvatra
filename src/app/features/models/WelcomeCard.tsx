@@ -7,7 +7,10 @@ import {
   useResumeDownloadMutation,
   useStartDownloadMutation
 } from '@app/core/generated'
+import { useCudaEngine } from './useCudaEngine'
+import { useEngineSettings } from './useEngineSettings'
 import { useLlamacppSettings } from './useLlamacppSettings'
+import { welcomeProgress } from './welcomeProgress'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useSetup } from './useSetup'
 import { failureReason, formatSize } from './modelText'
@@ -27,10 +30,20 @@ export function WelcomeCard({ onSeeOtherModels }: WelcomeCardProps): React.JSX.E
   const [startDownload] = useStartDownloadMutation()
   const [cancelDownload] = useCancelDownloadMutation()
   const [resumeDownload] = useResumeDownloadMutation()
+  const cuda = useCudaEngine()
+  const { build } = useEngineSettings().value
 
   if (!hardware || !catalog) return null
   const entry = catalog.entries.find((candidate) => candidate.id === catalog.recommended)
-  const item = entry && downloads.find((download) => download.id === entry.id)
+  const modelItem = entry && downloads.find((download) => download.id === entry.id)
+  const engineItem = downloads.find((download) => download.id === 'engine-cuda')
+  // The faster engine comes with the first model, for the one card it is built for.
+  const withEngine =
+    hardware.gpu?.vendor === 'nvidia' &&
+    cuda.status === 'none' &&
+    !cuda.custom &&
+    build !== 'bundled' &&
+    cuda.bytes > 0
 
   // Rejections carry core's short reason ("not enough space"…); show it instead of failing silently.
   const act = (action: () => Promise<unknown>): void => {
@@ -38,6 +51,20 @@ export function WelcomeCard({ onSeeOtherModels }: WelcomeCardProps): React.JSX.E
     action().catch((error) => setProblem(failureReason(error)))
   }
   // Main shows the dialog and saves the choice in core; the new folder arrives through core's config.changed.
+  const engineActive =
+    engineItem?.state === 'queued' ||
+    engineItem?.state === 'downloading' ||
+    engineItem?.state === 'verifying' ||
+    engineItem?.state === 'paused'
+  const engineStuck = engineItem?.state === 'paused' || engineItem?.state === 'error'
+  const download = (id: string): Promise<unknown> =>
+    withEngine
+      ? startDownload({ startDownload: { engine: 'cuda' } })
+          .unwrap()
+          // The engine is a bonus: when it is refused the model still downloads on the bundled one.
+          .catch(() => undefined)
+          .then(() => startDownload({ startDownload: { catalogId: id } }).unwrap())
+      : startDownload({ startDownload: { catalogId: id } }).unwrap()
   const change = (): void => act(async () => files?.pick('modelsDir'))
 
   return (
@@ -61,12 +88,31 @@ export function WelcomeCard({ onSeeOtherModels }: WelcomeCardProps): React.JSX.E
             </span>
           </div>
           <DownloadControls
-            item={item}
+            item={welcomeProgress(modelItem, engineItem)}
             disabled={entry.diskShortBytes > 0}
-            onDownload={() => act(() => startDownload({ startDownload: { catalogId: entry.id } }).unwrap())}
-            onCancel={() => act(() => cancelDownload({ id: entry.id }).unwrap())}
-            onResume={() => act(() => resumeDownload({ id: entry.id }).unwrap())}
+            onDownload={() => act(() => download(entry.id))}
+            onCancel={() =>
+              act(() =>
+                Promise.all([
+                  cancelDownload({ id: entry.id }).unwrap(),
+                  engineActive ? cancelDownload({ id: 'engine-cuda' }).unwrap() : undefined
+                ])
+              )
+            }
+            onResume={() =>
+              act(() =>
+                Promise.all([
+                  resumeDownload({ id: entry.id }).unwrap(),
+                  engineStuck ? resumeDownload({ id: 'engine-cuda' }).unwrap() : undefined
+                ])
+              )
+            }
           />
+          {withEngine && !modelItem && (
+            <p className="text-xs text-muted-foreground">
+              Includes the faster engine for your NVIDIA card ({formatSize(cuda.bytes)})
+            </p>
+          )}
           {entry.diskShortBytes > 0 && (
             <p role="alert" className="text-sm text-destructive">
               Not enough free space: about {formatSize(entry.diskShortBytes)} more is needed.
