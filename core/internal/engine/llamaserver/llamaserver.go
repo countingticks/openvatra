@@ -91,6 +91,7 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		if spec.Projector != "" {
 			args = append(args, "--mmproj", longPath(spec.Projector))
 		}
+		args = append(args, speculativeArgs(SpeculativeMode(spec))...)
 	}
 	return engine.Command{
 		Path:     path,
@@ -98,6 +99,38 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		PortFlag: "--port",
 		Health:   "/health",
 	}
+}
+
+// The speculative modes, as stored in fit rows.
+const (
+	ModeOff      = "off"
+	ModeNgram    = "ngram"
+	ModeMTPNgram = "mtp+ngram"
+)
+
+// SpeculativeMode is the mode spec starts with: ModeOff for an embedding spec or Speculative other than "auto";
+// ModeMTPNgram for a spec with Shape.MTPLayers > 0 and placement PlaceGPU; else ModeNgram. MTP drafts on the GPU
+// only: with weights in RAM its extra layer costs more than it saves (decision 3).
+func SpeculativeMode(spec engine.Spec) string {
+	switch {
+	case spec.Embedding || spec.Speculative != "auto":
+		return ModeOff
+	case spec.Shape.MTPLayers > 0 && spec.Placement.Kind == engine.PlaceGPU:
+		return ModeMTPNgram
+	}
+	return ModeNgram
+}
+
+// speculativeArgs are llama-server's flags for mode. MTP drafts 3 tokens with a q8_0 draft cache (decision 3);
+// both drafters run together (decision 18).
+func speculativeArgs(mode string) []string {
+	switch mode {
+	case ModeNgram:
+		return []string{"--spec-type", "ngram-mod"}
+	case ModeMTPNgram:
+		return []string{"--spec-type", "draft-mtp,ngram-mod", "--spec-draft-n-max", "3", "-ctkd", "q8_0", "-ctvd", "q8_0"}
+	}
+	return nil
 }
 
 // placementArgs are llama-server's flags for where the weights go.
@@ -170,6 +203,12 @@ func (e *Engine) Needs(spec engine.Spec) engine.Resources {
 	}
 	kNum, vNum := cacheNum(argValue(spec.Args, "-ctk", "--cache-type-k")), cacheNum(argValue(spec.Args, "-ctv", "--cache-type-v"))
 	kv := int64(spec.Context) * int64(attn) * int64(s.KVHeads) * (int64(s.KeyLen)*kNum + int64(s.ValueLen)*vNum) / 32
+	if SpeculativeMode(spec) == ModeMTPNgram {
+		// draft-mtp keeps its own KV cache for the MTP layers, at the draft cache types; ngram-mod takes no memory.
+		kd := cacheNum(argValue(spec.Args, "-ctkd", "--cache-type-k-draft", "--spec-draft-type-k"))
+		vd := cacheNum(argValue(spec.Args, "-ctvd", "--cache-type-v-draft", "--spec-draft-type-v"))
+		kv += int64(spec.Context) * int64(s.MTPLayers) * int64(s.KVHeads) * (int64(s.KeyLen)*kd + int64(s.ValueLen)*vd) / 32
+	}
 	fixed := s.ProjectorBytes + kv + computeAllowance
 	r := engine.Resources{Known: true, Source: "estimate"}
 	layered := s.FileBytes - s.InputBytes
@@ -199,22 +238,24 @@ func cacheNum(t string) int64 {
 	return 64
 }
 
-// argValue is the value of the last occurrence of either flag, as "-f v" or "-f=v"; q8_0 (core's default) when
-// absent. A flag at the end with no value is ignored.
-func argValue(args []string, short, long string) string {
+// argValue is the value of the last occurrence of any of the flag's names, as "-f v" or "-f=v"; q8_0 (core's
+// default) when absent. A flag at the end with no value is ignored.
+func argValue(args []string, names ...string) string {
 	v := "q8_0"
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		switch {
-		case a == short || a == long:
-			if i+1 < len(args) {
-				v = args[i+1]
-				i++
+		for _, name := range names {
+			if a == name {
+				if i+1 < len(args) {
+					v = args[i+1]
+					i++
+				}
+				break
 			}
-		case strings.HasPrefix(a, short+"="):
-			v = strings.TrimPrefix(a, short+"=")
-		case strings.HasPrefix(a, long+"="):
-			v = strings.TrimPrefix(a, long+"=")
+			if after, ok := strings.CutPrefix(a, name+"="); ok {
+				v = after
+				break
+			}
 		}
 	}
 	return v
