@@ -417,11 +417,13 @@ func TestSpecFor(t *testing.T) {
 		want      engine.Spec
 	}{
 		"projector on by default": {resolved(""), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape}},
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "auto"}},
 		"no-mmproj in args": {resolved("--no-mmproj"), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Context: 32768, Placement: layers, Shape: noProj, Args: []string{"--no-mmproj"}}},
+			engine.Spec{Model: "qwen", Path: m.Path, Context: 32768, Placement: layers, Shape: noProj, Args: []string{"--no-mmproj"}, Speculative: "auto"}},
 		"user's own args": {resolved("--temp 0.7"), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Args: []string{"--temp", "0.7"}}},
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Args: []string{"--temp", "0.7"}, Speculative: "auto"}},
+		"faster answers off": {llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve(""), m, false,
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "off"}},
 		"embedding has no context and no placement": {resolved(""), m, true,
 			engine.Spec{Model: "qwen", Path: m.Path, Embedding: true}},
 	}
@@ -957,10 +959,11 @@ func estimateOf(vram int64) fit.Needs {
 func TestMeasuredNeeds(t *testing.T) {
 	const gib = 1 << 30
 	rows := []store.ModelFit{
-		{FitPlace: store.FitPlace{Context: 8192, Placement: "gpu"}, Memory: true, VRAMBytes: 3 * gib, RAMBytes: 100, TokensPerSecond: 24},
-		{FitPlace: store.FitPlace{Context: 16384, Placement: "gpu"}, TokensPerSecond: 12},
-		{FitPlace: store.FitPlace{Context: 8192, Placement: "layers", Layers: 12}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib},
-		{FitPlace: store.FitPlace{Context: 65536, Placement: "experts"}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib, GPUExpertLayers: 16},
+		{FitPlace: store.FitPlace{Context: 8192, Placement: "gpu", Speculative: "off"}, Memory: true, VRAMBytes: 3 * gib, RAMBytes: 100, TokensPerSecond: 24},
+		{FitPlace: store.FitPlace{Context: 16384, Placement: "gpu", Speculative: "off"}, TokensPerSecond: 12},
+		{FitPlace: store.FitPlace{Context: 8192, Placement: "layers", Layers: 12, Speculative: "off"}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib},
+		{FitPlace: store.FitPlace{Context: 65536, Placement: "experts", Speculative: "off"}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib, GPUExpertLayers: 16},
+		{FitPlace: store.FitPlace{Context: 4096, Placement: "gpu", Speculative: "ngram"}, Memory: true, VRAMBytes: 2 * gib, TokensPerSecond: 40},
 	}
 	needs := measuredNeeds(rows, estimateOf(5*gib))
 	layers := func(n int) engine.Placement { return engine.Placement{Kind: engine.PlaceLayers, Layers: n} }
@@ -980,6 +983,10 @@ func TestMeasuredNeeds(t *testing.T) {
 			engine.Resources{VRAMBytes: gib, RAMBytes: 2 * gib, Known: true, Source: "measured", GPUExpertLayers: 16}},
 		"no row": {engine.Spec{Context: 32768},
 			engine.Resources{VRAMBytes: 5 * gib, Known: true, Source: "estimate"}},
+		"an ngram row is not used with speculation off": {engine.Spec{Context: 4096},
+			engine.Resources{VRAMBytes: 5 * gib, Known: true, Source: "estimate"}},
+		"an ngram row is used with speculation auto": {engine.Spec{Context: 4096, Speculative: "auto"},
+			engine.Resources{VRAMBytes: 2 * gib, Known: true, Source: "measured", TokensPerSecond: 40}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1000,8 +1007,10 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	want := []string{"-ctk", "f16"}
 	var seen [][]string
+	var seenSpeculative []string
 	rec := func(s engine.Spec) engine.Resources {
 		seen = append(seen, s.Args)
+		seenSpeculative = append(seenSpeculative, s.Speculative)
 		return engine.Resources{}
 	}
 	path := filepath.Join(t.TempDir(), "m.gguf")
@@ -1023,11 +1032,14 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			seen = nil
-			spec := engine.Spec{Model: "m", Path: c.path, Args: want}
+			seen, seenSpeculative = nil, nil
+			spec := engine.Spec{Model: "m", Path: c.path, Args: want, Speculative: "off"}
 			measuredNeedsFor(c.db, rec, logger)(spec)(engine.Spec{Context: 8192})
 			if len(seen) != 1 || !slices.Equal(seen[0], want) {
 				t.Fatalf("the estimate saw args %v, want [%v]", seen, want)
+			}
+			if !slices.Equal(seenSpeculative, []string{"off"}) {
+				t.Fatalf("the estimate saw speculative %q, want [off]", seenSpeculative)
 			}
 		})
 	}
@@ -1108,6 +1120,28 @@ func TestFitAnswersMeasuredOnlyForTheSizeLoaded(t *testing.T) {
 	got, err = fitModel(c, found, "qwen", f.report, f.needs, 16384, fit.PlaceGPU)
 	if err != nil || got.Source != "estimate" || got.TokensPerSecond != 0 {
 		t.Fatalf("another size: choice = %+v, err = %v", got, err)
+	}
+}
+
+func TestFitUsesOnlyTheModesRows(t *testing.T) {
+	f := newMeasuredFixture(t, estimateOf(1<<30))
+	c := resolved("")
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU})
+	if spec.Speculative != "auto" {
+		t.Fatalf("spec speculative = %q, want auto", spec.Speculative)
+	}
+	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
+	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24, PlainTokensPerSecond: 20})
+	found := []models.Model{f.m}
+
+	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU)
+	if err != nil || got.Source != "measured" || got.TokensPerSecond != 24 || got.VRAMBytes != 2<<30 {
+		t.Fatalf("Faster answers on: choice = %+v, err = %v", got, err)
+	}
+	off := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve("")
+	got, err = fitModel(off, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU)
+	if err != nil || got.Source != "estimate" || got.TokensPerSecond != 0 {
+		t.Fatalf("Faster answers off: choice = %+v, err = %v", got, err)
 	}
 }
 

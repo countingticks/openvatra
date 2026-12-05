@@ -66,6 +66,10 @@ func TestCommand(t *testing.T) {
 	chat := func(placement []string, rest ...string) []string {
 		return with(append(append(slices.Clone(placement), defaults...), rest...)...)
 	}
+	gpu := []string{"-ngl", "all", "--fit", "off"}
+	ngram := []string{"--spec-type", "ngram-mod"}
+	mtpFlags := []string{"--spec-type", "draft-mtp,ngram-mod", "--spec-draft-n-max", "3", "-ctkd", "q8_0", "-ctvd", "q8_0"}
+	mtp := engine.Shape{MTPLayers: 1}
 	cases := map[string]struct {
 		spec engine.Spec
 		want []string
@@ -83,6 +87,20 @@ func TestCommand(t *testing.T) {
 			chat([]string{"-ngl", "all", "--fit", "off"}, "-ctk", "f16")},
 		"embedding": {engine.Spec{Path: "P", Embedding: true, Context: 8192, Projector: "M", Placement: layers(3)},
 			with("--embeddings")},
+		"auto on a plain model": {engine.Spec{Path: "P", Speculative: "auto"},
+			chat(gpu, ngram...)},
+		"auto with MTP at gpu": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp},
+			chat(gpu, mtpFlags...)},
+		"auto with MTP at experts": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp, Placement: engine.Placement{Kind: engine.PlaceExperts}},
+			chat([]string{"--fit", "on", "-fitt", "384"}, ngram...)},
+		"auto with MTP at layers 20": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp, Placement: layers(20)},
+			chat([]string{"-ngl", "20", "--fit", "off"}, ngram...)},
+		"auto with MTP at cpu": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp, Placement: engine.Placement{Kind: engine.PlaceCPU}},
+			chat([]string{"-ngl", "0", "--fit", "off"}, ngram...)},
+		"off with MTP": {engine.Spec{Path: "P", Speculative: "off", Shape: mtp}, chat(gpu)},
+		"a user's --spec-type comes after core's": {engine.Spec{Path: "P", Speculative: "auto", Projector: "M", Args: []string{"--spec-type", "none"}},
+			chat(gpu, "--mmproj", "M", "--spec-type", "ngram-mod", "--spec-type", "none")},
+		"embedding with auto": {engine.Spec{Path: "P", Embedding: true, Speculative: "auto", Shape: mtp}, with("--embeddings")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -90,6 +108,30 @@ func TestCommand(t *testing.T) {
 			want := engine.Command{Path: fakeServer, Args: tc.want, PortFlag: "--port", Health: "/health"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("command = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestSpeculativeMode(t *testing.T) {
+	mtp := engine.Shape{MTPLayers: 1}
+	experts := engine.Placement{Kind: engine.PlaceExperts}
+	tests := []struct {
+		name string
+		spec engine.Spec
+		want string
+	}{
+		{"empty", engine.Spec{}, ModeOff},
+		{"off", engine.Spec{Speculative: "off", Shape: mtp}, ModeOff},
+		{"embedding auto", engine.Spec{Embedding: true, Speculative: "auto", Shape: mtp}, ModeOff},
+		{"auto plain", engine.Spec{Speculative: "auto"}, ModeNgram},
+		{"auto MTP gpu", engine.Spec{Speculative: "auto", Shape: mtp}, ModeMTPNgram},
+		{"auto MTP experts", engine.Spec{Speculative: "auto", Shape: mtp, Placement: experts}, ModeNgram},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SpeculativeMode(tt.spec); got != tt.want {
+				t.Fatalf("SpeculativeMode = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -319,6 +361,34 @@ func TestNeeds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := New(fakeBuild, nil).Needs(tt.spec); got != tt.want {
 				t.Fatalf("Needs = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNeedsCountsTheMTPDraftCache(t *testing.T) {
+	const mib = 1 << 20
+	mtp := engine.Shape{
+		FileBytes: 4000 * mib, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 128, MaxContext: 32768, MTPLayers: 1,
+	}
+	needs := func(speculative string, p engine.Placement, args ...string) engine.Resources {
+		return New(fakeBuild, nil).Needs(engine.Spec{Shape: mtp, Context: 8192, Placement: p, Speculative: speculative, Args: args})
+	}
+	gpu, experts := engine.Placement{}, engine.Placement{Kind: engine.PlaceExperts}
+	tests := []struct {
+		name      string
+		on, off   engine.Resources
+		wantExtra int64
+	}{
+		// one MTP layer at the q8_0 draft cache: ctx × 1 × heads × (k × 34 + v × 34) / 32
+		{"q8_0 draft cache", needs("auto", gpu), needs("off", gpu), 8192 * 1 * 4 * (128*34 + 128*34) / 32},
+		{"a user's -ctkd f16", needs("auto", gpu, "-ctkd", "f16"), needs("off", gpu, "-ctkd", "f16"), 8192 * 1 * 4 * (128*64 + 128*34) / 32},
+		{"experts has no MTP", needs("auto", experts), needs("off", experts), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.on.VRAMBytes - tt.off.VRAMBytes; got != tt.wantExtra || tt.on.RAMBytes != tt.off.RAMBytes {
+				t.Fatalf("auto %+v, off %+v: VRAM gains %d, want %d and the same RAM", tt.on, tt.off, got, tt.wantExtra)
 			}
 		})
 	}

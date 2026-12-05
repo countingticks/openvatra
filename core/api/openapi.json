@@ -1986,6 +1986,13 @@
               "cpu"
             ],
             "type": "string"
+          },
+          "speculative": {
+            "enum": [
+              "auto",
+              "off"
+            ],
+            "type": "string"
           }
         },
         "type": "object"

@@ -530,16 +530,22 @@ func resolveEmbedding(c llamacpp.Resolved) string {
 // needsFor gives the Needs for what spec would start: its measurements first, then the engine's estimate.
 type needsFor func(spec engine.Spec) fit.Needs
 
-// measuredNeeds answers from the measured rows where one matches the size and placement asked about, and from needs
-// otherwise. A row with only a speed keeps the estimate's memory and adds the speed.
+// measuredNeeds answers from the measured rows where one matches the size, placement and speculative mode asked about,
+// and from needs otherwise. A row with only a speed keeps the estimate's memory and adds the speed. Another mode's row
+// measured another draft cache and speed, so turning Faster answers off falls back to the estimate (decision 4).
 func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 	return func(s engine.Spec) engine.Resources {
 		placement, layers := fit.PlacementName(s.Placement), 0
 		if placement == fit.PlaceLayers {
 			layers = s.Placement.Layers
 		}
+		mode := llamaserver.SpeculativeMode(s)
 		for _, row := range rows {
-			if row.Context != s.Context || row.Placement != placement || row.Layers != layers {
+			rowMode := row.Speculative
+			if rowMode == "" {
+				rowMode = llamaserver.ModeOff
+			}
+			if row.Context != s.Context || row.Placement != placement || row.Layers != layers || rowMode != mode {
 				continue
 			}
 			if row.Memory {
@@ -557,29 +563,31 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 }
 
 // measuredNeedsFor reads the measured rows of the model spec starts, once per call. Without a database, or when they
-// can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types): fit builds its
-// own specs without them.
+// can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and speculative
+// setting (the draft cache): fit builds its own specs without them.
 func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) needsFor {
 	return func(spec engine.Spec) fit.Needs {
-		inner := needs
-		needs := func(s engine.Spec) engine.Resources {
-			s.Args = spec.Args
-			return inner(s)
+		// The rows are matched by speculative mode too, so measuredNeeds needs the setting as much as the estimate.
+		withModel := func(answer fit.Needs) fit.Needs {
+			return func(s engine.Spec) engine.Resources {
+				s.Args, s.Speculative = spec.Args, spec.Speculative
+				return answer(s)
+			}
 		}
 		if db == nil {
-			return needs
+			return withModel(needs)
 		}
 		key, err := fitModelKey(spec)
 		if err != nil {
 			logger.Debug("no measured fits: the model file can't be read", "model", spec.Model, "err", err)
-			return needs
+			return withModel(needs)
 		}
 		rows, err := db.ModelFits(context.Background(), key)
 		if err != nil {
 			logger.Debug("no measured fits: the database can't be read", "model", spec.Model, "err", err)
-			return needs
+			return withModel(needs)
 		}
-		return measuredNeeds(rows, needs)
+		return withModel(measuredNeeds(rows, needs))
 	}
 }
 
@@ -603,7 +611,8 @@ func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement)
 	return func(m llamacpp.Measurement) {
 		key, err := fitModelKey(m.Spec)
 		if err == nil {
-			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement)}
+			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement),
+				Speculative: llamaserver.SpeculativeMode(m.Spec)}
 			if place.Placement == fit.PlaceLayers {
 				place.Layers = m.Spec.Placement.Layers
 			}
@@ -612,6 +621,9 @@ func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement)
 			}
 			if err == nil && m.TokensPerSecond > 0 {
 				err = db.RecordFitSpeed(context.Background(), key, place, m.TokensPerSecond)
+			}
+			if err == nil && m.PlainTokensPerSecond > 0 {
+				err = db.RecordFitPlainSpeed(context.Background(), key, place, m.PlainTokensPerSecond)
 			}
 		}
 		if err != nil {
@@ -787,6 +799,7 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 	spec := engine.Spec{Model: m.ID, Path: m.Path, Embedding: embedding, Args: modelArgs(c, m.ID)}
 	if !embedding {
 		spec.Shape = loadShape(c, m)
+		spec.Speculative = c.Speculative(m.ID)
 		if choice != nil {
 			spec.Context, spec.Placement = choice.Context, choice.Spec()
 		}

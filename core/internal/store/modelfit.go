@@ -17,21 +17,23 @@ type FitModel struct {
 	FileMtime time.Time
 }
 
-// FitPlace is the size and placement a load used. Layers is 0 unless Placement is "layers".
+// FitPlace is the size, placement and speculative mode a load used. Layers is 0 unless Placement is "layers".
 type FitPlace struct {
-	Context   int
-	Placement string // gpu, experts, layers, cpu
-	Layers    int
+	Context     int
+	Placement   string // gpu, experts, layers, cpu
+	Layers      int
+	Speculative string // llamaserver mode: off, ngram, mtp+ngram; "" is stored as off (decision 19)
 }
 
 // ModelFit is what was measured for one place.
 type ModelFit struct {
 	FitPlace
-	Memory              bool // vram/ram were measured
-	VRAMBytes, RAMBytes int64
-	TokensPerSecond     float64 // 0 = no answer measured
-	GPUExpertLayers     int     // experts placement, measured: layers whose experts stayed on the GPU; 0 = not known
-	MeasuredAt          time.Time
+	Memory               bool // vram/ram were measured
+	VRAMBytes, RAMBytes  int64
+	TokensPerSecond      float64 // 0 = no answer measured
+	PlainTokensPerSecond float64 // answers with no drafts; 0 = none measured
+	GPUExpertLayers      int     // experts placement, measured: layers whose experts stayed on the GPU; 0 = not known
+	MeasuredAt           time.Time
 }
 
 // RecordFitMemory stores the memory a load of m at p used, and how many expert layers stayed on the GPU (0 = not
@@ -53,6 +55,12 @@ func (s *Store) RecordFitSpeed(ctx context.Context, m FitModel, p FitPlace, toke
 		"tokens_per_second", "?", "tokens_per_second = excluded.tokens_per_second", tokensPerSecond)
 }
 
+// RecordFitPlainSpeed stores the plain speed of answers from m at p. Memory and overall speed stay.
+func (s *Store) RecordFitPlainSpeed(ctx context.Context, m FitModel, p FitPlace, tokensPerSecond float64) error {
+	return s.recordFit(ctx, m, p,
+		"plain_tokens_per_second", "?", "plain_tokens_per_second = excluded.plain_tokens_per_second", tokensPerSecond)
+}
+
 // recordFit upserts the row for (m, p): a row measured on another file is deleted first, so what it measured does not
 // outlive the file; otherwise only the given columns change.
 func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, marks, updates string, values ...any) error {
@@ -64,8 +72,13 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 		return fmt.Errorf("record fit: %w", err)
 	}
 	defer tx.Rollback()
-	key := []any{m.ModelID, boolInt(m.Projector), m.Args, p.Context, p.Placement, p.Layers}
-	const where = " WHERE model_id = ? AND projector = ? AND args = ? AND context = ? AND placement = ? AND layers = ?"
+	speculative := p.Speculative
+	if speculative == "" {
+		speculative = "off"
+	}
+	key := []any{m.ModelID, boolInt(m.Projector), m.Args, p.Context, p.Placement, p.Layers, speculative}
+	const where = " WHERE model_id = ? AND projector = ? AND args = ? AND context = ? AND placement = ? AND layers = ?" +
+		" AND speculative = ?"
 	stale := append(append([]any{}, key...), m.FileBytes, m.FileMtime.UnixNano())
 	if _, err := tx.ExecContext(ctx, "DELETE FROM model_fit"+where+" AND (file_bytes <> ? OR file_mtime <> ?)", stale...); err != nil {
 		return fmt.Errorf("record fit: %w", err)
@@ -73,9 +86,9 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 	args := append(append(append([]any{}, key...), m.FileBytes, m.FileMtime.UnixNano()), values...)
 	args = append(args, s.clock().UnixMilli())
 	_, err = tx.ExecContext(ctx, `INSERT INTO model_fit
-		(model_id, projector, args, context, placement, layers, file_bytes, file_mtime, `+columns+`, measured_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, `+marks+`, ?)
-		ON CONFLICT (model_id, projector, args, context, placement, layers)
+		(model_id, projector, args, context, placement, layers, speculative, file_bytes, file_mtime, `+columns+`, measured_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, `+marks+`, ?)
+		ON CONFLICT (model_id, projector, args, context, placement, layers, speculative)
 		DO UPDATE SET `+updates+`, measured_at = excluded.measured_at`, args...)
 	if err != nil {
 		return fmt.Errorf("record fit: %w", err)
@@ -86,10 +99,11 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 	return nil
 }
 
-// ModelFits returns what was measured for m: rows of other args, projector or file are left out (and left in the
-// table). No order is promised.
+// ModelFits returns what was measured for m, rows of every speculative mode: rows of other args, projector or file
+// are left out (and left in the table). No order is promised.
 func (s *Store) ModelFits(ctx context.Context, m FitModel) ([]ModelFit, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT context, placement, layers, vram_bytes, ram_bytes, tokens_per_second, gpu_expert_layers, measured_at
+	rows, err := s.r.QueryContext(ctx, `SELECT context, placement, layers, speculative, vram_bytes, ram_bytes,
+		tokens_per_second, plain_tokens_per_second, gpu_expert_layers, measured_at
 		FROM model_fit WHERE model_id = ? AND projector = ? AND args = ? AND file_bytes = ? AND file_mtime = ?`,
 		m.ModelID, boolInt(m.Projector), m.Args, m.FileBytes, m.FileMtime.UnixNano())
 	if err != nil {
@@ -100,15 +114,16 @@ func (s *Store) ModelFits(ctx context.Context, m FitModel) ([]ModelFit, error) {
 	for rows.Next() {
 		var f ModelFit
 		var vram, ram sql.NullInt64
-		var speed sql.NullFloat64
+		var speed, plain sql.NullFloat64
 		var experts sql.NullInt64
 		var at int64
-		if err := rows.Scan(&f.Context, &f.Placement, &f.Layers, &vram, &ram, &speed, &experts, &at); err != nil {
+		if err := rows.Scan(&f.Context, &f.Placement, &f.Layers, &f.Speculative, &vram, &ram, &speed, &plain, &experts,
+			&at); err != nil {
 			return nil, fmt.Errorf("model fits: %w", err)
 		}
 		f.Memory = vram.Valid && ram.Valid
 		f.VRAMBytes, f.RAMBytes = vram.Int64, ram.Int64
-		f.TokensPerSecond = speed.Float64
+		f.TokensPerSecond, f.PlainTokensPerSecond = speed.Float64, plain.Float64
 		f.GPUExpertLayers = int(experts.Int64)
 		f.MeasuredAt = time.UnixMilli(at)
 		fits = append(fits, f)

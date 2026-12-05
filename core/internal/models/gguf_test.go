@@ -506,23 +506,28 @@ func TestDiscoverIncompleteModels(t *testing.T) {
 		data    []byte
 		kind    Kind
 		message string // the Error of an unreadable model
+		mtp     int    // Shape.MTPLayers
 	}{
 		{"only the MTP layer", draft, KindUnreadable, "Not a complete model: it holds 1 of 49 layers. It may be a draft " +
-			"file for faster replies; download the model's main file instead."},
-		{"all 49 blocks with nextn 1", withBlocks(layerKeys(49, 1), blockRange(0, 48)...), KindChat, ""},
-		{"MTP layer stripped", withBlocks(layerKeys(49, 1), blockRange(0, 47)...), KindChat, ""},
-		{"a block missing in the middle", withBlocks(layerKeys(49, -1), blockRange(0, 48, 20)...), KindUnreadable, IncompleteMessage(48, 49)},
-		{"no blk. tensors is not judged", withBlocks(layerKeys(49, -1)), KindChat, ""},
-		{"an embedding model with a gap is not judged", withBlocks(layerKeys(49, -1, u32KV("llama.pooling_type", 1)), 0, 5), KindEmbedding, ""},
-		{"enc.blk. tensors are not judged", buildFile(3, layerKeys(49, -1), []tensor{{"enc.blk.0.attn_q.weight", []uint64{1}, 0}}, 32), KindChat, ""},
-		{"a table that fails to parse is not judged", buildFile(3, layerKeys(49, -1), []tensor{{"blk.0.attn_q.weight", make([]uint64, 9), 0}}, 32), KindChat, ""},
-		{"offsets past the file size with every block present", buildFile(3, layerKeys(49, -1), pastTheEnd, 0), KindChat, ""},
+			"file for faster replies; download the model's main file instead.", 0},
+		{"all 49 blocks with nextn 1", withBlocks(layerKeys(49, 1), blockRange(0, 48)...), KindChat, "", 1},
+		{"MTP layer stripped", withBlocks(layerKeys(49, 1), blockRange(0, 47)...), KindChat, "", 0},
+		{"no nextn key", withBlocks(layerKeys(49, -1), blockRange(0, 48)...), KindChat, "", 0},
+		{"a block missing in the middle", withBlocks(layerKeys(49, -1), blockRange(0, 48, 20)...), KindUnreadable, IncompleteMessage(48, 49), 0},
+		{"no blk. tensors is not judged", withBlocks(layerKeys(49, -1)), KindChat, "", 0},
+		{"an embedding model with a gap is not judged", withBlocks(layerKeys(49, -1, u32KV("llama.pooling_type", 1)), 0, 5), KindEmbedding, "", 0},
+		{"enc.blk. tensors are not judged", buildFile(3, layerKeys(49, -1), []tensor{{"enc.blk.0.attn_q.weight", []uint64{1}, 0}}, 32), KindChat, "", 0},
+		{"a table that fails to parse is not judged", buildFile(3, layerKeys(49, -1), []tensor{{"blk.0.attn_q.weight", make([]uint64, 9), 0}}, 32), KindChat, "", 0},
+		{"offsets past the file size with every block present", buildFile(3, layerKeys(49, -1), pastTheEnd, 0), KindChat, "", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := discoverOne(t, tt.data)
 			if m.Kind != tt.kind || m.Error != tt.message {
 				t.Fatalf("kind %q, error %q; want %q, %q", m.Kind, m.Error, tt.kind, tt.message)
+			}
+			if m.Shape.MTPLayers != tt.mtp {
+				t.Fatalf("MTPLayers = %d, want %d", m.Shape.MTPLayers, tt.mtp)
 			}
 			if tt.kind == KindUnreadable && m.Shape != (engine.Shape{FileBytes: m.SizeBytes}) {
 				t.Fatalf("shape = %+v, want only FileBytes %d", m.Shape, m.SizeBytes)
@@ -533,7 +538,11 @@ func TestDiscoverIncompleteModels(t *testing.T) {
 	t.Run("nextn does not change the shape", func(t *testing.T) {
 		with := discoverOne(t, withBlocks(layerKeys(49, 1), blockRange(0, 48)...)).Shape
 		without := discoverOne(t, withBlocks(layerKeys(49, -1), blockRange(0, 48)...)).Shape
+		if with.MTPLayers != 1 {
+			t.Fatalf("MTPLayers with nextn = %d, want 1", with.MTPLayers)
+		}
 		with.FileBytes, without.FileBytes = 0, 0
+		with.MTPLayers, without.MTPLayers = 0, 0
 		if with != without || with.Layers != 49 {
 			t.Fatalf("shape with nextn %+v, without %+v", with, without)
 		}
@@ -544,6 +553,29 @@ func TestDiscoverIncompleteModels(t *testing.T) {
 			t.Fatalf("Layers = %d, want 0 (unknown)", m.Shape.Layers)
 		}
 	})
+}
+
+func TestMTPLayers(t *testing.T) {
+	tests := []struct {
+		name              string
+		blockCount, nextn int
+		blocks            []int
+		want              int
+	}{
+		{"nextn 0", 50, 0, blockRange(0, 49), 0},
+		{"every MTP block present", 50, 2, blockRange(0, 49), 2},
+		{"last MTP block missing", 50, 2, blockRange(0, 48), 0},
+		{"nextn equals block count", 2, 2, blockRange(0, 1), 0},
+		{"nextn above block count", 2, 3, blockRange(0, 1), 0},
+		{"no blocks", 50, 2, nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mtpLayers(tt.blockCount, tt.nextn, tt.blocks); got != tt.want {
+				t.Fatalf("mtpLayers(%d, %d, …) = %d, want %d", tt.blockCount, tt.nextn, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestCheckHeader(t *testing.T) {

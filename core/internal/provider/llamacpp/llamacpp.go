@@ -58,6 +58,8 @@ type Measurement struct {
 	Spec            engine.Spec
 	Memory          engine.Resources // a load: the instance's Measured(); zero for an answer
 	TokensPerSecond float64          // an answer: the median of the load's last five; 0 for a load
+	// PlainTokensPerSecond: an answer, the median of the load's last five answers with no drafts; 0 = none yet.
+	PlainTokensPerSecond float64
 }
 
 // speedsKept is how many answers' speeds the median is taken over.
@@ -77,6 +79,7 @@ type loaded struct {
 
 	speedMu sync.Mutex // its own, not the slot's: answers finish while the slot is busy
 	speeds  []float64  // the last answers' speeds on this load, oldest first
+	plain   []float64  // the same for answers with no drafts: the model's own speed, without speculation
 
 	// Guarded by the slot's mutex.
 	active    int         // requests currently holding this model
@@ -337,24 +340,42 @@ func (r *Provider) load(s *slot, old, next *loaded, after <-chan struct{}) {
 	}
 }
 
-// recordSpeed adds one answer's speed to l's list and records the median of the list.
-func (r *Provider) recordSpeed(l *loaded, tokensPerSecond float64) {
+// recordSpeed adds one answer's speed (and, when drafted == 0, its plain speed) and records both medians.
+func (r *Provider) recordSpeed(l *loaded, tokensPerSecond float64, drafted int) {
 	if r.cfg.Record == nil || l.spec.Embedding {
 		return
 	}
 	l.speedMu.Lock()
-	l.speeds = append(l.speeds, tokensPerSecond)
-	if len(l.speeds) > speedsKept {
-		l.speeds = l.speeds[1:]
+	l.speeds = keepLast(l.speeds, tokensPerSecond)
+	if drafted == 0 {
+		l.plain = keepLast(l.plain, tokensPerSecond)
 	}
-	sorted := slices.Clone(l.speeds)
+	overall, plain := median(l.speeds), median(l.plain)
 	l.speedMu.Unlock()
-	slices.Sort(sorted)
-	median := sorted[len(sorted)/2]
-	if len(sorted)%2 == 0 {
-		median = (sorted[len(sorted)/2-1] + median) / 2
+	r.cfg.Record(Measurement{Spec: l.spec, TokensPerSecond: overall, PlainTokensPerSecond: plain})
+}
+
+// keepLast appends v to list, keeping the last speedsKept.
+func keepLast(list []float64, v float64) []float64 {
+	list = append(list, v)
+	if len(list) > speedsKept {
+		list = list[1:]
 	}
-	r.cfg.Record(Measurement{Spec: l.spec, TokensPerSecond: median})
+	return list
+}
+
+// median of list; 0 when it is empty.
+func median(list []float64) float64 {
+	if len(list) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(list)
+	slices.Sort(sorted)
+	m := sorted[len(sorted)/2]
+	if len(sorted)%2 == 0 {
+		m = (sorted[len(sorted)/2-1] + m) / 2
+	}
+	return m
 }
 
 // Close stops every loaded server; call it when core shuts down.

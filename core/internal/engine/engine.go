@@ -26,6 +26,8 @@ type Spec struct {
 	Placement Placement // zero value = PlaceGPU; ignored until slice 4
 	Args      []string  // the user's own, after core's
 	Shape     Shape     // zero until slice 4
+	// Speculative is "auto" or "off"; "" = off, so specs built by tests and fit stay unchanged (decision 19).
+	Speculative string
 }
 
 type PlaceKind int
@@ -48,6 +50,7 @@ type Shape struct {
 	Layers, KVHeads, KeyLen, ValueLen      int
 	MaxContext                             int
 	AttentionLayers                        int // layers that keep a KV cache; 0 = all of Layers
+	MTPLayers                              int // MTP (next-token prediction) layers the file holds, usable by draft-mtp; 0 = none
 }
 
 type Resources struct {

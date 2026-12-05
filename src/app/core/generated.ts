@@ -710,6 +710,7 @@ export type ModelOptions = {
   args?: string
   context?: number | null
   placement?: 'auto' | 'gpu' | 'experts' | 'layers' | 'cpu'
+  speculative?: 'auto' | 'off'
 }
 export type LlamaCppSettings = {
   embeddingModel: string | null

@@ -37,6 +37,10 @@ func main() {
 	flag.Bool("cpu-moe", false, "experts in RAM (ignored)")
 	flag.String("mmproj", "", "projector file (ignored)")
 	flag.Bool("embeddings", false, "embedding server (ignored)")
+	flag.String("spec-type", "", "speculative decoding types (ignored)")
+	flag.Int("spec-draft-n-max", 0, "tokens drafted per step (ignored)")
+	flag.String("ctkd", "", "draft K cache type (ignored)")
+	flag.String("ctvd", "", "draft V cache type (ignored)")
 	// Like a real server loading a model: /health says 503 until it is done.
 	loadTime := flag.Duration("load-time", 0, "answer /health with 503 for this long")
 	loadLog := flag.String("load-log", "", "copy this file to stdout before the listening line")
