@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArgsField } from './ArgsField'
 import { ContextField } from './ContextField'
+import { FasterAnswers } from './FasterAnswers'
 import { PlacementSelect } from './PlacementSelect'
 import { useGetHardwareQuery, useGetModelFitQuery, type ModelOptions } from '@app/core/generated'
 import { fitFacts, fitLook, fitWords } from './modelText'
@@ -143,6 +144,10 @@ export function ModelOptionsForm({
             onChange={(placement) => onChange(withFields(options, { placement }))}
           />
           <FitLine modelId={model.id} context={asked} placement={options?.placement} expanded={expanded} />
+          <FasterAnswers
+            value={options?.speculative}
+            onChange={(speculative) => onChange(withFields(options, { speculative }))}
+          />
         </div>
       )}
       <ArgsField
