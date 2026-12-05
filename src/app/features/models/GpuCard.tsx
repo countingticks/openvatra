@@ -56,7 +56,9 @@ export function GpuCard(): React.JSX.Element | null {
   const failed = item?.state === 'error'
   const build = engine.build
   const value: Engine =
-    (build === 'auto' || build === 'cuda') && (status === 'ready' || running) ? 'faster' : 'compatible'
+    (build === 'auto' || build === 'cuda') && (status === 'ready' || status === 'updating' || running)
+      ? 'faster'
+      : 'compatible'
   const nvidia = gpu.vendor === 'nvidia'
   const memory = gpuMemory(gpu, models)
   const percent = (bytes: number): string =>
@@ -85,7 +87,9 @@ export function GpuCard(): React.JSX.Element | null {
   let note: React.ReactNode
   if (custom) note = <span className="min-w-0 truncate">Your own llama-server.exe</span>
   else if (!nvidia) note = <span className="min-w-0 truncate">Vulkan</span>
-  else if (running && item) {
+  else if (status === 'updating' && !failed) {
+    note = <span className="min-w-0 truncate">Faster (updating…) · {progress ?? 0}%</span>
+  } else if (running && item) {
     note = (
       <>
         <span className="min-w-0 truncate">Downloading the faster engine · {progress}%</span>
