@@ -3,6 +3,7 @@ package downloads
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -134,6 +135,58 @@ func TestEnginesInUse(t *testing.T) {
 	if got := Engines(EnginesState{CudaBytes: 730 << 20}).CudaBytes; got != 730<<20 {
 		t.Errorf("cudaBytes = %d, want it echoed", got)
 	}
+}
+
+func TestRemoveOlderEngines(t *testing.T) {
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+
+	t.Run("removes only the older CUDA folders", func(t *testing.T) {
+		dir := t.TempDir()
+		for _, f := range []string{"b1-cuda/llama-server.exe", "b2-cuda.old/llama-server.exe", "b3-cuda/llama-server.exe",
+			"b4-cuda.download/part", "b3-cuda.tmp/part", "notes.txt"} {
+			writeFile(t, filepath.Join(dir, f), "x")
+		}
+		if err := RemoveOlderEngines(dir, "b3"); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]bool{"b1-cuda": false, "b2-cuda.old": false, "b3-cuda": true,
+			"b4-cuda.download": true, "b3-cuda.tmp": true, "notes.txt": true} {
+			if got := exists(filepath.Join(dir, name)); got != want {
+				t.Errorf("%s exists = %v, want %v", name, got, want)
+			}
+		}
+	})
+
+	t.Run("no tag or folder", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "b1-cuda", "llama-server.exe"), "x")
+		if err := RemoveOlderEngines(dir, ""); err != nil || !exists(filepath.Join(dir, "b1-cuda")) {
+			t.Fatalf("empty tag: err = %v, b1-cuda exists = %v; want nil and kept", err, exists(filepath.Join(dir, "b1-cuda")))
+		}
+		if err := RemoveOlderEngines("", "b3"); err != nil {
+			t.Fatalf("empty folder: err = %v, want nil", err)
+		}
+	})
+
+	t.Run("a locked file stays", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("only Windows locks an open file against deletion")
+		}
+		dir := t.TempDir()
+		held := filepath.Join(dir, "b1-cuda", "llama-server.exe")
+		writeFile(t, held, "x")
+		f, err := os.Open(held)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := RemoveOlderEngines(dir, "b3"); err == nil {
+			t.Fatal("err = nil with a held file, want the folder reported")
+		}
+		if !exists(held) {
+			t.Fatal("the held file was removed")
+		}
+	})
 }
 
 func TestPinnedTag(t *testing.T) {

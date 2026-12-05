@@ -2,6 +2,8 @@ package downloads
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,6 +139,34 @@ func cudaStatus(enginesDir, pinnedTag string) string {
 		}
 	}
 	return cudaNone
+}
+
+// RemoveOlderEngines deletes every folder under enginesDir whose name ends in "-cuda" or "-cuda.old" and is not
+// pinnedTag's "-cuda" folder. It returns the folders it could not remove completely (errors.Join of the causes): on
+// Windows a running llama-server's exe and DLLs are locked, so what it uses stays until the next start.
+func RemoveOlderEngines(enginesDir, pinnedTag string) error {
+	if enginesDir == "" || pinnedTag == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(enginesDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || name == pinnedTag+"-cuda" ||
+			!(strings.HasSuffix(name, "-cuda") || strings.HasSuffix(name, "-cuda.old")) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(enginesDir, name)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func hasServer(dir string) bool {

@@ -387,14 +387,24 @@ func run(args []string, stdout, stderr io.Writer) error {
 			picks = nil
 		}
 	}
+	var onEngineReady func()
+	if cuda != nil {
+		// The next load resolves the pinned build, so a partly removed older folder is never started again.
+		onEngineReady = func() { removeOlderEngines(*enginesDir, cuda.Tag, logger) }
+	}
 	dl := downloads.New(downloads.Config{
-		Downloader: dler,
-		Sources:    sources,
-		ModelsDir:  func() string { return resolve().ModelsDir },
-		OnFinish:   lc.Notify,
-		Picks:      picks,
+		Downloader:    dler,
+		Sources:       sources,
+		ModelsDir:     func() string { return resolve().ModelsDir },
+		OnFinish:      lc.Notify,
+		OnEngineReady: onEngineReady,
+		Picks:         picks,
 	})
 	defer dl.Close()
+	if cuda != nil {
+		// In a goroutine: NVIDIA may probe the hardware.
+		go prepareEngines(config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID), env, dl.StartEngine, logger)
+	}
 	remover := removal.New(removal.Config{
 		Resident: lc, Catalog: cat, Downloads: dl, ModelsDir: func() string { return resolve().ModelsDir },
 		List: listModels, Trash: trash.Move, Logger: logger,
@@ -786,6 +796,34 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 		}
 	}
 	return spec
+}
+
+// prepareEngines runs once at start, after the download queue exists. With the pinned CUDA build on disk it removes
+// the older ones; while an older one stands in for a missing pinned build it queues the pinned download by itself
+// (the user chose CUDA once; a pin bump is not a new choice).
+func prepareEngines(s llamaserver.LlamaServerSettings, env llamaserver.Env, startEngine func() error,
+	logger *slog.Logger) {
+	if env.Tag != "" {
+		if info, err := os.Stat(filepath.Join(env.EnginesDir, env.Tag+"-cuda", "llama-server.exe")); err == nil &&
+			info.Mode().IsRegular() {
+			removeOlderEngines(env.EnginesDir, env.Tag, logger)
+			return
+		}
+	}
+	if !s.NeedsUpdate(env) {
+		return
+	}
+	if err := startEngine(); err != nil {
+		logger.Warn("could not queue the CUDA update", "err", err)
+		return
+	}
+	logger.Info("queued the CUDA update", "tag", env.Tag)
+}
+
+func removeOlderEngines(enginesDir, tag string, logger *slog.Logger) {
+	if err := downloads.RemoveOlderEngines(enginesDir, tag); err != nil {
+		logger.Info("older CUDA builds kept until the next start", "err", err)
+	}
 }
 
 // startFunc wraps the engine's start with the two log lines core.log has always had.
