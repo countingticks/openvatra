@@ -506,6 +506,52 @@ func TestCompleteRecordsTheMedianOfTheLastAnswers(t *testing.T) {
 			if !slices.Equal(speedsOf(got), tc.want) || got[0].Spec.Model != "qwen" {
 				t.Fatalf("recorded %+v, want speeds %v", got, tc.want)
 			}
+			// No draft_n: every answer is plain, so plain is the overall median.
+			if !slices.Equal(plainSpeedsOf(got), tc.want) {
+				t.Fatalf("recorded plain speeds %v, want %v", plainSpeedsOf(got), tc.want)
+			}
+		})
+	}
+}
+
+// answerWith is answerAt that also reports drafts[n] as the answer's draft_n.
+func answerWith(speeds []float64, drafts []int) *upstream {
+	return &upstream{handler: func(n int, w http.ResponseWriter, _ *http.Request) {
+		last := fmt.Sprintf(`{"choices":[],"timings":{"predicted_per_second":%v,"draft_n":%d}}`, speeds[n], drafts[n])
+		sse(w, `{"choices":[{"delta":{"content":"hi"}}]}`, last, `[DONE]`)
+	}}
+}
+
+func plainSpeedsOf(ms []Measurement) []float64 {
+	out := make([]float64, len(ms))
+	for i, m := range ms {
+		out[i] = m.PlainTokensPerSecond
+	}
+	return out
+}
+
+func TestCompleteRecordsThePlainSpeedOfAnswersWithNoDrafts(t *testing.T) {
+	cases := map[string]struct {
+		speeds           []float64
+		drafts           []int
+		overall, plainly []float64
+	}{
+		"drafted answers stay out of plain": {[]float64{60, 400, 70}, []int{0, 120, 0},
+			[]float64{60, 230, 70}, []float64{60, 60, 65}},
+		"no plain answer yet": {[]float64{400}, []int{50}, []float64{400}, []float64{0}},
+		"seven plain answers keep five": {[]float64{10, 20, 30, 40, 50, 60, 70}, []int{0, 0, 0, 0, 0, 0, 0},
+			[]float64{10, 15, 20, 25, 30, 40, 50}, []float64{10, 15, 20, 25, 30, 40, 50}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, rec := recordingServer(t, answerWith(tc.speeds, tc.drafts))
+			for range tc.speeds {
+				answer(t, p, "qwen")
+			}
+			got := rec.all()
+			if !slices.Equal(speedsOf(got), tc.overall) || !slices.Equal(plainSpeedsOf(got), tc.plainly) {
+				t.Fatalf("recorded speeds %v, plain %v; want %v, %v", speedsOf(got), plainSpeedsOf(got), tc.overall, tc.plainly)
+			}
 		})
 	}
 }

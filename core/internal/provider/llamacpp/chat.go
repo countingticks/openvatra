@@ -42,6 +42,7 @@ type wireUsage struct {
 
 type wireTimings struct {
 	PredictedPerSecond float64 `json:"predicted_per_second"`
+	DraftN             int     `json:"draft_n"` // tokens drafted for this answer; absent = 0
 }
 
 type wireToolCall struct {
@@ -137,7 +138,7 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 		return res, nil
 	}
 	if err == nil && res.Usage.TokensPerSecond > 0 {
-		p.recordSpeed(l, res.Usage.TokensPerSecond)
+		p.recordSpeed(l, res.Usage.TokensPerSecond, s.drafts)
 	}
 	return res, err
 }
@@ -197,6 +198,7 @@ type stream struct {
 	first  time.Time // first reasoning or text delta
 	usage  *wireUsage
 	tps    float64
+	drafts int // the last timings' draft_n: tokens drafted for this answer
 	finish string
 	calls  map[int]*provider.ToolCall
 	args   map[int]*strings.Builder
@@ -250,7 +252,7 @@ func (s *stream) read(client *http.Client, req *http.Request) error {
 			s.usage = c.Usage
 		}
 		if c.Timings != nil {
-			s.tps = c.Timings.PredictedPerSecond
+			s.tps, s.drafts = c.Timings.PredictedPerSecond, c.Timings.DraftN
 		}
 		if pp := c.PromptProgress; pp != nil {
 			// Not s.send: a report is neither the first token nor a part of the answer.
