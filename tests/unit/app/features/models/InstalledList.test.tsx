@@ -425,7 +425,8 @@ describe('the installed list', () => {
     it('shows Auto for both on a chat model, and neither on an embedding model', async () => {
       const { group } = await openOptionsOf(sized)
 
-      expect(within(group).getByRole('radio', { name: 'Auto' })).toBeChecked()
+      const context = within(group).getByRole('radiogroup', { name: 'Context' })
+      expect(within(context).getByRole('radio', { name: 'Auto' })).toBeChecked()
       expect(within(group).getByRole('combobox', { name: 'Placement' })).toHaveTextContent('Automatic')
       expect(within(group).queryByLabelText('Context size in tokens')).not.toBeInTheDocument()
 
@@ -492,10 +493,61 @@ describe('the installed list', () => {
         [qwen.id]: { args: '--jinja', context: 8192 }
       })
 
-      fireEvent.click(within(group).getByRole('radio', { name: 'Auto' }))
+      const context = within(group).getByRole('radiogroup', { name: 'Context' })
+      fireEvent.click(within(context).getByRole('radio', { name: 'Auto' }))
 
       await waitFor(() => expect(putValues(coreHttp)).toHaveLength(1))
       expect(putValues(coreHttp)[0]?.options).toEqual({ [qwen.id]: { args: '--jinja' } })
+    })
+
+    describe('Faster answers', () => {
+      const fasterGroup = (group: HTMLElement): HTMLElement =>
+        within(group).getByRole('radiogroup', { name: 'Faster answers' })
+
+      it('shows Auto and its hint on a chat model, and nothing on an embedding model', async () => {
+        const { group } = await openOptionsOf(sized)
+
+        expect(within(fasterGroup(group)).getByRole('radio', { name: 'Auto' })).toBeChecked()
+        expect(within(group).getByText(/Guesses the next words and checks them/)).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: `Options for ${nomic.name}` }))
+        const embedding = screen.getByRole('group', { name: `Options for ${nomic.name}` })
+        expect(
+          within(embedding).queryByRole('radiogroup', { name: 'Faster answers' })
+        ).not.toBeInTheDocument()
+      })
+
+      it('Off saves speculative off', async () => {
+        const { coreHttp, group } = await openOptionsOf(sized)
+
+        fireEvent.click(within(fasterGroup(group)).getByRole('radio', { name: 'Off' }))
+
+        await waitFor(() => expect(putValues(coreHttp)).toHaveLength(1))
+        expect(putValues(coreHttp)[0]?.options).toEqual({ [qwen.id]: { speculative: 'off' } })
+      })
+
+      it('Auto removes the key and keeps the other options', async () => {
+        const kept = await openOptionsOf(sized, { [qwen.id]: { args: '--jinja', speculative: 'off' } })
+        fireEvent.click(within(fasterGroup(kept.group)).getByRole('radio', { name: 'Auto' }))
+        await waitFor(() => expect(putValues(kept.coreHttp)).toHaveLength(1))
+        expect(putValues(kept.coreHttp)[0]?.options).toEqual({ [qwen.id]: { args: '--jinja' } })
+        kept.unmount()
+
+        const only = await openOptionsOf(sized, { [qwen.id]: { speculative: 'off' } })
+        fireEvent.click(within(fasterGroup(only.group)).getByRole('radio', { name: 'Auto' }))
+        await waitFor(() => expect(putValues(only.coreHttp)).toHaveLength(1))
+        expect(putValues(only.coreHttp)[0]?.options).toEqual({})
+      })
+
+      it('shows a stored off, and Reset to defaults removes it', async () => {
+        const { coreHttp, group } = await openOptionsOf(sized, { [qwen.id]: { speculative: 'off' } })
+        expect(within(fasterGroup(group)).getByRole('radio', { name: 'Off' })).toBeChecked()
+
+        fireEvent.click(within(group).getByRole('button', { name: 'Reset to defaults' }))
+
+        await waitFor(() => expect(putValues(coreHttp)).toHaveLength(1))
+        expect(putValues(coreHttp)[0]?.options).toEqual({})
+      })
     })
 
     it('offers experts on the CPU to a mixture-of-experts model and layers to the others', async () => {

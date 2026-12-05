@@ -162,6 +162,31 @@ describe('fitFacts', () => {
     expect(fitFacts({ ...choice, ...change }, total).detail).toBe(text)
   })
 
+  it.each<[string, Partial<Choice>, boolean, string]>([
+    [
+      'measured with Faster answers on',
+      { source: 'measured', tokensPerSecond: 24 },
+      true,
+      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second on your recent answers'
+    ],
+    [
+      'an estimate with Faster answers on',
+      { tokensPerSecond: 24 },
+      true,
+      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · about 24 tokens per second'
+    ],
+    [
+      'measured with Faster answers off',
+      { source: 'measured', tokensPerSecond: 24 },
+      false,
+      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second'
+    ]
+  ])('says %s', (_name, change, speculative, text) => {
+    const facts = fitFacts({ ...choice, ...change }, 8 * GB, speculative)
+    expect(facts.detail).toBe(text)
+    expect(facts.speed).toBe(change.source === 'measured' ? '24 tok/s' : '~24 tok/s')
+  })
+
   it.each<[string, Partial<Choice>, number | null, string]>([
     ['fits with a total', { vramBytes: 6.1 * GB }, 12 * GB, '6.1 of 12.0 GB GPU'],
     ['fits under 1 GB of VRAM', { vramBytes: 512 * 1024 ** 2 }, 12 * GB, '512 MB of 12.0 GB GPU'],

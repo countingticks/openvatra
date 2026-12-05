@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArgsField } from './ArgsField'
 import { ContextField } from './ContextField'
+import { FasterAnswers } from './FasterAnswers'
 import { PlacementSelect } from './PlacementSelect'
 import { useGetHardwareQuery, useGetModelFitQuery, type ModelOptions } from '@app/core/generated'
 import { fitFacts, fitLook, fitWords } from './modelText'
@@ -46,8 +47,10 @@ function FitLine({
   modelId,
   context,
   placement,
+  speculative,
   expanded
 }: {
+  speculative: boolean
   modelId: string
   expanded: boolean
   context: number | null | undefined
@@ -63,7 +66,7 @@ function FitLine({
   )
   const hardware = useGetHardwareQuery()
   const choice = fit.currentData
-  const parts = choice ? fitFacts(choice, hardware.data?.gpu?.totalBytes ?? null) : null
+  const parts = choice ? fitFacts(choice, hardware.data?.gpu?.totalBytes ?? null, speculative) : null
   const words = choice ? fitWords(choice.fit) : null
   const look = choice && choice.fit !== 'unknown' ? fitLook[choice.fit] : null
 
@@ -142,7 +145,17 @@ export function ModelOptionsForm({
             moe={model.moe}
             onChange={(placement) => onChange(withFields(options, { placement }))}
           />
-          <FitLine modelId={model.id} context={asked} placement={options?.placement} expanded={expanded} />
+          <FitLine
+            modelId={model.id}
+            context={asked}
+            placement={options?.placement}
+            speculative={options?.speculative !== 'off'}
+            expanded={expanded}
+          />
+          <FasterAnswers
+            value={options?.speculative}
+            onChange={(speculative) => onChange(withFields(options, { speculative }))}
+          />
         </div>
       )}
       <ArgsField

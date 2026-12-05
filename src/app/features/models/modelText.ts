@@ -57,9 +57,12 @@ export interface FitFacts {
   detail: string
 }
 
-/** What a context size and placement would mean for this PC, split for one short line plus a full sentence. */
-export function fitFacts(choice: Choice, gpuTotalBytes: number | null): FitFacts {
-  const detail = fitHint(choice, gpuTotalBytes)
+/**
+ * What a context size and placement would mean for this PC, split for one short line plus a full sentence.
+ * speculative: the model loads with Faster answers on (its stored setting is not 'off').
+ */
+export function fitFacts(choice: Choice, gpuTotalBytes: number | null, speculative = false): FitFacts {
+  const detail = fitHint(choice, gpuTotalBytes, speculative)
   const vram = formatSize(choice.vramBytes)
   const ram = formatSize(choice.ramBytes)
   let facts: string
@@ -95,7 +98,7 @@ export function fitFacts(choice: Choice, gpuTotalBytes: number | null): FitFacts
   return { facts, speed, detail }
 }
 
-function fitHint(choice: Choice, gpuTotalBytes: number | null): string {
+function fitHint(choice: Choice, gpuTotalBytes: number | null, speculative: boolean): string {
   let line = fitLine(choice, gpuTotalBytes)
   if (choice.fit === 'unknown') return line
   const { gpuExpertLayers = 0, expertLayers = 0 } = choice
@@ -106,7 +109,10 @@ function fitHint(choice: Choice, gpuTotalBytes: number | null): string {
   const tokens = Math.max(1, Math.round(choice.tokensPerSecond))
   const speed =
     choice.tokensPerSecond > 0 ? ` · about ${tokens} ${tokens === 1 ? 'token' : 'tokens'} per second` : ''
-  return line + measured + speed
+  // A speed measured while Faster answers was on says so: it is not what the model does without it.
+  const basis =
+    speculative && choice.source === 'measured' && choice.tokensPerSecond > 0 ? ' on your recent answers' : ''
+  return line + measured + speed + basis
 }
 
 function fitLine(choice: Choice, gpuTotalBytes: number | null): string {
