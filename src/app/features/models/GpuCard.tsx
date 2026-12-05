@@ -32,7 +32,7 @@ export function GpuCard(): React.JSX.Element | null {
   const { fresh } = useFreshHardware()
   const { hardware } = useSetup()
   const models = useModels()
-  const { status, custom, item, progress } = useCudaEngine()
+  const { status, custom, item, progress, fallback } = useCudaEngine()
   const { value: engine, update } = useEngineSettings()
   const [startDownload] = useStartDownloadMutation()
   const [cancelDownload] = useCancelDownloadMutation()
@@ -175,6 +175,7 @@ export function GpuCard(): React.JSX.Element | null {
           ))}
           <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">{note}</span>
         </div>
+        {fallback && nvidia && !custom && <p className="text-[12.5px] text-warning">{fallback}</p>}
       </div>
       {problem && (
         <p role="alert" className="pt-2 text-destructive">

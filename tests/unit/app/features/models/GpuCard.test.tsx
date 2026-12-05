@@ -219,6 +219,27 @@ describe('GpuCard', () => {
     await waitFor(() => expect(writes(coreHttp, 'DELETE', '/api/downloads/engine-cuda')).toBe(1))
   })
 
+  describe('the fallback sentence', () => {
+    const sentence =
+      'The previous fast engine didn’t start, so the compatible one is used until the update finishes.'
+
+    it('is shown below the legend while the update runs', async () => {
+      show({ cuda: 'updating', fallback: sentence, engineSettings: { build: 'auto' } })
+      const group = await card()
+
+      expect(await within(group).findByText(sentence)).toBeVisible()
+    })
+
+    it('is left out on an AMD card', async () => {
+      const gpu = { ...exampleHardware.gpu!, name: 'AMD Radeon RX 7800 XT', vendor: 'amd' }
+      show({ cuda: 'updating', fallback: sentence, hardware: { ...exampleHardware, gpu } })
+      const group = await card()
+
+      expect(within(group).getByText('Vulkan')).toBeInTheDocument()
+      expect(within(group).queryByText(sentence)).not.toBeInTheDocument()
+    })
+  })
+
   it('shows a failed download’s error, with Compatible checked', async () => {
     show({
       engineSettings: { build: 'auto' },
