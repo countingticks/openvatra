@@ -128,6 +128,35 @@ test('a custom context size is passed to llama-server', async () => {
     .toMatch(/-c 4096\b.*--fit off|--fit off.*-c 4096\b/)
 })
 
+test('llama-server gets ngram-mod by default and not with Faster answers off', async () => {
+  const coreLog = join(userDataDir, 'logs', 'core.log')
+  const tinyLines = async (): Promise<string[]> => {
+    const text = await readFile(coreLog, 'utf8').catch(() => '')
+    return text.split(/\r?\n/).filter((l) => l.includes('fake-server args:') && l.includes('tiny'))
+  }
+
+  const before = await tinyLines()
+  expect(before.length).toBeGreaterThanOrEqual(1)
+  expect(before.at(-1)).toContain('--spec-type ngram-mod')
+
+  await mainWindow.getByRole('button', { name: 'Settings', exact: true }).click()
+  const dialog = mainWindow.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('button', { name: 'Models' }).click()
+  await dialog.getByRole('button', { name: 'Options for tiny' }).click()
+  await dialog.getByRole('radiogroup', { name: 'Faster answers' }).getByRole('radio', { name: 'Off' }).click()
+  // The new setting reaches llama-server at the next load.
+  await dialog.getByRole('button', { name: 'Unload' }).click()
+  await mainWindow.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  await mainWindow.getByRole('textbox', { name: 'Message' }).fill('hi again')
+  await mainWindow.keyboard.press('Enter')
+  await expect(mainWindow.getByRole('button', { name: 'Model: tiny, loaded. Change model' })).toBeVisible()
+
+  await expect.poll(async () => (await tinyLines()).length).toBe(before.length + 1)
+  expect((await tinyLines()).at(-1)).not.toContain('--spec-type')
+})
+
 test('Manage models… opens Settings on Models with every row closed', async () => {
   await mainWindow.getByRole('button', { name: /^Model:/ }).click()
   await mainWindow.getByRole('button', { name: 'Manage models…' }).click()
