@@ -57,8 +57,10 @@ export interface FitFacts {
   detail: string
 }
 
-/** What a context size and placement would mean for this PC, split for one short line plus a full sentence. */
-/** speculative: the model loads with Faster answers on (its stored setting is not 'off'). */
+/**
+ * What a context size and placement would mean for this PC, split for one short line plus a full sentence.
+ * speculative: the model loads with Faster answers on (its stored setting is not 'off').
+ */
 export function fitFacts(choice: Choice, gpuTotalBytes: number | null, speculative = false): FitFacts {
   const detail = fitHint(choice, gpuTotalBytes, speculative)
   const vram = formatSize(choice.vramBytes)
