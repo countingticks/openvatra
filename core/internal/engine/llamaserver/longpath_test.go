@@ -37,7 +37,7 @@ func TestCommandPrefixesLongModelAndProjector(t *testing.T) {
 		t.Skip("the \\\\?\\ prefix is Windows-only")
 	}
 	dir := `C:\Models\` + strings.Repeat("d", 250) + `\`
-	args := New(fakePath, nil).Command(engine.Spec{Path: dir + "m.gguf", Projector: dir + "mmproj.gguf"}).Args
+	args := New(fakeBuild, nil).Command(engine.Spec{Path: dir + "m.gguf", Projector: dir + "mmproj.gguf"}).Args
 	for flag, want := range map[string]string{"-m": `\\?\` + dir + "m.gguf", "--mmproj": `\\?\` + dir + "mmproj.gguf"} {
 		i := slices.Index(args, flag)
 		if i < 0 || i+1 >= len(args) || args[i+1] != want {

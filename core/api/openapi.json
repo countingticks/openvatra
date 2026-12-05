@@ -1019,18 +1019,50 @@
             "$ref": "#/components/schemas/BundledEngine"
           },
           "cuda": {
-            "description": "ready: installed for the pinned tag; stale: only an older one",
+            "description": "ready: installed for the pinned tag; stale: only an older one; updating: an older one runs while the pinned one downloads",
             "enum": [
               "none",
               "ready",
-              "stale"
+              "stale",
+              "updating"
             ],
             "type": "string"
+          },
+          "cudaBytes": {
+            "description": "size of the CUDA download (both zips); 0 when there is no CUDA pin",
+            "type": "integer"
+          },
+          "fallback": {
+            "description": "why the bundled build runs instead of an older CUDA one; null when it doesn't",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inUse": {
+            "description": "the build the next load starts",
+            "enum": [
+              "bundled",
+              "cuda",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "inUseTag": {
+            "description": "its llama.cpp tag; null for a custom build or when unknown",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "bundled",
-          "cuda"
+          "cuda",
+          "cudaBytes",
+          "inUse",
+          "inUseTag",
+          "fallback"
         ],
         "type": "object"
       },

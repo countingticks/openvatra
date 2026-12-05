@@ -41,14 +41,17 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func fakePath() string { return fakeServer }
+func fakeBuild() Build { return Build{Path: fakeServer, Kind: "bundled"} }
+
+// pathBuild is a build func that only knows a path.
+func pathBuild(p string) func() Build { return func() Build { return Build{Path: p} } }
 
 func TestEngineContract(t *testing.T) {
 	ready := engine.Spec{Model: "fake", Path: "model.gguf", Context: 16384}
 	never := ready
 	never.Args = []string{"-load-time", "1m"}
 	enginetest.Run(t, enginetest.Fixture{
-		New:        func(*testing.T) engine.Engine { return New(fakePath, nil) },
+		New:        func(*testing.T) engine.Engine { return New(fakeBuild, nil) },
 		Ready:      ready,
 		NeverReady: never,
 	})
@@ -83,8 +86,8 @@ func TestCommand(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := New(fakePath, nil).Command(tc.spec)
-			want := engine.Command{Path: fakePath(), Args: tc.want, PortFlag: "--port", Health: "/health"}
+			got := New(fakeBuild, nil).Command(tc.spec)
+			want := engine.Command{Path: fakeServer, Args: tc.want, PortFlag: "--port", Health: "/health"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("command = %+v, want %+v", got, want)
 			}
@@ -93,12 +96,12 @@ func TestCommand(t *testing.T) {
 }
 
 func TestCommandReadsThePathEachTime(t *testing.T) {
-	path := "a.exe"
-	e := New(func() string { return path }, nil)
+	build := pathBuild("a.exe")
+	e := New(func() Build { return build() }, nil)
 	if got := e.Command(engine.Spec{}).Path; got != "a.exe" {
 		t.Fatalf("path = %s", got)
 	}
-	path = "b.exe"
+	build = pathBuild("b.exe")
 	if got := e.Command(engine.Spec{}).Path; got != "b.exe" {
 		t.Fatalf("path = %s after a change", got)
 	}
@@ -106,7 +109,7 @@ func TestCommandReadsThePathEachTime(t *testing.T) {
 
 func TestStartLogsWithModelPrefix(t *testing.T) {
 	var out bytes.Buffer
-	e := New(fakePath, &out)
+	e := New(fakeBuild, &out)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// Every flag core passes a chat server, so the fake is shown to accept them all.
@@ -122,6 +125,79 @@ func TestStartLogsWithModelPrefix(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[fake] fake-server args: -m model.gguf --host 127.0.0.1 -c 8192 --fit on -fitt 384 -lv 4 -fa on -ctk q8_0 -ctv q8_0 -np 1 -ub 1024 --mmproj mmproj.gguf --port ") {
 		t.Fatalf("log = %q, want the arguments line", out.String())
+	}
+}
+
+// olderThenBundled is a build func that offers a missing older CUDA build until the engine records a fallback, then
+// the fake server as the bundled build, the way main's resolver does. reads counts the calls.
+func olderThenBundled(t *testing.T, e **Engine, reads *int) func() Build {
+	missing := filepath.Join(t.TempDir(), "missing.exe")
+	return func() Build {
+		*reads++
+		if *e != nil && (*e).Fallback() != nil {
+			return fakeBuild()
+		}
+		return Build{Path: missing, Kind: "cuda", Older: true}
+	}
+}
+
+func TestStartFallsBackWhenAnOlderBuildFails(t *testing.T) {
+	var e *Engine
+	reads := 0
+	e = New(olderThenBundled(t, &e, &reads), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"})
+	if err != nil {
+		t.Fatalf("start after the fallback: %v", err)
+	}
+	inst.Stop(5 * time.Second)
+	if reads != 2 {
+		t.Fatalf("build read %d times, want 2", reads)
+	}
+	if fb := e.Fallback(); fb == nil || !strings.Contains(fb.Error(), "missing.exe") {
+		t.Fatalf("Fallback = %v, want the older build's start error", fb)
+	}
+}
+
+func TestStartDoesNotFallBackForThePinnedBuild(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.exe")
+	reads := 0
+	e := New(func() Build { reads++; return Build{Path: missing, Kind: "cuda", Tag: "b1"} }, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"}); err == nil {
+		t.Fatal("start of a missing pinned build succeeded")
+	}
+	if reads != 1 || e.Fallback() != nil {
+		t.Fatalf("build read %d times, Fallback = %v; want 1 read and no fallback", reads, e.Fallback())
+	}
+}
+
+func TestStartDoesNotFallBackOnTimeout(t *testing.T) {
+	reads := 0
+	e := New(func() Build { reads++; return Build{Path: fakeServer, Kind: "cuda", Tag: "b1", Older: true} }, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Args: []string{"--load-time", "10s"}}); err == nil {
+		t.Fatal("start that outlives its timeout succeeded")
+	}
+	if reads != 1 || e.Fallback() != nil {
+		t.Fatalf("build read %d times, Fallback = %v; want 1 read and no fallback", reads, e.Fallback())
+	}
+}
+
+func TestStartRetriesOnlyOnce(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.exe")
+	reads := 0
+	e := New(func() Build { reads++; return Build{Path: missing, Kind: "cuda", Tag: "b1", Older: true} }, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"}); err == nil {
+		t.Fatal("start of a missing older build succeeded")
+	}
+	if reads != 2 {
+		t.Fatalf("build read %d times, want 2", reads)
 	}
 }
 
@@ -143,7 +219,7 @@ func TestCheck(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := New(func() string { return tc.path }, nil).Check(context.Background()); got != tc.want {
+			if got := New(pathBuild(tc.path), nil).Check(context.Background()); got != tc.want {
 				t.Fatalf("health = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -241,7 +317,7 @@ func TestNeeds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := New(fakePath, nil).Needs(tt.spec); got != tt.want {
+			if got := New(fakeBuild, nil).Needs(tt.spec); got != tt.want {
 				t.Fatalf("Needs = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -258,7 +334,7 @@ func startLoad(t *testing.T, spec engine.Spec, path string) (engine.Instance, *b
 	if path != "" {
 		spec.Args = []string{"-load-log", path}
 	}
-	inst, err := New(fakePath, &out).Start(ctx, spec)
+	inst, err := New(fakeBuild, &out).Start(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/countingticks/openvatra/core/internal/config"
 )
@@ -43,24 +46,103 @@ type Env struct {
 	EnginesDir string      // --engines-dir
 	Tag        string      // pinned llama.cpp tag (downloads.Engine.Tag); "" = no CUDA build
 	NVIDIA     func() bool // the best GPU is NVIDIA; nil = false. Called only for build auto: it may probe hardware
+	// Older is the folder of the CUDA build to use while the pinned one is missing, "" = none; nil = none. Called
+	// only when the pinned build is missing.
+	Older func() string
 }
 
-// Resolve is the llama-server path core uses, "" when none is known. The rule is the one bundledLlama.ts used: the
-// chosen path, else the CUDA build when it was chosen (or auto on an NVIDIA GPU) and is on disk for the pinned tag,
-// else the bundled one.
-func (s LlamaServerSettings) Resolve(env Env) string {
-	cuda := filepath.Join(env.EnginesDir, env.Tag+"-cuda", "llama-server.exe")
-	switch {
-	case s.Path != nil:
-		return *s.Path
-	case s.Build == "cuda" && env.Tag != "" && isFile(cuda):
-		return cuda
-	case s.Build == "auto" && env.Tag != "" && env.NVIDIA != nil && env.NVIDIA() && isFile(cuda):
-		return cuda
-	case env.LlamaDir != "":
-		return filepath.Join(env.LlamaDir, "llama-server.exe")
+// Build is the llama-server a load starts.
+type Build struct {
+	Path  string // "" = none known
+	Kind  string // "bundled" | "cuda" | "custom" | "" (none known)
+	Tag   string // llama.cpp tag of a CUDA build ("b12994"); "" for bundled, custom and none
+	Older bool   // a CUDA build other than the pinned one
+}
+
+// ResolveBuild is Resolve with what kind of build it picked. The rule: the chosen path, else the CUDA build when
+// it was chosen (or auto on an NVIDIA GPU) and is on disk for the pinned tag, else the newest older CUDA build
+// while the pinned one is missing (a pin bump must not drop the user to the slow build), else the bundled one.
+func (s LlamaServerSettings) ResolveBuild(env Env) Build {
+	if s.Path != nil {
+		return Build{Path: *s.Path, Kind: "custom"}
 	}
-	return ""
+	if s.wantsCUDA(env) {
+		pinned := pinnedExe(env)
+		if isFile(pinned) {
+			return Build{Path: pinned, Kind: "cuda", Tag: env.Tag}
+		}
+		if env.Older != nil {
+			if dir := env.Older(); dir != "" {
+				return Build{
+					Path:  filepath.Join(dir, "llama-server.exe"),
+					Kind:  "cuda",
+					Tag:   strings.TrimSuffix(filepath.Base(dir), "-cuda"),
+					Older: true,
+				}
+			}
+		}
+	}
+	if env.LlamaDir != "" {
+		return Build{Path: filepath.Join(env.LlamaDir, "llama-server.exe"), Kind: "bundled"}
+	}
+	return Build{}
+}
+
+// Resolve is the llama-server path core uses, "" when none is known.
+func (s LlamaServerSettings) Resolve(env Env) string { return s.ResolveBuild(env).Path }
+
+// NeedsUpdate reports whether core should queue the pinned CUDA download at start by itself: the user chose CUDA
+// once (an older build is on disk), so a pin bump is not a new choice.
+func (s LlamaServerSettings) NeedsUpdate(env Env) bool {
+	if s.Path != nil || env.Tag == "" || isFile(pinnedExe(env)) {
+		return false
+	}
+	if env.Older == nil || env.Older() == "" {
+		return false
+	}
+	return s.wantsCUDA(env)
+}
+
+// wantsCUDA reports whether the settings ask for a CUDA build. It calls NVIDIA at most once, and only for auto.
+func (s LlamaServerSettings) wantsCUDA(env Env) bool {
+	if env.Tag == "" {
+		return false
+	}
+	return s.Build == "cuda" || (s.Build == "auto" && env.NVIDIA != nil && env.NVIDIA())
+}
+
+func pinnedExe(env Env) string {
+	return filepath.Join(env.EnginesDir, env.Tag+"-cuda", "llama-server.exe")
+}
+
+var olderName = regexp.MustCompile(`^b(\d+)-cuda$`)
+
+// NewestOlder is the folder under enginesDir named b<N>-cuda, N highest, that holds llama-server.exe and is not
+// pinnedTag's folder; "" when there is none.
+func NewestOlder(enginesDir, pinnedTag string) string {
+	if enginesDir == "" {
+		return ""
+	}
+	entries, err := os.ReadDir(enginesDir)
+	if err != nil {
+		return ""
+	}
+	best, bestN := "", -1
+	for _, e := range entries {
+		m := olderName.FindStringSubmatch(e.Name())
+		if !e.IsDir() || m == nil || e.Name() == pinnedTag+"-cuda" {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= bestN {
+			continue
+		}
+		dir := filepath.Join(enginesDir, e.Name())
+		if isFile(filepath.Join(dir, "llama-server.exe")) {
+			best, bestN = dir, n
+		}
+	}
+	return best
 }
 
 // Effective turns the section into its read-only view.

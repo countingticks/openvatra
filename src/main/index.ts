@@ -35,6 +35,8 @@ function coreExePath(): string {
 
 // Where llama.cpp engines downloaded later live (not in userData: they are large, and Windows can rebuild them).
 function enginesDir(): string {
+  // e2e cores must never update or clean the developer's real engines folder: each run gets its profile's own.
+  if (!app.isPackaged && process.env['OPENVATRA_E2E'] === '1') return join(app.getPath('userData'), 'engines')
   return join(
     process.env['LOCALAPPDATA'] ?? join(app.getPath('home'), 'AppData', 'Local'),
     'OpenVatra',

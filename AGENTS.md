@@ -85,7 +85,8 @@ core/internal/   engine/ and provider/ are seams with one package per implementa
 tests/unit/      Vitest + Testing Library in jsdom (config: vitest.config.mts, setup: tests/setup.ts);
                  query by role or label, the way a user finds things — not by class names;
                  tests/unit/app/ mirrors src/app
-tests/e2e/       Playwright; each run gets a temporary user-data folder (testProfile.ts), never the real one
+tests/e2e/       Playwright; each run gets a temporary user-data folder (testProfile.ts), never the real one; it also
+                 holds that run's own engines folder
 tests/perf/      perf scenarios run by `npm run perf` (Playwright, own config); they measure and print, never assert
 resources/llama/ pinned llama.cpp release (llama.json, licence); the Vulkan build is fetched into bin/ (git-ignored)
 vendor/          git submodules (Open WebUI); never edit files here
