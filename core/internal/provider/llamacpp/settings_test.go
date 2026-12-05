@@ -173,6 +173,10 @@ func TestSettingsValidateContextAndPlacement(t *testing.T) {
 		{"placement experts", ModelOptions{Placement: "experts"}, ""},
 		{"placement layers", ModelOptions{Placement: "layers"}, ""},
 		{"placement cpu", ModelOptions{Placement: "cpu"}, ""},
+		{"speculative fast", ModelOptions{Speculative: "fast"}, `options for "m": speculative must be auto or off`},
+		{"speculative auto", ModelOptions{Speculative: "auto"}, ""},
+		{"speculative off", ModelOptions{Speculative: "off"}, ""},
+		{"speculative empty", ModelOptions{Speculative: ""}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -200,6 +204,19 @@ func TestSettingsSize(t *testing.T) {
 	}{"plain": {0, "auto"}, "unknown": {0, "auto"}, "set": {4096, "cpu"}} {
 		if c, p := r.Size(id); c != want.context || p != want.placement {
 			t.Errorf("Size(%q) = %d %q, want %d %q", id, c, p, want.context, want.placement)
+		}
+	}
+}
+
+func TestSettingsSpeculative(t *testing.T) {
+	s := DefaultSettings()
+	s.Options["off"] = ModelOptions{Speculative: "off"}
+	s.Options["auto"] = ModelOptions{Speculative: "auto"}
+	s.Options["args"] = ModelOptions{Args: "--jinja"}
+	r := s.Resolve("")
+	for id, want := range map[string]string{"unknown": "auto", "off": "off", "auto": "auto", "args": "auto"} {
+		if got := r.Speculative(id); got != want {
+			t.Errorf("Speculative(%q) = %q, want %q", id, got, want)
 		}
 	}
 }

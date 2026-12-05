@@ -557,13 +557,14 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 }
 
 // measuredNeedsFor reads the measured rows of the model spec starts, once per call. Without a database, or when they
-// can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types): fit builds its
-// own specs without them.
+// can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and speculative
+// setting (the draft cache): fit builds its own specs without them.
 func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) needsFor {
 	return func(spec engine.Spec) fit.Needs {
 		inner := needs
 		needs := func(s engine.Spec) engine.Resources {
 			s.Args = spec.Args
+			s.Speculative = spec.Speculative
 			return inner(s)
 		}
 		if db == nil {
@@ -787,6 +788,7 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 	spec := engine.Spec{Model: m.ID, Path: m.Path, Embedding: embedding, Args: modelArgs(c, m.ID)}
 	if !embedding {
 		spec.Shape = loadShape(c, m)
+		spec.Speculative = c.Speculative(m.ID)
 		if choice != nil {
 			spec.Context, spec.Placement = choice.Context, choice.Spec()
 		}

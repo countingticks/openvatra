@@ -417,11 +417,13 @@ func TestSpecFor(t *testing.T) {
 		want      engine.Spec
 	}{
 		"projector on by default": {resolved(""), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape}},
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "auto"}},
 		"no-mmproj in args": {resolved("--no-mmproj"), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Context: 32768, Placement: layers, Shape: noProj, Args: []string{"--no-mmproj"}}},
+			engine.Spec{Model: "qwen", Path: m.Path, Context: 32768, Placement: layers, Shape: noProj, Args: []string{"--no-mmproj"}, Speculative: "auto"}},
 		"user's own args": {resolved("--temp 0.7"), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Args: []string{"--temp", "0.7"}}},
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Args: []string{"--temp", "0.7"}, Speculative: "auto"}},
+		"faster answers off": {llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve(""), m, false,
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "off"}},
 		"embedding has no context and no placement": {resolved(""), m, true,
 			engine.Spec{Model: "qwen", Path: m.Path, Embedding: true}},
 	}
@@ -1000,8 +1002,10 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	want := []string{"-ctk", "f16"}
 	var seen [][]string
+	var seenSpeculative []string
 	rec := func(s engine.Spec) engine.Resources {
 		seen = append(seen, s.Args)
+		seenSpeculative = append(seenSpeculative, s.Speculative)
 		return engine.Resources{}
 	}
 	path := filepath.Join(t.TempDir(), "m.gguf")
@@ -1023,11 +1027,14 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			seen = nil
-			spec := engine.Spec{Model: "m", Path: c.path, Args: want}
+			seen, seenSpeculative = nil, nil
+			spec := engine.Spec{Model: "m", Path: c.path, Args: want, Speculative: "off"}
 			measuredNeedsFor(c.db, rec, logger)(spec)(engine.Spec{Context: 8192})
 			if len(seen) != 1 || !slices.Equal(seen[0], want) {
 				t.Fatalf("the estimate saw args %v, want [%v]", seen, want)
+			}
+			if !slices.Equal(seenSpeculative, []string{"off"}) {
+				t.Fatalf("the estimate saw speculative %q, want [off]", seenSpeculative)
 			}
 		})
 	}

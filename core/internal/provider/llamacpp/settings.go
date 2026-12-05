@@ -35,6 +35,8 @@ type ModelOptions struct {
 	Context *int `json:"context,omitempty"`
 	// Placement is where the weights go; "" = auto, chosen with the context size.
 	Placement string `json:"placement,omitempty" enum:"auto,gpu,experts,layers,cpu"`
+	// Speculative turns speculative decoding on or off for this model's next load; "" = auto.
+	Speculative string `json:"speculative,omitempty" enum:"auto,off"`
 }
 
 // The context sizes a user may set.
@@ -102,6 +104,9 @@ func (s LlamaCppSettings) Validate() error {
 		if !slices.Contains(placements, o.Placement) {
 			return fmt.Errorf("options for %q: placement must be auto, gpu, experts, layers or cpu", id)
 		}
+		if o.Speculative != "" && o.Speculative != "auto" && o.Speculative != "off" {
+			return fmt.Errorf("options for %q: speculative must be auto or off", id)
+		}
 	}
 	return nil
 }
@@ -112,6 +117,7 @@ type Resolved struct {
 	IdleUnloadMinutes         int // 0 = never
 	args                      map[string][]string
 	sizes                     map[string]size
+	speculativeOff            map[string]bool
 }
 
 type size struct {
@@ -121,7 +127,8 @@ type size struct {
 
 // Resolve fills in the defaults; home is os.UserHomeDir(), "" = no default models folder.
 func (s LlamaCppSettings) Resolve(home string) Resolved {
-	r := Resolved{args: make(map[string][]string, len(s.Options)), sizes: make(map[string]size, len(s.Options))}
+	r := Resolved{args: make(map[string][]string, len(s.Options)), sizes: make(map[string]size, len(s.Options)),
+		speculativeOff: map[string]bool{}}
 	switch {
 	case s.ModelsDir != nil:
 		r.ModelsDir = *s.ModelsDir
@@ -148,6 +155,9 @@ func (s LlamaCppSettings) Resolve(home string) Resolved {
 		}
 		if z != (size{}) {
 			r.sizes[id] = z
+		}
+		if o.Speculative == "off" {
+			r.speculativeOff[id] = true
 		}
 	}
 	return r
@@ -180,6 +190,14 @@ func (r Resolved) Size(id string) (context int, placement string) {
 		z.placement = "auto"
 	}
 	return z.context, z.placement
+}
+
+// Speculative is model id's setting as engine.Spec takes it: "off" when its options say so, else "auto".
+func (r Resolved) Speculative(id string) string {
+	if r.speculativeOff[id] {
+		return "off"
+	}
+	return "auto"
 }
 
 // UseMMProj reports whether model id gets its vision projector (when one was found): always, unless its own
