@@ -43,7 +43,7 @@ function layerBlock(files, banned) {
 }
 
 export default defineConfig(
-  { ignores: ['**/node_modules', '**/dist', '**/out', 'src/app/core/generated.ts'] },
+  { ignores: ['**/node_modules', '**/dist', '**/out', '.claude/', 'src/app/core/generated.ts'] },
   tseslint.configs.recommended,
   eslintPluginReact.configs.flat.recommended,
   eslintPluginReact.configs.flat['jsx-runtime'],

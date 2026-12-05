@@ -28,6 +28,9 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: appArgs(userDataDir) })
   mainWindow = await app.firstWindow()
   await seedCoreModels(userDataDir, { llamaServerPath: fakeServer, modelsDir })
+  // The window starts before core has this test's folder and may already show the models in this PC's default
+  // folder; a reload makes it ask core again, now that the folder is the test's own.
+  await mainWindow.reload()
 })
 
 test.afterAll(async () => {
