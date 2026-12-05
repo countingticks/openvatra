@@ -172,6 +172,7 @@ func Discover(root string) ([]Model, error) {
 			m.Shape = engine.Shape{FileBytes: m.SizeBytes}
 		} else {
 			m.Shape.FileBytes = m.SizeBytes
+			m.Shape.MTPLayers = mtpLayers(info.blockCount, info.nextn, blocks)
 			if m.MMProj != "" {
 				if fi, err := os.Stat(m.MMProj); err == nil {
 					m.Shape.ProjectorBytes = fi.Size()

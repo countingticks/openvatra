@@ -588,6 +588,24 @@ func incomplete(kind Kind, blockCount, nextn int, blocks []int) (have int, bad b
 	return have, false
 }
 
+// mtpLayers is nextn when every block from blockCount-nextn up to blockCount is in blocks, else 0: many quants keep
+// the nextn key but strip the MTP tensors, and draft-mtp on such a file fails the load (decision 17).
+func mtpLayers(blockCount, nextn int, blocks []int) int {
+	if nextn <= 0 || blockCount <= nextn || len(blocks) == 0 {
+		return 0
+	}
+	present := map[int]bool{}
+	for _, b := range blocks {
+		present[b] = true
+	}
+	for i := blockCount - nextn; i < blockCount; i++ {
+		if !present[i] {
+			return 0
+		}
+	}
+	return nextn
+}
+
 // CheckHeader parses one file's header from r (general.architecture required, nothing cached) and applies the
 // completeness rule. It returns IncompleteMessage(…) for an incomplete model, "" for a complete or unjudged one.
 // err is non-nil only when the header itself can't be parsed (parseHeader's error).
