@@ -108,6 +108,115 @@ func TestSettingsResolve(t *testing.T) {
 	}
 }
 
+func TestSettingsResolveOlderBuild(t *testing.T) {
+	llamaDir, enginesDir := t.TempDir(), t.TempDir()
+	bundled := filepath.Join(llamaDir, "llama-server.exe")
+	olderDir := filepath.Join(enginesDir, "b1-cuda")
+	olderExe := filepath.Join(olderDir, "llama-server.exe")
+	writeFile(t, olderExe)
+	set := filepath.Join(t.TempDir(), "my-server.exe")
+	// The pin is b2, which is not on disk; Older offers b1.
+	env := func(nvidia bool) Env {
+		return Env{
+			LlamaDir: llamaDir, EnginesDir: enginesDir, Tag: "b2",
+			NVIDIA: func() bool { return nvidia },
+			Older:  func() string { return olderDir },
+		}
+	}
+	older := Build{Path: olderExe, Kind: "cuda", Tag: "b1", Older: true}
+	cases := []struct {
+		name string
+		s    LlamaServerSettings
+		env  Env
+		want Build
+	}{
+		{"auto on NVIDIA, pinned missing", LlamaServerSettings{Build: "auto"}, env(true), older},
+		{"cuda, pinned missing", LlamaServerSettings{Build: "cuda"}, env(false), older},
+		{"bundled with an older one", LlamaServerSettings{Build: "bundled"}, env(true), Build{Path: bundled, Kind: "bundled"}},
+		{"auto not on NVIDIA with an older one", LlamaServerSettings{Build: "auto"}, env(false), Build{Path: bundled, Kind: "bundled"}},
+		{"own path with an older one", LlamaServerSettings{Path: &set, Build: "cuda"}, env(true), Build{Path: set, Kind: "custom"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.s.ResolveBuild(tc.env); got != tc.want {
+				t.Fatalf("ResolveBuild = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("pinned present wins and Older is not called", func(t *testing.T) {
+		pinned := filepath.Join(enginesDir, "b3-cuda", "llama-server.exe")
+		writeFile(t, pinned)
+		calls := 0
+		e := Env{LlamaDir: llamaDir, EnginesDir: enginesDir, Tag: "b3", Older: func() string { calls++; return olderDir }}
+		got := LlamaServerSettings{Build: "cuda"}.ResolveBuild(e)
+		if want := (Build{Path: pinned, Kind: "cuda", Tag: "b3"}); got != want {
+			t.Fatalf("ResolveBuild = %+v, want %+v", got, want)
+		}
+		if calls != 0 {
+			t.Fatalf("Older called %d times, want 0", calls)
+		}
+	})
+}
+
+func TestNewestOlder(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"b9-cuda", "b10-cuda", "b12-cuda", "b13-cuda.download", "x-cuda"} {
+		writeFile(t, filepath.Join(dir, name, "llama-server.exe"))
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "b11-cuda"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := NewestOlder(dir, "b12"), filepath.Join(dir, "b10-cuda"); got != want {
+		t.Fatalf("NewestOlder = %q, want %q", got, want)
+	}
+	if got, want := NewestOlder(dir, "b10"), filepath.Join(dir, "b12-cuda"); got != want {
+		t.Fatalf("NewestOlder with pin b10 = %q, want %q (numeric order)", got, want)
+	}
+	for name, d := range map[string]string{"empty": t.TempDir(), "missing": filepath.Join(dir, "nope"), "unset": ""} {
+		if got := NewestOlder(d, "b12"); got != "" {
+			t.Fatalf("%s folder: NewestOlder = %q, want \"\"", name, got)
+		}
+	}
+}
+
+func TestNeedsUpdate(t *testing.T) {
+	enginesDir := t.TempDir()
+	olderDir := filepath.Join(enginesDir, "b1-cuda")
+	writeFile(t, filepath.Join(olderDir, "llama-server.exe"))
+	writeFile(t, filepath.Join(enginesDir, "b3-cuda", "llama-server.exe"))
+	own := filepath.Join(t.TempDir(), "my-server.exe")
+	env := func(tag string, nvidia bool, older string) Env {
+		return Env{
+			EnginesDir: enginesDir, Tag: tag,
+			NVIDIA: func() bool { return nvidia },
+			Older:  func() string { return older },
+		}
+	}
+	cases := []struct {
+		name string
+		s    LlamaServerSettings
+		env  Env
+		want bool
+	}{
+		{"auto on NVIDIA", LlamaServerSettings{Build: "auto"}, env("b2", true, olderDir), true},
+		{"cuda", LlamaServerSettings{Build: "cuda"}, env("b2", false, olderDir), true},
+		{"bundled", LlamaServerSettings{Build: "bundled"}, env("b2", true, olderDir), false},
+		{"custom path", LlamaServerSettings{Path: &own, Build: "cuda"}, env("b2", true, olderDir), false},
+		{"auto not on NVIDIA", LlamaServerSettings{Build: "auto"}, env("b2", false, olderDir), false},
+		{"pinned present", LlamaServerSettings{Build: "cuda"}, env("b3", true, olderDir), false},
+		{"no older build", LlamaServerSettings{Build: "cuda"}, env("b2", true, ""), false},
+		{"empty tag", LlamaServerSettings{Build: "cuda"}, env("", true, olderDir), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.s.NeedsUpdate(tc.env); got != tc.want {
+				t.Fatalf("NeedsUpdate = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSettingsResolveProbesHardwareOnlyForAuto(t *testing.T) {
 	enginesDir := t.TempDir()
 	writeFile(t, filepath.Join(enginesDir, "b1-cuda", "llama-server.exe"))

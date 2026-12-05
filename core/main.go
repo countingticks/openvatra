@@ -262,6 +262,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// The report measures lazily, on its first Get, so it can exist before the sections do. It asks the engine with
 	// no NVIDIA answer: `auto` then probes with the bundled build (which lists NVIDIA cards too), and the report
 	// never waits for itself.
+	// Set below; Older reads it at call time. After an older CUDA build failed to start in this run, every resolve
+	// (loads, Effective, the hardware probe, /api/engines) picks the bundled build instead.
+	var llama *llamaserver.Engine
+	env.Older = func() string {
+		if llama != nil && llama.Fallback() != nil {
+			return ""
+		}
+		return llamaserver.NewestOlder(*enginesDir, env.Tag)
+	}
 	probeEnv := env
 	hardware := hw.NewChecker(func() string {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).Resolve(probeEnv)
@@ -271,14 +280,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return g != nil && g.Vendor == hw.VendorNVIDIA
 	}
 	registerSections(cfg, env, home)
-	enginePath := func() string {
-		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).Resolve(env)
+	enginePath := func() llamaserver.Build {
+		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(env)
 	}
 	resolve := func() llamacpp.Resolved {
 		return config.Get[llamacpp.LlamaCppSettings](cfg, llamacpp.ID).Resolve(home)
 	}
 	engineSeam := seam.NewRegistry[engine.Engine]()
-	llama := llamaserver.New(enginePath, logOut)
+	llama = llamaserver.New(enginePath, logOut)
 	engineSeam.Register(llama)
 	// Each model's size and placement are chosen for the hardware report.
 	providerSeam := seam.NewRegistry[provider.Provider]()
@@ -378,20 +387,46 @@ func run(args []string, stdout, stderr io.Writer) error {
 			picks = nil
 		}
 	}
+	var onEngineReady func()
+	if cuda != nil {
+		// The next load resolves the pinned build, so a partly removed older folder is never started again.
+		onEngineReady = func() { removeOlderEngines(*enginesDir, cuda.Tag, logger) }
+	}
 	dl := downloads.New(downloads.Config{
-		Downloader: dler,
-		Sources:    sources,
-		ModelsDir:  func() string { return resolve().ModelsDir },
-		OnFinish:   lc.Notify,
-		Picks:      picks,
+		Downloader:    dler,
+		Sources:       sources,
+		ModelsDir:     func() string { return resolve().ModelsDir },
+		OnFinish:      lc.Notify,
+		OnEngineReady: onEngineReady,
+		Picks:         picks,
 	})
 	defer dl.Close()
+	if cuda != nil {
+		// In a goroutine: NVIDIA may probe the hardware.
+		go prepareEngines(config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID), env, dl.StartEngine, logger)
+	}
 	remover := removal.New(removal.Config{
 		Resident: lc, Catalog: cat, Downloads: dl, ModelsDir: func() string { return resolve().ModelsDir },
 		List: listModels, Trash: trash.Move, Logger: logger,
 	})
 	pinned := downloads.PinnedTag(*llamaManifest)
-	engines := func() downloads.EnginesBody { return downloads.Engines(*llamaDir, *enginesDir, pinned) }
+	var cudaBytes int64
+	if cuda != nil {
+		for _, f := range cuda.Files {
+			cudaBytes += f.SizeBytes
+		}
+	}
+	engines := func() downloads.EnginesBody {
+		fallback := ""
+		if llama.Fallback() != nil {
+			fallback = llamaserver.FallbackReason
+		}
+		b := enginePath() // one resolve per call, so the fields agree with each other
+		return downloads.Engines(downloads.EnginesState{
+			LlamaDir: *llamaDir, EnginesDir: *enginesDir, PinnedTag: pinned, CudaBytes: cudaBytes,
+			Kind: b.Kind, Tag: b.Tag, Older: b.Older, Downloads: dl.Items(), Fallback: fallback,
+		})
+	}
 	// The list and the models event show the choice each model loads with, for the config and hardware of the moment.
 	choose := func(m models.Model) *fit.Choice {
 		c := resolve()
@@ -763,11 +798,43 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 	return spec
 }
 
+// prepareEngines runs once at start, after the download queue exists. With the pinned CUDA build on disk it removes
+// the older ones; while an older one stands in for a missing pinned build it queues the pinned download by itself
+// (the user chose CUDA once; a pin bump is not a new choice).
+func prepareEngines(s llamaserver.LlamaServerSettings, env llamaserver.Env, startEngine func() error,
+	logger *slog.Logger) {
+	if env.Tag != "" {
+		if info, err := os.Stat(filepath.Join(env.EnginesDir, env.Tag+"-cuda", "llama-server.exe")); err == nil &&
+			info.Mode().IsRegular() {
+			removeOlderEngines(env.EnginesDir, env.Tag, logger)
+			return
+		}
+	}
+	if !s.NeedsUpdate(env) {
+		return
+	}
+	if err := startEngine(); err != nil {
+		logger.Warn("could not queue the CUDA update", "err", err)
+		return
+	}
+	logger.Info("queued the CUDA update", "tag", env.Tag)
+}
+
+func removeOlderEngines(enginesDir, tag string, logger *slog.Logger) {
+	if err := downloads.RemoveOlderEngines(enginesDir, tag); err != nil {
+		logger.Info("older CUDA builds kept until the next start", "err", err)
+	}
+}
+
 // startFunc wraps the engine's start with the two log lines core.log has always had.
 func startFunc(llama *llamaserver.Engine, logger *slog.Logger) func(context.Context, engine.Spec) (engine.Instance, error) {
 	return func(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
 		logger.Info("starting llama-server", "model", spec.Model, "embedding", spec.Embedding)
+		before := llama.Fallback()
 		inst, err := llama.Start(ctx, spec)
+		if fb := llama.Fallback(); before == nil && fb != nil {
+			logger.Warn("older CUDA build failed to start; using the bundled build", "model", spec.Model, "err", fb)
+		}
 		if err != nil {
 			return nil, err
 		}

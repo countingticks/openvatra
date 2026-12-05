@@ -19,16 +19,19 @@ func getEngines(t *testing.T, engines func() downloads.EnginesBody) *httptest.Re
 }
 
 func TestEnginesEndpoint(t *testing.T) {
-	tag := "b12078"
+	tag, older, reason := "b12078", "b12000", "The previous fast engine didn't start."
 	tests := []struct {
 		name    string
 		engines func() downloads.EnginesBody
 		want    string
 	}{
 		{"reported", func() downloads.EnginesBody {
-			return downloads.EnginesBody{Bundled: downloads.BundledEngine{Tag: &tag}, Cuda: "stale"}
-		}, `{"bundled":{"tag":"b12078"},"cuda":"stale"}`},
-		{"no reader", nil, `{"bundled":{"tag":null},"cuda":"none"}`},
+			return downloads.EnginesBody{Bundled: downloads.BundledEngine{Tag: &tag}, Cuda: "updating",
+				CudaBytes: 765460480, InUse: "cuda", InUseTag: &older, Fallback: &reason}
+		}, `{"bundled":{"tag":"b12078"},"cuda":"updating","cudaBytes":765460480,"inUse":"cuda","inUseTag":"b12000",` +
+			`"fallback":"The previous fast engine didn't start."}`},
+		{"no reader", nil,
+			`{"bundled":{"tag":null},"cuda":"none","cudaBytes":0,"inUse":"bundled","inUseTag":null,"fallback":null}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

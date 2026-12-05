@@ -1166,3 +1166,55 @@ func TestVisionOf(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareEngines(t *testing.T) {
+	writeExe := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "llama-server.exe"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own := filepath.Join(t.TempDir(), "my-server.exe")
+	tests := []struct {
+		name       string
+		s          llamaserver.LlamaServerSettings
+		pinned     bool
+		startErr   error
+		wantStarts int
+		wantOlder  bool // b1-cuda still there afterwards
+		wantLog    string
+	}{
+		{"pinned present removes the older one", llamaserver.LlamaServerSettings{Build: "cuda"}, true, nil, 0, false, ""},
+		{"pinned missing with cuda queues the update", llamaserver.LlamaServerSettings{Build: "cuda"}, false, nil, 1, true, "queued the CUDA update"},
+		{"pinned missing with bundled does nothing", llamaserver.LlamaServerSettings{Build: "bundled"}, false, nil, 0, true, ""},
+		{"custom path does nothing", llamaserver.LlamaServerSettings{Path: &own, Build: "cuda"}, false, nil, 0, true, ""},
+		{"a refused start is logged", llamaserver.LlamaServerSettings{Build: "cuda"}, false, errors.New("busy"), 1, true, "could not queue the CUDA update"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			older := filepath.Join(dir, "b1-cuda")
+			writeExe(t, older)
+			if tt.pinned {
+				writeExe(t, filepath.Join(dir, "b2-cuda"))
+			}
+			env := llamaserver.Env{EnginesDir: dir, Tag: "b2", NVIDIA: func() bool { return true },
+				Older: func() string { return llamaserver.NewestOlder(dir, "b2") }}
+			var log bytes.Buffer
+			starts := 0
+			prepareEngines(tt.s, env, func() error { starts++; return tt.startErr }, slog.New(slog.NewTextHandler(&log, nil)))
+			if starts != tt.wantStarts {
+				t.Errorf("startEngine called %d times, want %d", starts, tt.wantStarts)
+			}
+			if _, err := os.Stat(older); (err == nil) != tt.wantOlder {
+				t.Errorf("b1-cuda exists = %v, want %v", err == nil, tt.wantOlder)
+			}
+			if !strings.Contains(log.String(), tt.wantLog) {
+				t.Errorf("log = %q, want %q", log.String(), tt.wantLog)
+			}
+		})
+	}
+}

@@ -750,8 +750,16 @@ export type BundledEngine = {
 }
 export type EnginesBody = {
   bundled: BundledEngine
-  /** ready: installed for the pinned tag; stale: only an older one */
-  cuda: 'none' | 'ready' | 'stale'
+  /** ready: installed for the pinned tag; stale: only an older one; updating: an older one runs while the pinned one downloads */
+  cuda: 'none' | 'ready' | 'stale' | 'updating'
+  /** size of the CUDA download (both zips); 0 when there is no CUDA pin */
+  cudaBytes: number
+  /** why the bundled build runs instead of an older CUDA one; null when it doesn't */
+  fallback: string | null
+  /** the build the next load starts */
+  inUse: 'bundled' | 'cuda' | 'custom'
+  /** its llama.cpp tag; null for a custom build or when unknown */
+  inUseTag: string | null
 }
 export type Hello = {
   head: number

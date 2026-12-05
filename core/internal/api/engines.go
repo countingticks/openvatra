@@ -13,7 +13,7 @@ func engineRoutes(engines func() downloads.EnginesBody) []Route {
 		JSON(http.MethodGet, "/api/engines", UI, "getEngines", "The llama.cpp builds on this PC",
 			func(context.Context, struct{}) (downloads.EnginesBody, error) {
 				if engines == nil {
-					return downloads.EnginesBody{Cuda: "none"}, nil
+					return downloads.EnginesBody{Cuda: "none", InUse: "bundled"}, nil
 				}
 				return engines(), nil
 			}),
