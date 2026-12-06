@@ -62,6 +62,7 @@ var layers = map[string]pkg{
 	"removal":     {layer: application},
 	"run":         {layer: application},
 	"sched":       {layer: application},
+	"search":      {layer: application},
 
 	"api":         {layer: adapter},
 	"api/openapi": {layer: adapter},
