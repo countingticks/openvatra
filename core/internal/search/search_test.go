@@ -68,7 +68,7 @@ type fixture struct {
 	dir      string
 	log      *bytes.Buffer
 	mu       sync.Mutex
-	settings search.Settings
+	settings search.SearchSettings
 }
 
 func newFixture(t *testing.T, provider string) *fixture {
@@ -94,10 +94,10 @@ func (f *fixture) set(provider string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u := f.searxng.URL
-	f.settings = search.Settings{Provider: provider, SearxngURL: &u}
+	f.settings = search.SearchSettings{Provider: provider, SearxngURL: &u}
 }
 
-func (f *fixture) current() search.Settings {
+func (f *fixture) current() search.SearchSettings {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.settings
@@ -118,22 +118,22 @@ func ptr(s string) *string { return &s }
 func TestValidate(t *testing.T) {
 	cases := []struct {
 		name string
-		s    search.Settings
+		s    search.SearchSettings
 		want string // "" = valid
 	}{
 		{"defaults", search.DefaultSettings(), ""},
-		{"brave", search.Settings{Provider: "brave"}, ""},
-		{"searxng", search.Settings{Provider: "searxng", SearxngURL: ptr("http://localhost:8888")}, ""},
-		{"https with path", search.Settings{Provider: "none", SearxngURL: ptr("https://searx.example.org/sx/")}, ""},
-		{"unknown provider", search.Settings{Provider: "google"}, "provider must be none, brave or searxng"},
-		{"empty provider", search.Settings{}, "provider must be none, brave or searxng"},
-		{"not http", search.Settings{Provider: "none", SearxngURL: ptr("ftp://localhost")}, "searxngUrl must be an http or https address"},
-		{"relative", search.Settings{Provider: "none", SearxngURL: ptr("localhost:8888")}, "searxngUrl must be an http or https address"},
-		{"no host", search.Settings{Provider: "none", SearxngURL: ptr("http:///search")}, "searxngUrl must be an http or https address"},
-		{"query", search.Settings{Provider: "none", SearxngURL: ptr("http://localhost:8888/?q=x")}, "searxngUrl must be an http or https address"},
-		{"fragment", search.Settings{Provider: "none", SearxngURL: ptr("http://localhost:8888/#top")}, "searxngUrl must be an http or https address"},
-		{"too long", search.Settings{Provider: "none", SearxngURL: ptr("http://localhost/" + strings.Repeat("a", 2000))}, "searxngUrl must be an http or https address"},
-		{"searxng without url", search.Settings{Provider: "searxng"}, "searxngUrl is required for SearXNG"},
+		{"brave", search.SearchSettings{Provider: "brave"}, ""},
+		{"searxng", search.SearchSettings{Provider: "searxng", SearxngURL: ptr("http://localhost:8888")}, ""},
+		{"https with path", search.SearchSettings{Provider: "none", SearxngURL: ptr("https://searx.example.org/sx/")}, ""},
+		{"unknown provider", search.SearchSettings{Provider: "google"}, "provider must be none, brave or searxng"},
+		{"empty provider", search.SearchSettings{}, "provider must be none, brave or searxng"},
+		{"not http", search.SearchSettings{Provider: "none", SearxngURL: ptr("ftp://localhost")}, "searxngUrl must be an http or https address"},
+		{"relative", search.SearchSettings{Provider: "none", SearxngURL: ptr("localhost:8888")}, "searxngUrl must be an http or https address"},
+		{"no host", search.SearchSettings{Provider: "none", SearxngURL: ptr("http:///search")}, "searxngUrl must be an http or https address"},
+		{"query", search.SearchSettings{Provider: "none", SearxngURL: ptr("http://localhost:8888/?q=x")}, "searxngUrl must be an http or https address"},
+		{"fragment", search.SearchSettings{Provider: "none", SearxngURL: ptr("http://localhost:8888/#top")}, "searxngUrl must be an http or https address"},
+		{"too long", search.SearchSettings{Provider: "none", SearxngURL: ptr("http://localhost/" + strings.Repeat("a", 2000))}, "searxngUrl must be an http or https address"},
+		{"searxng without url", search.SearchSettings{Provider: "searxng"}, "searxngUrl is required for SearXNG"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

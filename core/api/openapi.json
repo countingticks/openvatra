@@ -2695,6 +2695,30 @@
         ],
         "type": "object"
       },
+      "SearchSettings": {
+        "properties": {
+          "provider": {
+            "enum": [
+              "none",
+              "brave",
+              "searxng"
+            ],
+            "type": "string"
+          },
+          "searxngUrl": {
+            "description": "your SearXNG's address, e.g. http://localhost:8888; null = none",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "searxngUrl"
+        ],
+        "type": "object"
+      },
       "SectionEntry": {
         "properties": {
           "effective": {},
@@ -4243,6 +4267,114 @@
           }
         },
         "summary": "Replace the provider.llamacpp config section if rev is still current",
+        "tags": [
+          "config"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/config/search": {
+      "get": {
+        "operationId": "getConfigSearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "rev": {
+                      "type": "integer"
+                    },
+                    "value": {
+                      "$ref": "#/components/schemas/SearchSettings"
+                    }
+                  },
+                  "required": [
+                    "rev",
+                    "value"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: internal."
+          }
+        },
+        "summary": "The search config section",
+        "tags": [
+          "config"
+        ],
+        "x-scope": "ui"
+      },
+      "put": {
+        "operationId": "putConfigSearch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "rev": {
+                    "type": "integer"
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/SearchSettings"
+                  }
+                },
+                "required": [
+                  "rev",
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "rev": {
+                      "type": "integer"
+                    },
+                    "value": {
+                      "$ref": "#/components/schemas/SearchSettings"
+                    }
+                  },
+                  "required": [
+                    "rev",
+                    "value"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+          }
+        },
+        "summary": "Replace the search config section if rev is still current",
         "tags": [
           "config"
         ],

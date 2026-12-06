@@ -136,6 +136,14 @@ const injectedRtkApi = api
         query: (queryArg) => ({ url: `/api/config/provider.llamacpp`, method: 'PUT', body: queryArg.body }),
         invalidatesTags: ['config']
       }),
+      getConfigSearch: build.query<GetConfigSearchApiResponse, GetConfigSearchApiArg>({
+        query: () => ({ url: `/api/config/search` }),
+        providesTags: ['config']
+      }),
+      putConfigSearch: build.mutation<PutConfigSearchApiResponse, PutConfigSearchApiArg>({
+        query: (queryArg) => ({ url: `/api/config/search`, method: 'PUT', body: queryArg.body }),
+        invalidatesTags: ['config']
+      }),
       listDownloads: build.query<ListDownloadsApiResponse, ListDownloadsApiArg>({
         query: () => ({ url: `/api/downloads` }),
         providesTags: ['downloads']
@@ -407,6 +415,21 @@ export type PutConfigProviderLlamacppApiArg = {
   body: {
     rev: number
     value: LlamaCppSettings
+  }
+}
+export type GetConfigSearchApiResponse = /** status 200 OK */ {
+  rev: number
+  value: SearchSettings
+}
+export type GetConfigSearchApiArg = void
+export type PutConfigSearchApiResponse = /** status 200 OK */ {
+  rev: number
+  value: SearchSettings
+}
+export type PutConfigSearchApiArg = {
+  body: {
+    rev: number
+    value: SearchSettings
   }
 }
 export type ListDownloadsApiResponse = /** status 200 OK */ DownloadsBody
@@ -746,6 +769,11 @@ export type LlamaCppSettings = {
   options: {
     [key: string]: ModelOptions
   }
+}
+export type SearchSettings = {
+  provider: 'none' | 'brave' | 'searxng'
+  /** your SearXNG's address, e.g. http://localhost:8888; null = none */
+  searxngUrl: string | null
 }
 export type DownloadItem = {
   bytes: number
@@ -1322,6 +1350,8 @@ export const {
   usePutConfigEngineLlamaserverMutation,
   useGetConfigProviderLlamacppQuery,
   usePutConfigProviderLlamacppMutation,
+  useGetConfigSearchQuery,
+  usePutConfigSearchMutation,
   useListDownloadsQuery,
   useStartDownloadMutation,
   useCancelDownloadMutation,

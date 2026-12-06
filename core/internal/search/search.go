@@ -24,17 +24,17 @@ const (
 	testTimeout = 10 * time.Second
 )
 
-// Settings is the "search" config section.
-type Settings struct {
+// SearchSettings is the "search" config section.
+type SearchSettings struct {
 	Provider   string  `json:"provider" enum:"none,brave,searxng"`
 	SearxngURL *string `json:"searxngUrl" doc:"your SearXNG's address, e.g. http://localhost:8888; null = none"`
 }
 
 // DefaultSettings is web search off.
-func DefaultSettings() Settings { return Settings{Provider: "none"} }
+func DefaultSettings() SearchSettings { return SearchSettings{Provider: "none"} }
 
 // Validate checks the provider and the SearXNG address.
-func (s Settings) Validate() error {
+func (s SearchSettings) Validate() error {
 	switch s.Provider {
 	case "none", "brave", "searxng":
 	default:
@@ -60,12 +60,12 @@ func validURL(raw string) bool {
 
 // Config is what a Service needs.
 type Config struct {
-	Dir       string          // the data folder; the key is Dir/secrets/search.key
-	Settings  func() Settings // the live section
-	BraveBase string          // "" = Brave's API; --search-base
-	Version   string          // for the User-Agent "OpenVatra/<version>"
-	Client    *http.Client    // for the searchers; nil = a client with a 10 s timeout
-	Logger    *slog.Logger    // nil = discard
+	Dir       string                // the data folder; the key is Dir/secrets/search.key
+	Settings  func() SearchSettings // the live section
+	BraveBase string                // "" = Brave's API; --search-base
+	Version   string                // for the User-Agent "OpenVatra/<version>"
+	Client    *http.Client          // for the searchers; nil = a client with a 10 s timeout
+	Logger    *slog.Logger          // nil = discard
 }
 
 // Service searches with the provider the live settings name and fetches the pages found.
@@ -124,7 +124,7 @@ func (s *Service) Status() Status {
 }
 
 // settings is the live "search" section.
-func (s *Service) settings() Settings {
+func (s *Service) settings() SearchSettings {
 	if s.cfg.Settings == nil {
 		return DefaultSettings()
 	}
