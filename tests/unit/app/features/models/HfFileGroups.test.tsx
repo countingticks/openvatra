@@ -106,6 +106,18 @@ describe('a Hugging Face repo opened to its quants', () => {
     expect(within(dialog).getByText('Slower')).toBeInTheDocument()
   })
 
+  it('shows the speed word of a quant with its tooltip, and none when the speed is unknown', async () => {
+    const { dialog, chevron } = await openRepo(
+      listing([group({ speed: 'fast', tokensPerSecond: 40 }), group({ quant: 'Q8_0', sizeBytes: 8 * GB })])
+    )
+
+    fireEvent.click(chevron)
+
+    await within(dialog).findByText('Q8_0')
+    expect(within(dialog).getByText('fast')).toHaveAttribute('title', 'About 40 tokens per second (estimate)')
+    expect(within(dialog).getAllByText(/^(fast|usable|slow)$/)).toHaveLength(1)
+  })
+
   it('downloads a quant that fits', async () => {
     const { coreHttp, dialog, chevron } = await openRepo(listing([group()]))
     fireEvent.click(chevron)
