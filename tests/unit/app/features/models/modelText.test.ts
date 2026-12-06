@@ -7,6 +7,8 @@ import {
   formatContext,
   pickerDetail,
   shortContext,
+  speedTitle,
+  speedWords,
   stateDot
 } from '@app/features/models/modelText'
 
@@ -97,6 +99,7 @@ describe('fitFacts', () => {
         gpuExpertLayers: 16,
         expertLayers: 40,
         source: 'measured',
+        speedSource: 'measured',
         tokensPerSecond: 34,
         vramBytes: 10.4 * GB,
         ramBytes: 12.8 * GB
@@ -132,7 +135,7 @@ describe('fitFacts', () => {
     ['unknown', { fit: 'unknown' }, 8 * GB, "32K tokens · memory use can't be estimated for this model"],
     [
       'measured, with its speed',
-      { source: 'measured', tokensPerSecond: 23.6 },
+      { source: 'measured', speedSource: 'measured', tokensPerSecond: 23.6 },
       8 * GB,
       '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second'
     ],
@@ -150,7 +153,7 @@ describe('fitFacts', () => {
     ],
     [
       'unknown, measured and fast',
-      { fit: 'unknown', source: 'measured', tokensPerSecond: 12 },
+      { fit: 'unknown', source: 'measured', speedSource: 'measured', tokensPerSecond: 12 },
       8 * GB,
       "32K tokens · memory use can't be estimated for this model"
     ],
@@ -167,26 +170,32 @@ describe('fitFacts', () => {
   it.each<[string, Partial<Choice>, boolean, string]>([
     [
       'measured with Faster answers on',
-      { source: 'measured', tokensPerSecond: 24 },
+      { source: 'measured', speedSource: 'measured', tokensPerSecond: 24 },
       true,
       '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second on your recent answers'
     ],
     [
-      'an estimate with Faster answers on',
-      { tokensPerSecond: 24 },
+      'a measured speed with estimated memory and Faster answers on',
+      { source: 'estimate', speedSource: 'measured', tokensPerSecond: 24 },
       true,
-      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · about 24 tokens per second'
+      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · about 24 tokens per second on your recent answers'
+    ],
+    [
+      'an estimate with Faster answers on',
+      { speedSource: 'estimate', tokensPerSecond: 24 },
+      true,
+      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · about 24 tokens per second (estimate)'
     ],
     [
       'measured with Faster answers off',
-      { source: 'measured', tokensPerSecond: 24 },
+      { source: 'measured', speedSource: 'measured', tokensPerSecond: 24 },
       false,
       '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second'
     ]
   ])('says %s', (_name, change, speculative, text) => {
     const facts = fitFacts({ ...choice, ...change }, 8 * GB, speculative)
     expect(facts.detail).toBe(text)
-    expect(facts.speed).toBe(change.source === 'measured' ? '24 tok/s' : '~24 tok/s')
+    expect(facts.speed).toBe(change.speedSource === 'measured' ? '24 tok/s' : '~24 tok/s')
   })
 
   it.each<[string, Partial<Choice>, number | null, string]>([
@@ -225,13 +234,39 @@ describe('fitFacts', () => {
 
   it.each<[string, Partial<Choice>, string]>([
     ['an estimate', { tokensPerSecond: 41.6 }, '~42 tok/s'],
-    ['a measurement', { tokensPerSecond: 42, source: 'measured' }, '42 tok/s'],
+    ['an estimate with its source', { tokensPerSecond: 62, speedSource: 'estimate' }, '~62 tok/s'],
+    ['a measurement', { tokensPerSecond: 42, speedSource: 'measured' }, '42 tok/s'],
+    [
+      'a measured speed with estimated memory',
+      { tokensPerSecond: 24, source: 'estimate', speedSource: 'measured' },
+      '24 tok/s'
+    ],
     ['a speed under one', { tokensPerSecond: 0.4 }, '~1 tok/s'],
     ['no speed', { tokensPerSecond: 0 }, ''],
     ['too big with a speed', { fit: 'tooBig', tokensPerSecond: 20 }, ''],
     ['unknown with a speed', { fit: 'unknown', tokensPerSecond: 20 }, '']
   ])('writes the speed of %s', (_name, change, speed) => {
     expect(fitFacts({ ...choice, ...change }, 8 * GB).speed).toBe(speed)
+  })
+})
+
+describe('speedWords', () => {
+  it.each<[Choice['speed'], string | null]>([
+    ['fast', 'fast'],
+    ['usable', 'usable'],
+    ['slow', 'slow'],
+    ['unknown', null]
+  ])('words %s as %s', (speed, word) => {
+    expect(speedWords(speed)).toBe(word)
+  })
+})
+
+describe('speedTitle', () => {
+  it.each<[number, 'estimate' | 'measured', string]>([
+    [34.6, 'estimate', 'About 35 tokens per second (estimate)'],
+    [0.7, 'measured', 'About 1 token per second (measured)']
+  ])('titles %s as %s', (tokens, source, text) => {
+    expect(speedTitle(tokens, source)).toBe(text)
   })
 })
 
