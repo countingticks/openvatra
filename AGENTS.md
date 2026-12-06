@@ -28,7 +28,7 @@ owned by its package (`core/internal/engine/llamaserver`, `core/internal/provide
 Electron · React 19 · TypeScript (strict) · Redux Toolkit + RTK Query · Tailwind CSS + shadcn/ui ·
 Fontsource (Geist, Geist Mono, Source Serif 4; bundled, never loaded from the web) · pdfjs-dist (PDF text, in the renderer) ·
 electron-vite · Vitest + React Testing Library · Playwright (Electron) · GitHub Actions ·
-Go (standard library plus `golang.org/x/sys` and the SQLite driver `modernc.org/sqlite`) for `core/`, the local program that will own the services.
+Go (standard library plus `golang.org/x/sys`, `golang.org/x/net/html` and the SQLite driver `modernc.org/sqlite`) for `core/`, the local program that will own the services.
 Do not add dependencies outside this list without asking.
 
 ## Commands
@@ -113,6 +113,7 @@ vendor/          git submodules (Open WebUI); never edit files here
   permission, reading the clipboard included, is denied.
 - Never load remote web pages inside the app; open external links in the default browser (http/https only).
 - Services listen on `127.0.0.1` only. `core` also requires its token on every request; never log the token.
+- core's page fetcher reaches public addresses only; a local SearXNG the user set is the one exception.
 - `data/core.json` holds the shell token and is readable by the current user only (protected DACL); never copy
   it elsewhere or log its contents.
 - Never commit secrets, tokens, keys, `.env` files or model files.
