@@ -225,30 +225,6 @@ func TestModelFitPlainSpeedKeepsTheOtherMeasurements(t *testing.T) {
 		ModelFit{FitPlace: p, Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 40, PlainTokensPerSecond: 25})
 }
 
-func TestPlainSpeedsListsEveryModelsRowsWithAPlainSpeed(t *testing.T) {
-	s := newStore(t)
-	m, p := fitFixture()
-	other := FitModel{ModelID: "gemma", FileBytes: 2000, FileMtime: time.Unix(1700000000, 5)}
-	p2 := FitPlace{Context: 8192, Placement: "cpu"}
-	p3 := FitPlace{Context: 16384, Placement: "gpu"}
-	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
-	must(0, s.RecordFitPlainSpeed(ctx, m, p, 25))
-	must(0, s.RecordFitPlainSpeed(ctx, other, p2, 7))
-	must(0, s.RecordFitSpeed(ctx, m, p3, 30)) // an overall speed only
-	got := must(s.PlainSpeeds(ctx))
-	for i := range got {
-		got[i].MeasuredAt = time.Time{}
-	}
-	slices.SortFunc(got, func(a, b PlainSpeed) int { return compareStrings(a.ModelID, b.ModelID) })
-	want := []PlainSpeed{
-		{ModelID: "gemma", FileBytes: 2000, ModelFit: ModelFit{FitPlace: off(p2), PlainTokensPerSecond: 7}},
-		{ModelID: "qwen", FileBytes: 1000, ModelFit: ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, PlainTokensPerSecond: 25}},
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("plain speeds = %+v, want %+v", got, want)
-	}
-}
-
 func TestMigration0015KeepsOldRowsAsOff(t *testing.T) {
 	dir := t.TempDir()
 	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 14), "migrations")

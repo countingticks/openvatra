@@ -63,8 +63,6 @@ describe('fitFacts', () => {
     ramBytes: 2 * GB,
     vramBytes: 6 * GB,
     tokensPerSecond: 0,
-    speed: 'unknown',
-    speedSource: 'unknown',
     source: 'estimate'
   }
 

@@ -55,8 +55,6 @@ type Choice struct {
 	ExpertLayers    int `json:"expertLayers,omitempty"`
 	// TokensPerSecond is how fast answers came on this size and placement; 0 = not known.
 	TokensPerSecond float64 `json:"tokensPerSecond"`
-	Speed           string  `json:"speed" enum:"fast,usable,slow,unknown"`
-	SpeedSource     string  `json:"speedSource" enum:"estimate,measured,unknown"`
 }
 
 // PlacementName is the inverse of Choice.Spec.
@@ -152,8 +150,7 @@ func (f fitter) unknown(context int, placement string, capped bool) Choice {
 	if placement != PlaceCPU && placement != PlaceExperts {
 		placement = PlaceGPU // layers can't be counted without the estimate, auto has nothing to go on
 	}
-	return Choice{Context: context, Placement: placement, Fit: FitUnknown, Source: "unknown", Capped: capped,
-		Speed: SpeedUnknown, SpeedSource: SpeedSourceUnknown}
+	return Choice{Context: context, Placement: placement, Fit: FitUnknown, Source: "unknown", Capped: capped}
 }
 
 // steps are the context sizes to try for this model.
@@ -214,7 +211,7 @@ func (f fitter) build(context int, placement string, layers int) Choice {
 	c := Choice{
 		Context: context, Placement: placement, Layers: layers, Fit: fit,
 		VRAMBytes: res.VRAMBytes, RAMBytes: res.RAMBytes, Source: res.Source,
-		TokensPerSecond: res.TokensPerSecond, Speed: SpeedUnknown, SpeedSource: SpeedSourceUnknown,
+		TokensPerSecond: res.TokensPerSecond,
 	}
 	if placement == PlaceExperts && res.GPUExpertLayers > 0 {
 		c.GPUExpertLayers, c.ExpertLayers = res.GPUExpertLayers, f.shape.Layers
