@@ -5,6 +5,7 @@ import { FasterAnswers } from './FasterAnswers'
 import { PlacementSelect } from './PlacementSelect'
 import { useGetHardwareQuery, useGetModelFitQuery, type ModelOptions } from '@app/core/generated'
 import { fitFacts, fitLook, fitWords } from './modelText'
+import { SpeedWord } from './SpeedWord'
 import type { ModelInfo } from '@app/core/types'
 
 interface ModelOptionsFormProps {
@@ -81,6 +82,14 @@ function FitLine({
           <look.icon aria-hidden className="size-3.5" />
           {words}
         </span>
+      )}
+      {choice && (
+        <SpeedWord
+          speed={choice.speed}
+          tokensPerSecond={choice.tokensPerSecond}
+          source={choice.speedSource === 'measured' ? 'measured' : 'estimate'}
+          fit={choice.fit}
+        />
       )}
       {parts && (
         <>

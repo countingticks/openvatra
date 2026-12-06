@@ -48,6 +48,19 @@ export function fitWords(fit: Choice['fit']): string | null {
   }
 }
 
+type Speed = Choice['speed']
+
+/** "fast", "usable", "slow"; null for unknown. */
+export function speedWords(speed: Speed): string | null {
+  return speed === 'unknown' ? null : speed
+}
+
+/** "About 35 tokens per second (estimate)"; the number is a whole number, at least 1. */
+export function speedTitle(tokensPerSecond: number, source: 'estimate' | 'measured'): string {
+  const tokens = Math.max(1, Math.round(tokensPerSecond))
+  return `About ${tokens} ${tokens === 1 ? 'token' : 'tokens'} per second (${source})`
+}
+
 export interface FitFacts {
   /** The memory facts, e.g. "6.1 of 12.0 GB GPU"; for unknown "Memory use can't be estimated". */
   facts: string
@@ -94,7 +107,7 @@ export function fitFacts(choice: Choice, gpuTotalBytes: number | null, speculati
   const speed =
     choice.fit === 'tooBig' || choice.fit === 'unknown' || choice.tokensPerSecond <= 0
       ? ''
-      : `${choice.source === 'measured' ? '' : '~'}${tokens} tok/s`
+      : `${choice.speedSource === 'measured' ? '' : '~'}${tokens} tok/s`
   return { facts, speed, detail }
 }
 
@@ -107,11 +120,16 @@ function fitHint(choice: Choice, gpuTotalBytes: number | null, speculative: bool
   }
   const measured = choice.source === 'measured' ? ' · measured' : ''
   const tokens = Math.max(1, Math.round(choice.tokensPerSecond))
+  const estimate = choice.speedSource === 'estimate' ? ' (estimate)' : ''
   const speed =
-    choice.tokensPerSecond > 0 ? ` · about ${tokens} ${tokens === 1 ? 'token' : 'tokens'} per second` : ''
+    choice.tokensPerSecond > 0
+      ? ` · about ${tokens} ${tokens === 1 ? 'token' : 'tokens'} per second${estimate}`
+      : ''
   // A speed measured while Faster answers was on says so: it is not what the model does without it.
   const basis =
-    speculative && choice.source === 'measured' && choice.tokensPerSecond > 0 ? ' on your recent answers' : ''
+    speculative && choice.speedSource === 'measured' && choice.tokensPerSecond > 0
+      ? ' on your recent answers'
+      : ''
   return line + measured + speed + basis
 }
 

@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { LlamaCppSettings } from '@app/core/generated'
+import type { Choice, LlamaCppSettings } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import { coreWrites, fitQueries } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
@@ -129,6 +129,33 @@ describe('the installed list', () => {
         'title',
         expect.stringMatching(/^\S+ tokens · CPU only: slower · 6\.0 GB RAM$/)
       )
+    })
+
+    it.each<[string, Partial<Choice>, boolean]>([
+      ['a fast estimate', { speed: 'fast', speedSource: 'estimate', tokensPerSecond: 62 }, true],
+      [
+        'a too big fit with a speed',
+        { fit: 'tooBig', speed: 'fast', speedSource: 'estimate', tokensPerSecond: 62 },
+        false
+      ],
+      ['an unknown speed', { speed: 'unknown', speedSource: 'unknown', tokensPerSecond: 0 }, false]
+    ])('shows the speed word for %s only when it applies', async (_name, change, shown) => {
+      const rendered = await openModels(chosen, { coreState: ready, models: [qwen, nomic] })
+      rendered.coreHttp.fit = { ...rendered.coreHttp.fit, ...change }
+      await screen.findByText('D:\\models')
+      fireEvent.click(await screen.findByRole('button', { name: `Options for ${qwen.name}` }))
+      const group = screen.getByRole('group', { name: `Options for ${qwen.name}` })
+
+      await within(group).findByText(/^(Fits|Too big)$/)
+      if (shown) {
+        expect(within(group).getByText('Fits')).toBeInTheDocument()
+        expect(within(group).getByText('fast')).toHaveAttribute(
+          'title',
+          'About 62 tokens per second (estimate)'
+        )
+      } else {
+        expect(within(group).queryByText('fast')).not.toBeInTheDocument()
+      }
     })
 
     it('shows no word for an unknown fit, only the hint', async () => {
