@@ -19,8 +19,6 @@ const entry = (id: string, name: string): CatalogEntry => ({
   needsGB: 7,
   rank: 1,
   fit: 'fits',
-  speed: 'unknown',
-  tokensPerSecond: 0,
   installed: false,
   diskShortBytes: 0
 })

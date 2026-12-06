@@ -60,8 +60,6 @@ const catalog = {
       needsGB: 3,
       rank: 1,
       fit: 'fits' as const,
-      speed: 'unknown' as const,
-      tokensPerSecond: 0,
       installed: true,
       diskShortBytes: 0
     },
@@ -75,8 +73,6 @@ const catalog = {
       needsGB: 8,
       rank: 2,
       fit: 'fits' as const,
-      speed: 'unknown' as const,
-      tokensPerSecond: 0,
       installed: false,
       diskShortBytes: 0
     }

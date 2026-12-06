@@ -26,8 +26,6 @@ const entry = (patch: Partial<CatalogEntry>): CatalogEntry => ({
   needsGB: 7,
   rank: 1,
   fit: 'fits',
-  speed: 'unknown',
-  tokensPerSecond: 0,
   installed: false,
   diskShortBytes: 0,
   ...patch
@@ -66,32 +64,6 @@ async function openDialog(
 }
 
 describe('Get more models', () => {
-  it('adds a speed word with its tooltip after the fit word, but not for a model that is too big', async () => {
-    const usable = entry({
-      id: 'mid-9b',
-      name: 'Mid 9B',
-      fit: 'slower',
-      speed: 'usable',
-      tokensPerSecond: 12
-    })
-    const tooBig = entry({
-      id: 'huge-70b',
-      name: 'Huge 70B',
-      fit: 'tooBig',
-      speed: 'slow',
-      tokensPerSecond: 2
-    })
-    const { dialog } = await openDialog(catalog(usable, tooBig))
-
-    await within(dialog).findByText('Mid 9B')
-    expect(within(dialog).getByText('Slower')).toBeInTheDocument()
-    expect(within(dialog).getByText('usable')).toHaveAttribute(
-      'title',
-      'About 12 tokens per second (estimate)'
-    )
-    expect(within(dialog).queryByText('slow')).not.toBeInTheDocument()
-  })
-
   it('lists each model with tags, size, fit and the Recommended mark, and downloads one', async () => {
     const { coreHttp, dialog } = await openDialog(catalog(qwen, huge, full, have))
 

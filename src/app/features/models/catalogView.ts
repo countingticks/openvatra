@@ -1,7 +1,6 @@
 // The window's view of core's catalog: GET /api/catalog carries each entry's files, the UI only needs the total size.
 
 const fitLabels = ['fits', 'slower', 'tooBig'] as const
-const speedLabels = ['fast', 'usable', 'slow', 'unknown'] as const
 
 export interface CatalogEntry {
   id: string
@@ -14,9 +13,6 @@ export interface CatalogEntry {
   needsGB: number
   rank: number
   fit: (typeof fitLabels)[number]
-  speed: (typeof speedLabels)[number]
-  /** The estimate; 0 when unknown. */
-  tokensPerSecond: number
   installed: boolean
   /** Space missing to download it; 0 when it fits or is unknown. */
   diskShortBytes: number
@@ -37,21 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** core's catalog entries carry their files; the UI only needs the total, so this turns one into a CatalogEntry. */
 function toCatalogEntry(value: unknown): CatalogEntry | null {
   if (!isRecord(value)) return null
-  const {
-    id,
-    name,
-    summary,
-    tags,
-    licence,
-    files,
-    needsGB,
-    rank,
-    fit,
-    speed,
-    tokensPerSecond,
-    installed,
-    diskShortBytes
-  } = value
+  const { id, name, summary, tags, licence, files, needsGB, rank, fit, installed, diskShortBytes } = value
   if (
     typeof id !== 'string' ||
     typeof name !== 'string' ||
@@ -63,8 +45,6 @@ function toCatalogEntry(value: unknown): CatalogEntry | null {
     typeof needsGB !== 'number' ||
     typeof rank !== 'number' ||
     !fitLabels.includes(fit as CatalogEntry['fit']) ||
-    !speedLabels.includes(speed as CatalogEntry['speed']) ||
-    typeof tokensPerSecond !== 'number' ||
     typeof installed !== 'boolean' ||
     typeof diskShortBytes !== 'number'
   )
@@ -84,8 +64,6 @@ function toCatalogEntry(value: unknown): CatalogEntry | null {
     needsGB,
     rank,
     fit: fit as CatalogEntry['fit'],
-    speed: speed as CatalogEntry['speed'],
-    tokensPerSecond,
     installed,
     diskShortBytes
   }
