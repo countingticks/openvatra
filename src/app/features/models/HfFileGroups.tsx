@@ -1,6 +1,5 @@
 import { useEffect } from 'react'
 import { HfGroupSlot } from './HfGroupSlot'
-import { SpeedWord } from './SpeedWord'
 import { useSetup } from './useSetup'
 import { useListHfFilesQuery } from '@app/core/generated'
 import { failureReason, fitLook, fitWords, formatSize } from './modelText'
@@ -54,12 +53,6 @@ export function HfFileGroups({ owner, name, onTags }: HfFileGroupsProps): React.
               <look.icon aria-hidden className="size-3.5" />
               {fitWords(group.fit)}
             </span>
-            <SpeedWord
-              speed={group.speed}
-              tokensPerSecond={group.tokensPerSecond}
-              source="estimate"
-              fit={group.fit}
-            />
             <HfGroupSlot
               repo={listing.repo}
               group={group}

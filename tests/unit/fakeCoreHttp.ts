@@ -215,8 +215,6 @@ export function createFakeCoreHttp(): FakeCoreHttp {
       ramBytes: 0,
       vramBytes: 4 * 1024 ** 3,
       tokensPerSecond: 0,
-      speed: 'unknown',
-      speedSource: 'unknown',
       source: 'estimate'
     },
     hello: { log: 'log-1', head: 0, reset: false },

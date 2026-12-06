@@ -84,7 +84,7 @@ export function WelcomeCard({ onSeeOtherModels }: WelcomeCardProps): React.JSX.E
             <span className="font-medium">{entry.name}</span>
             <span className="text-sm text-muted-foreground">{entry.summary}</span>
             <span className="text-xs text-muted-foreground">
-              {formatSize(entry.sizeBytes)} · {fitText(entry.fit, entry.speed)}
+              {formatSize(entry.sizeBytes)} · {fitText(entry.fit)}
             </span>
           </div>
           <DownloadControls

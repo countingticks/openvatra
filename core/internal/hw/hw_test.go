@@ -85,21 +85,20 @@ func TestBestPicksMostMemory(t *testing.T) {
 }
 
 // fakeChecker counts how often the engine is asked.
-func fakeChecker(path *string, out string, listErr error) (*Checker, *int, *int) {
-	runs, bwRuns := 0, 0
+func fakeChecker(path *string, out string, listErr error) (*Checker, *int) {
+	runs := 0
 	c := NewChecker(func() string { return *path }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	c.listDevices = func(context.Context, string) ([]byte, error) {
 		runs++
 		return []byte(out), listErr
 	}
 	c.ram = func() (uint64, error) { return 32 << 30, nil }
-	c.bandwidth = func() uint64 { bwRuns++; return 30e9 }
-	return c, &runs, &bwRuns
+	return c, &runs
 }
 
 func TestCheckerCachesUntilRefresh(t *testing.T) {
 	path := `C:\engine\llama-server.exe`
-	c, runs, _ := fakeChecker(&path, "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n", nil)
+	c, runs := fakeChecker(&path, "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n", nil)
 
 	r := c.Get()
 	if r.GPU == nil || r.GPU.Vendor != VendorNVIDIA || r.RAMBytes != 32<<30 || r.Error != "" {
@@ -118,7 +117,7 @@ func TestCheckerCachesUntilRefresh(t *testing.T) {
 
 func TestCheckerFailureMeansNoGPU(t *testing.T) {
 	path := `C:\engine\llama-server.exe`
-	c, _, _ := fakeChecker(&path, "", errors.New("exit status 1"))
+	c, _ := fakeChecker(&path, "", errors.New("exit status 1"))
 	r := c.Get()
 	if r.GPU != nil || r.Error == "" || r.RAMBytes == 0 {
 		t.Fatalf("report = %+v", r)
@@ -127,7 +126,7 @@ func TestCheckerFailureMeansNoGPU(t *testing.T) {
 
 func TestCheckerWithoutEngineIsNotCached(t *testing.T) {
 	path := ""
-	c, runs, _ := fakeChecker(&path, "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n", nil)
+	c, runs := fakeChecker(&path, "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n", nil)
 	if r := c.Get(); r.GPU != nil || r.Error == "" || *runs != 0 {
 		t.Fatalf("report = %+v, runs = %d", r, *runs)
 	}
@@ -165,35 +164,5 @@ func TestSystemCalls(t *testing.T) {
 	}
 	if _, err := DiskFree(`Q:\does\not\exist`); err == nil {
 		t.Fatal("DiskFree on a missing drive should fail")
-	}
-}
-
-func TestCheckerMeasuresRAMBandwidthOnce(t *testing.T) {
-	path := `C:\engine\llama-server.exe`
-	c, _, bw := fakeChecker(&path, "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n", nil)
-	for _, r := range []Report{c.Get(), c.Refresh(), c.Get()} {
-		if r.RAMBandwidth != 30e9 || r.GPU == nil || r.GPU.Bandwidth != 504e9 || r.GPU.BandwidthSource != BandwidthTable {
-			t.Fatalf("report = %+v", r)
-		}
-	}
-	if *bw != 1 {
-		t.Fatalf("bandwidth test ran %d times, want 1", *bw)
-	}
-}
-
-func TestCheckerMeasuresRAMBandwidthOnceWithoutAnEngine(t *testing.T) {
-	path := ""
-	c, _, bw := fakeChecker(&path, "", nil)
-	if a, b := c.Get(), c.Get(); a.RAMBandwidth != 30e9 || b.RAMBandwidth != 30e9 || *bw != 1 {
-		t.Fatalf("reports = %+v, %+v; seam ran %d times", a, b, *bw)
-	}
-}
-
-func TestMeasureRAMBandwidth(t *testing.T) {
-	if got := measureRAMBandwidth(16<<20, 2); got == 0 {
-		t.Error("16 MiB gave 0")
-	}
-	if got := measureRAMBandwidth(1<<19, 2); got != 0 {
-		t.Errorf("512 KiB gave %d, want 0", got)
 	}
 }

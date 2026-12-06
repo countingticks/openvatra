@@ -26,8 +26,6 @@ const group = (patch: Partial<Group> = {}): Group => ({
   quant: 'Q4_K_M',
   sizeBytes: 4 * GB,
   fit: 'fits',
-  speed: 'unknown',
-  tokensPerSecond: 0,
   installed: false,
   files: [],
   ...patch
@@ -104,18 +102,6 @@ describe('a Hugging Face repo opened to its quants', () => {
     expect(within(dialog).getByText('Q8_0')).toBeInTheDocument()
     expect(within(dialog).getByText('8.0 GB')).toBeInTheDocument()
     expect(within(dialog).getByText('Slower')).toBeInTheDocument()
-  })
-
-  it('shows the speed word of a quant with its tooltip, and none when the speed is unknown', async () => {
-    const { dialog, chevron } = await openRepo(
-      listing([group({ speed: 'fast', tokensPerSecond: 40 }), group({ quant: 'Q8_0', sizeBytes: 8 * GB })])
-    )
-
-    fireEvent.click(chevron)
-
-    await within(dialog).findByText('Q8_0')
-    expect(within(dialog).getByText('fast')).toHaveAttribute('title', 'About 40 tokens per second (estimate)')
-    expect(within(dialog).getAllByText(/^(fast|usable|slow)$/)).toHaveLength(1)
   })
 
   it('downloads a quant that fits', async () => {

@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,7 +55,6 @@ func TestParseRejects(t *testing.T) {
 		"upper-case sha256": "[" + entryJSON(goodSHA, strings.ToUpper(goodSHA)) + "]",
 		"no needsGB":        "[" + entryJSON(`"needsGB":4`, `"needsGB":0`) + "]",
 		"misspelt key":      "[" + entryJSON(`"rank"`, `"rnak"`) + "]",
-		"params":            "[" + entryJSON(`"rank":1`, `"rank":1,"params":"big"`) + "]",
 		"duplicate id":      "[" + entryJSON("", "") + "," + entryJSON("", "") + "]",
 		"not a list":        "{}",
 	}
@@ -151,7 +149,7 @@ func testCatalog(dir string, free uint64, freeErr error) *Catalog {
 		{ID: "one", Tags: []string{"chat"}, NeedsGB: 4, Rank: 10, Files: []File{{Name: "a.gguf", SizeBytes: 3}, {Name: "mmproj.gguf", SizeBytes: 2}}},
 		{ID: "two", Tags: []string{"chat"}, NeedsGB: 4, Rank: 20, Files: []File{{Name: "b.gguf", SizeBytes: gib}}},
 	}
-	c := New(entries, func() hw.Report { return hw.Report{GPU: gpu(8), RAMBytes: 16 * gib} }, func() string { return dir }, nil)
+	c := New(entries, func() hw.Report { return hw.Report{GPU: gpu(8), RAMBytes: 16 * gib} }, func() string { return dir })
 	c.diskFree = func(string) (uint64, error) { return free, freeErr }
 	return c
 }
@@ -304,48 +302,5 @@ func TestEntryOf(t *testing.T) {
 	}
 	if _, ok := testCatalog("", 0, nil).EntryOf(filepath.Join(dir, "one", "a.gguf")); ok {
 		t.Error("no models folder: want false")
-	}
-}
-
-func speedPC() hw.Report {
-	return hw.Report{
-		GPU:      &hw.GPU{Name: "GPU", TotalBytes: 12213 << 20, Bandwidth: 504e9, BandwidthSource: hw.BandwidthTable},
-		RAMBytes: 32 << 30, RAMBandwidth: 30e9,
-	}
-}
-
-// speedView is the catalog's view of entries on report, with a correction.
-func speedView(entries []Entry, report hw.Report, correction func() float64) []Item {
-	return New(entries, func() hw.Report { return report }, func() string { return "" }, correction).View().Entries
-}
-
-func TestViewSpeed(t *testing.T) {
-	nine := Entry{ID: "nine", Name: "Qwen3.5 9B", Tags: []string{"chat"}, NeedsGB: 6, Files: []File{{Name: "nine.gguf", SizeBytes: 5680522464}}}
-	twentySeven := Entry{ID: "big", Name: "Qwen3.8 27B", Tags: []string{"chat"}, NeedsGB: 20, Files: []File{{Name: "big.gguf", SizeBytes: 18498575840}}}
-	oss := Entry{ID: "oss", Name: "gpt-oss 20B", Tags: []string{"chat"}, NeedsGB: 14, Files: []File{{Name: "oss.gguf", SizeBytes: 12109566624}}}
-	ossParams := oss
-	ossParams.Params = "21B-A3.6B"
-	withProjector := nine
-	withProjector.Files = append([]File{}, nine.Files...)
-	withProjector.Files = append(withProjector.Files, File{Name: "mmproj-BF16.gguf", SizeBytes: 5e9})
-
-	view := speedView([]Entry{nine, twentySeven, oss, ossParams, withProjector}, speedPC(), nil)
-	for i, want := range []string{"fast", "slow", "slow", "fast", "fast"} {
-		if view[i].Speed != want {
-			t.Errorf("entry %d: speed = %q, want %q", i, view[i].Speed, want)
-		}
-	}
-	if view[4].TokensPerSecond != view[0].TokensPerSecond {
-		t.Errorf("a projector changed the speed: %v, want %v", view[4].TokensPerSecond, view[0].TokensPerSecond)
-	}
-
-	doubled := speedView([]Entry{nine}, speedPC(), func() float64 { return 2 })
-	if math.Abs(doubled[0].TokensPerSecond-2*view[0].TokensPerSecond) > 1e-9 {
-		t.Errorf("a correction of 2 gave %v, want %v", doubled[0].TokensPerSecond, 2*view[0].TokensPerSecond)
-	}
-
-	unknown := speedView([]Entry{nine}, hw.Report{GPU: gpu(12), RAMBytes: 32 * gib}, nil)
-	if unknown[0].Speed != "unknown" || unknown[0].TokensPerSecond != 0 {
-		t.Errorf("no bandwidths: %q, %v; want unknown, 0", unknown[0].Speed, unknown[0].TokensPerSecond)
 	}
 }

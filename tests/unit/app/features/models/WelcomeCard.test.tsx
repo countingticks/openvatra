@@ -21,8 +21,6 @@ const qwen: CatalogEntry = {
   needsGB: 7,
   rank: 1,
   fit: 'fits',
-  speed: 'unknown',
-  tokensPerSecond: 0,
   installed: false,
   diskShortBytes: 0
 }
@@ -63,21 +61,6 @@ const chatModel: ModelInfo = {
 }
 
 describe('welcome card', () => {
-  it.each<[string, Partial<CatalogEntry>, string]>([
-    ['fast', { speed: 'fast', tokensPerSecond: 40 }, '5.0 GB · Runs fast on your PC'],
-    ['usable', { speed: 'usable', tokensPerSecond: 12 }, '5.0 GB · Runs at a usable speed on your PC'],
-    [
-      'slow and slower',
-      { fit: 'slower', speed: 'slow', tokensPerSecond: 3 },
-      '5.0 GB · Runs slowly on your PC'
-    ]
-  ])('says how fast the model runs when it is %s', async (_name, patch, line) => {
-    const entry: CatalogEntry = { ...qwen, ...patch }
-    renderWithStore(<Shell />, {}, { coreState: ready, setup: { catalog: { ...catalog, entries: [entry] } } })
-
-    expect(await screen.findByText(line)).toBeInTheDocument()
-  })
-
   it('recommends a model with its size and fit, and downloads it on click', async () => {
     const { coreHttp } = renderWithStore(<Shell />, {}, { coreState: ready, setup: { catalog } })
 
