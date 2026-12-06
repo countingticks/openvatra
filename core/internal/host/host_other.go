@@ -20,6 +20,8 @@ func (l *FolderLock) Close() error { return nil }
 
 func WriteDiscovery(dataDir string, d Discovery) error { return errors.ErrUnsupported }
 
+func WritePrivate(path string, data []byte) error { return errors.ErrUnsupported }
+
 func Detach(exe string, args []string, dataDir string, timeout time.Duration) (Ready, error) {
 	return Ready{}, errors.ErrUnsupported
 }
