@@ -11,6 +11,7 @@ export const addTagTypes = [
   'hf',
   'models',
   'runs',
+  'search',
   'version',
   'core'
 ] as const
@@ -265,6 +266,22 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ['runs']
       }),
+      getSearch: build.query<GetSearchApiResponse, GetSearchApiArg>({
+        query: () => ({ url: `/api/search` }),
+        providesTags: ['search']
+      }),
+      deleteSearchKey: build.mutation<DeleteSearchKeyApiResponse, DeleteSearchKeyApiArg>({
+        query: () => ({ url: `/api/search/key`, method: 'DELETE' }),
+        invalidatesTags: ['search']
+      }),
+      setSearchKey: build.mutation<SetSearchKeyApiResponse, SetSearchKeyApiArg>({
+        query: (queryArg) => ({ url: `/api/search/key`, method: 'PUT', body: queryArg.searchKeyBody }),
+        invalidatesTags: ['search']
+      }),
+      testSearch: build.mutation<TestSearchApiResponse, TestSearchApiArg>({
+        query: () => ({ url: `/api/search/test`, method: 'POST' }),
+        invalidatesTags: ['search']
+      }),
       getVersion: build.query<GetVersionApiResponse, GetVersionApiArg>({
         query: () => ({ url: `/api/version` }),
         providesTags: ['version']
@@ -471,6 +488,16 @@ export type StopRunApiResponse = unknown
 export type StopRunApiArg = {
   id: string
 }
+export type GetSearchApiResponse = /** status 200 OK */ Status
+export type GetSearchApiArg = void
+export type DeleteSearchKeyApiResponse = unknown
+export type DeleteSearchKeyApiArg = void
+export type SetSearchKeyApiResponse = unknown
+export type SetSearchKeyApiArg = {
+  searchKeyBody: SearchKeyBody
+}
+export type TestSearchApiResponse = /** status 200 OK */ TestResult
+export type TestSearchApiArg = void
 export type GetVersionApiResponse = /** status 200 OK */ VersionBody
 export type GetVersionApiArg = void
 export type HealthApiResponse = /** status 200 OK */ StatusBody
@@ -1256,6 +1283,21 @@ export type StartRun = {
   requestId: string
   text?: string
 }
+export type Status = {
+  /** a Brave key is saved; the key itself is never returned */
+  keySet: boolean
+  provider: 'none' | 'brave' | 'searxng'
+  searxngUrl: string | null
+}
+export type SearchKeyBody = {
+  /** the Brave Search API key; 1 to 200 printable characters once trimmed */
+  key: string
+}
+export type TestResult = {
+  /** one sentence for the user */
+  message: string
+  ok: boolean
+}
 export type VersionBody = {
   api: number
   version: string
@@ -1301,6 +1343,10 @@ export const {
   useGetRunQuery,
   useResumeRunMutation,
   useStopRunMutation,
+  useGetSearchQuery,
+  useDeleteSearchKeyMutation,
+  useSetSearchKeyMutation,
+  useTestSearchMutation,
   useGetVersionQuery,
   useHealthQuery
 } = injectedRtkApi

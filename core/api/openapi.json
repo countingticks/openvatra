@@ -2683,6 +2683,18 @@
         ],
         "type": "object"
       },
+      "SearchKeyBody": {
+        "properties": {
+          "key": {
+            "description": "the Brave Search API key; 1 to 200 printable characters once trimmed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
       "SectionEntry": {
         "properties": {
           "effective": {},
@@ -2840,6 +2852,34 @@
         ],
         "type": "object"
       },
+      "Status": {
+        "properties": {
+          "keySet": {
+            "description": "a Brave key is saved; the key itself is never returned",
+            "type": "boolean"
+          },
+          "provider": {
+            "enum": [
+              "none",
+              "brave",
+              "searxng"
+            ],
+            "type": "string"
+          },
+          "searxngUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "searxngUrl",
+          "keySet"
+        ],
+        "type": "object"
+      },
       "StatusBody": {
         "properties": {
           "status": {
@@ -2848,6 +2888,22 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "TestResult": {
+        "properties": {
+          "message": {
+            "description": "one sentence for the user",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
         ],
         "type": "object"
       },
@@ -5092,6 +5148,128 @@
         "summary": "Stop a run, keeping the answer so far",
         "tags": [
           "runs"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/search": {
+      "get": {
+        "operationId": "getSearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "The web search setup and whether a key is saved",
+        "tags": [
+          "search"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/search/key": {
+      "delete": {
+        "operationId": "deleteSearchKey",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: internal."
+          }
+        },
+        "summary": "Remove the saved Brave Search key",
+        "tags": [
+          "search"
+        ],
+        "x-scope": "ui"
+      },
+      "put": {
+        "operationId": "setSearchKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, invalid_key, internal."
+          }
+        },
+        "summary": "Save the Brave Search key, encrypted",
+        "tags": [
+          "search"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/search/test": {
+      "post": {
+        "operationId": "testSearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "Run one test search with the configured provider",
+        "tags": [
+          "search"
         ],
         "x-scope": "ui"
       }

@@ -48,6 +48,7 @@ type Deps struct {
 	Runs  *run.Engine
 	// Attachments is nil without a writable database: the attachment routes answer 503.
 	Attachments *attachments.Service
+	Search      Search          // nil only in tests that do not call the search routes
 	Sched       sched.Scheduler // the /v1 chat route takes a lease from it; nil = no lease
 	Logger      *slog.Logger    // nil = discard
 }
@@ -101,6 +102,7 @@ func routes(d Deps, t *tokens) []Route {
 	routes = append(routes, runRoutes(d.Chats, d.Runs)...)
 	routes = append(routes, attachmentRoutes(d.Attachments)...)
 	routes = append(routes, hfRoutes(d.HF)...)
+	routes = append(routes, searchRoutes(d.Search)...)
 	return append(routes,
 		Raw(http.MethodGet, "/v1/models", UI, "openaiModels", "List the models on disk, OpenAI style",
 			modelList(d.ListModels)).

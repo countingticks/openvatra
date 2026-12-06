@@ -17,6 +17,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/provider"
 	"github.com/countingticks/openvatra/core/internal/removal"
 	"github.com/countingticks/openvatra/core/internal/run"
+	"github.com/countingticks/openvatra/core/internal/search"
 	"github.com/countingticks/openvatra/core/internal/store"
 )
 
@@ -103,6 +104,7 @@ var errorTable = []mapped{
 	{hf.ErrRepoNotFound, http.StatusNotFound, "hf_repo_not_found", ""},
 	{hf.ErrGated, http.StatusForbidden, "hf_gated", "This model needs a Hugging Face account"},
 	{hf.ErrRateLimited, http.StatusTooManyRequests, "hf_rate_limited", ""},
+	{search.ErrBadKey, http.StatusBadRequest, "invalid_key", "The key must be 1 to 200 printable characters."},
 }
 
 // toError turns any error into the answer the client gets; an error with no mapping is 500 internal.
