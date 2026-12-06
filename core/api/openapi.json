@@ -570,6 +570,23 @@
             ],
             "type": "string"
           },
+          "speed": {
+            "enum": [
+              "fast",
+              "usable",
+              "slow",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "speedSource": {
+            "enum": [
+              "estimate",
+              "measured",
+              "unknown"
+            ],
+            "type": "string"
+          },
           "tokensPerSecond": {
             "type": "number"
           },
@@ -585,7 +602,9 @@
           "ramBytes",
           "source",
           "capped",
-          "tokensPerSecond"
+          "tokensPerSecond",
+          "speed",
+          "speedSource"
         ],
         "type": "object"
       },

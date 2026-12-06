@@ -126,7 +126,7 @@ func TestListModelsCarriesContextChoiceAndMoE(t *testing.T) {
 		if m.Kind != models.KindChat {
 			return nil
 		}
-		return &fit.Choice{Context: 8192, Placement: fit.PlaceExperts, Fit: "slower", Source: "estimate"}
+		return &fit.Choice{Context: 8192, Placement: fit.PlaceExperts, Fit: "slower", Source: "estimate", Speed: fit.SpeedUnknown, SpeedSource: fit.SpeedSourceUnknown}
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/models", nil)
 	req.Host = "127.0.0.1:53121"
@@ -157,7 +157,7 @@ func (f *fitRecorder) fit(id string, context int, placement string) (fit.Choice,
 	if f.err != nil {
 		return fit.Choice{}, f.err
 	}
-	return fit.Choice{Context: context, Placement: fit.PlaceExperts, Fit: "fits", Source: "estimate"}, nil
+	return fit.Choice{Context: context, Placement: fit.PlaceExperts, Fit: "fits", Source: "estimate", Speed: fit.SpeedUnknown, SpeedSource: fit.SpeedSourceUnknown}, nil
 }
 
 func callFit(t *testing.T, f *fitRecorder, query, token string) *httptest.ResponseRecorder {

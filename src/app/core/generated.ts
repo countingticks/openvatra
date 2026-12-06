@@ -790,6 +790,8 @@ export type Choice = {
   placement: 'gpu' | 'experts' | 'layers' | 'cpu'
   ramBytes: number
   source: 'estimate' | 'measured' | 'unknown'
+  speed: 'fast' | 'usable' | 'slow' | 'unknown'
+  speedSource: 'estimate' | 'measured' | 'unknown'
   tokensPerSecond: number
   vramBytes: number
 }
