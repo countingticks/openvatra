@@ -134,6 +134,46 @@ func (s *Store) ModelFits(ctx context.Context, m FitModel) ([]ModelFit, error) {
 	return fits, nil
 }
 
+// PlainSpeed is a row with a plain speed, with the model it belongs to.
+type PlainSpeed struct {
+	ModelID   string
+	FileBytes int64
+	ModelFit
+}
+
+// PlainSpeeds returns every row with a plain speed, of every model, args, projector and file. No order.
+func (s *Store) PlainSpeeds(ctx context.Context) ([]PlainSpeed, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT model_id, file_bytes, context, placement, layers, speculative, vram_bytes,
+		ram_bytes, tokens_per_second, plain_tokens_per_second, gpu_expert_layers, measured_at
+		FROM model_fit WHERE plain_tokens_per_second > 0`)
+	if err != nil {
+		return nil, fmt.Errorf("plain speeds: %w", err)
+	}
+	defer rows.Close()
+	var out []PlainSpeed
+	for rows.Next() {
+		var p PlainSpeed
+		var vram, ram sql.NullInt64
+		var speed, plain sql.NullFloat64
+		var experts sql.NullInt64
+		var at int64
+		if err := rows.Scan(&p.ModelID, &p.FileBytes, &p.Context, &p.Placement, &p.Layers, &p.Speculative, &vram, &ram,
+			&speed, &plain, &experts, &at); err != nil {
+			return nil, fmt.Errorf("plain speeds: %w", err)
+		}
+		p.Memory = vram.Valid && ram.Valid
+		p.VRAMBytes, p.RAMBytes = vram.Int64, ram.Int64
+		p.TokensPerSecond, p.PlainTokensPerSecond = speed.Float64, plain.Float64
+		p.GPUExpertLayers = int(experts.Int64)
+		p.MeasuredAt = time.UnixMilli(at)
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("plain speeds: %w", err)
+	}
+	return out, nil
+}
+
 func boolInt(b bool) int {
 	if b {
 		return 1
