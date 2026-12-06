@@ -245,16 +245,16 @@ func TestTest(t *testing.T) {
 		provider string
 		key      string
 		status   int // the provider's answer
-		want     search.TestResult
+		want     search.SearchTestResult
 	}{
-		{"brave works", "brave", "k", http.StatusOK, search.TestResult{OK: true, Message: "Search works."}},
-		{"searxng works", "searxng", "", http.StatusOK, search.TestResult{OK: true, Message: "Search works."}},
-		{"off", "none", "", http.StatusOK, search.TestResult{Message: "Web search is off in Settings."}},
-		{"no key", "brave", "", http.StatusOK, search.TestResult{Message: "No Brave Search key is saved."}},
-		{"key refused", "brave", "k", http.StatusUnauthorized, search.TestResult{Message: "Brave Search refused the key."}},
-		{"quota", "brave", "k", http.StatusTooManyRequests, search.TestResult{Message: "The search quota is used up for now."}},
-		{"searxng json off", "searxng", "", http.StatusForbidden, search.TestResult{Message: "SearXNG didn't answer in JSON; turn on the json format in its settings."}},
-		{"server error", "searxng", "", http.StatusInternalServerError, search.TestResult{Message: "The search service didn't answer."}},
+		{"brave works", "brave", "k", http.StatusOK, search.SearchTestResult{OK: true, Message: "Search works."}},
+		{"searxng works", "searxng", "", http.StatusOK, search.SearchTestResult{OK: true, Message: "Search works."}},
+		{"off", "none", "", http.StatusOK, search.SearchTestResult{Message: "Web search is off in Settings."}},
+		{"no key", "brave", "", http.StatusOK, search.SearchTestResult{Message: "No Brave Search key is saved."}},
+		{"key refused", "brave", "k", http.StatusUnauthorized, search.SearchTestResult{Message: "Brave Search refused the key."}},
+		{"quota", "brave", "k", http.StatusTooManyRequests, search.SearchTestResult{Message: "The search quota is used up for now."}},
+		{"searxng json off", "searxng", "", http.StatusForbidden, search.SearchTestResult{Message: "SearXNG didn't answer in JSON; turn on the json format in its settings."}},
+		{"server error", "searxng", "", http.StatusInternalServerError, search.SearchTestResult{Message: "The search service didn't answer."}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

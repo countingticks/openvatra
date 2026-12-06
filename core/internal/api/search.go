@@ -9,10 +9,10 @@ import (
 
 // Search is what the search routes need; *search.Service implements it.
 type Search interface {
-	Status() search.Status
+	Status() search.SearchStatus
 	SetKey(key string) error
 	DeleteKey() error
-	Test(ctx context.Context) search.TestResult
+	Test(ctx context.Context) search.SearchTestResult
 }
 
 type SearchKeyBody struct {
@@ -23,7 +23,7 @@ type SearchKeyBody struct {
 func searchRoutes(s Search) []Route {
 	return []Route{
 		JSON(http.MethodGet, "/api/search", UI, "getSearch", "The web search setup and whether a key is saved",
-			func(context.Context, struct{}) (search.Status, error) { return s.Status(), nil }),
+			func(context.Context, struct{}) (search.SearchStatus, error) { return s.Status(), nil }),
 		JSON(http.MethodPut, "/api/search/key", UI, "setSearchKey", "Save the Brave Search key, encrypted",
 			func(_ context.Context, in SearchKeyBody) (NoContent, error) { return NoContent{}, s.SetKey(in.Key) }).
 			WithErrors("invalid_request", "invalid_key", "internal"),
@@ -31,6 +31,6 @@ func searchRoutes(s Search) []Route {
 			func(context.Context, struct{}) (NoContent, error) { return NoContent{}, s.DeleteKey() }).
 			WithErrors("internal"),
 		JSON(http.MethodPost, "/api/search/test", UI, "testSearch", "Run one test search with the configured provider",
-			func(ctx context.Context, _ struct{}) (search.TestResult, error) { return s.Test(ctx), nil }),
+			func(ctx context.Context, _ struct{}) (search.SearchTestResult, error) { return s.Test(ctx), nil }),
 	}
 }

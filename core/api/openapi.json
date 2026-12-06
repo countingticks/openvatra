@@ -2719,6 +2719,50 @@
         ],
         "type": "object"
       },
+      "SearchStatus": {
+        "properties": {
+          "keySet": {
+            "description": "a Brave key is saved; the key itself is never returned",
+            "type": "boolean"
+          },
+          "provider": {
+            "enum": [
+              "none",
+              "brave",
+              "searxng"
+            ],
+            "type": "string"
+          },
+          "searxngUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "searxngUrl",
+          "keySet"
+        ],
+        "type": "object"
+      },
+      "SearchTestResult": {
+        "properties": {
+          "message": {
+            "description": "one sentence for the user",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
       "SectionEntry": {
         "properties": {
           "effective": {},
@@ -2876,34 +2920,6 @@
         ],
         "type": "object"
       },
-      "Status": {
-        "properties": {
-          "keySet": {
-            "description": "a Brave key is saved; the key itself is never returned",
-            "type": "boolean"
-          },
-          "provider": {
-            "enum": [
-              "none",
-              "brave",
-              "searxng"
-            ],
-            "type": "string"
-          },
-          "searxngUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "provider",
-          "searxngUrl",
-          "keySet"
-        ],
-        "type": "object"
-      },
       "StatusBody": {
         "properties": {
           "status": {
@@ -2912,22 +2928,6 @@
         },
         "required": [
           "status"
-        ],
-        "type": "object"
-      },
-      "TestResult": {
-        "properties": {
-          "message": {
-            "description": "one sentence for the user",
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "message"
         ],
         "type": "object"
       },
@@ -5292,7 +5292,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Status"
+                  "$ref": "#/components/schemas/SearchStatus"
                 }
               }
             },
@@ -5382,7 +5382,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TestResult"
+                  "$ref": "#/components/schemas/SearchTestResult"
                 }
               }
             },

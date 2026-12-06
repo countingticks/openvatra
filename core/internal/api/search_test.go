@@ -13,15 +13,15 @@ import (
 
 // stubSearch answers with its fields and records what it was asked.
 type stubSearch struct {
-	status  search.Status
-	result  search.TestResult
+	status  search.SearchStatus
+	result  search.SearchTestResult
 	err     error // from SetKey and DeleteKey
 	keys    []string
 	deletes int
 	tests   int
 }
 
-func (s *stubSearch) Status() search.Status { return s.status }
+func (s *stubSearch) Status() search.SearchStatus { return s.status }
 
 func (s *stubSearch) SetKey(key string) error {
 	s.keys = append(s.keys, key)
@@ -33,7 +33,7 @@ func (s *stubSearch) DeleteKey() error {
 	return s.err
 }
 
-func (s *stubSearch) Test(context.Context) search.TestResult {
+func (s *stubSearch) Test(context.Context) search.SearchTestResult {
 	s.tests++
 	return s.result
 }
@@ -52,7 +52,7 @@ func searchCall(t *testing.T, stub *stubSearch, method, path, body, token string
 
 func TestGetSearchNeverHasAKey(t *testing.T) {
 	url := "http://localhost:8888"
-	stub := &stubSearch{status: search.Status{Provider: "searxng", SearxngURL: &url, KeySet: true}}
+	stub := &stubSearch{status: search.SearchStatus{Provider: "searxng", SearxngURL: &url, KeySet: true}}
 	rec := searchCall(t, stub, http.MethodGet, "/api/search", "", testToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, body %s", rec.Code, rec.Body)
@@ -98,12 +98,12 @@ func TestDeleteSearchKey(t *testing.T) {
 }
 
 func TestTestSearchPassesTheResultThrough(t *testing.T) {
-	stub := &stubSearch{result: search.TestResult{OK: false, Message: "Brave Search refused the key."}}
+	stub := &stubSearch{result: search.SearchTestResult{OK: false, Message: "Brave Search refused the key."}}
 	rec := searchCall(t, stub, http.MethodPost, "/api/search/test", "", testToken)
 	if rec.Code != http.StatusOK || stub.tests != 1 {
 		t.Fatalf("status %d, tests %d, body %s", rec.Code, stub.tests, rec.Body)
 	}
-	var got search.TestResult
+	var got search.SearchTestResult
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != stub.result {
 		t.Errorf("body %s (%v), want %+v", rec.Body, err, stub.result)
 	}

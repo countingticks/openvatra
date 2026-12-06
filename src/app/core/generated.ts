@@ -511,7 +511,7 @@ export type StopRunApiResponse = unknown
 export type StopRunApiArg = {
   id: string
 }
-export type GetSearchApiResponse = /** status 200 OK */ Status
+export type GetSearchApiResponse = /** status 200 OK */ SearchStatus
 export type GetSearchApiArg = void
 export type DeleteSearchKeyApiResponse = unknown
 export type DeleteSearchKeyApiArg = void
@@ -519,7 +519,7 @@ export type SetSearchKeyApiResponse = unknown
 export type SetSearchKeyApiArg = {
   searchKeyBody: SearchKeyBody
 }
-export type TestSearchApiResponse = /** status 200 OK */ TestResult
+export type TestSearchApiResponse = /** status 200 OK */ SearchTestResult
 export type TestSearchApiArg = void
 export type GetVersionApiResponse = /** status 200 OK */ VersionBody
 export type GetVersionApiArg = void
@@ -1311,7 +1311,7 @@ export type StartRun = {
   requestId: string
   text?: string
 }
-export type Status = {
+export type SearchStatus = {
   /** a Brave key is saved; the key itself is never returned */
   keySet: boolean
   provider: 'none' | 'brave' | 'searxng'
@@ -1321,7 +1321,7 @@ export type SearchKeyBody = {
   /** the Brave Search API key; 1 to 200 printable characters once trimmed */
   key: string
 }
-export type TestResult = {
+export type SearchTestResult = {
   /** one sentence for the user */
   message: string
   ok: boolean

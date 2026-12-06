@@ -80,15 +80,15 @@ type Service struct {
 	key    string // "" = no usable key
 }
 
-// Status is the search setup as clients see it; the key itself is never in it.
-type Status struct {
+// SearchStatus is the search setup as clients see it; the key itself is never in it.
+type SearchStatus struct {
 	Provider   string  `json:"provider" enum:"none,brave,searxng"`
 	SearxngURL *string `json:"searxngUrl"`
 	KeySet     bool    `json:"keySet" doc:"a Brave key is saved; the key itself is never returned"`
 }
 
-// TestResult is the outcome of one test search.
-type TestResult struct {
+// SearchTestResult is the outcome of one test search.
+type SearchTestResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message" doc:"one sentence for the user"`
 }
@@ -118,9 +118,9 @@ func New(c Config) *Service {
 }
 
 // Status is the live settings and whether a usable key is saved.
-func (s *Service) Status() Status {
+func (s *Service) Status() SearchStatus {
 	set := s.settings()
-	return Status{Provider: set.Provider, SearxngURL: set.SearxngURL, KeySet: s.currentKey() != ""}
+	return SearchStatus{Provider: set.Provider, SearxngURL: set.SearxngURL, KeySet: s.currentKey() != ""}
 }
 
 // settings is the live "search" section.
@@ -159,13 +159,13 @@ func (s *Service) Fetch(ctx context.Context, url string) (web.Page, error) {
 }
 
 // Test runs one search for "test" within 10 s.
-func (s *Service) Test(ctx context.Context) TestResult {
+func (s *Service) Test(ctx context.Context) SearchTestResult {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	if _, err := s.Search(ctx, "test", 1); err != nil {
-		return TestResult{OK: false, Message: Reason(err)}
+		return SearchTestResult{OK: false, Message: Reason(err)}
 	}
-	return TestResult{OK: true, Message: "Search works."}
+	return SearchTestResult{OK: true, Message: "Search works."}
 }
 
 // Reason is the sentence a failed search shows (decision 50).
