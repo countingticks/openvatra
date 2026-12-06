@@ -365,11 +365,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 		logger.Warn("using a local Hugging Face", "base", *hfBase)
 	}
 	hfClient, err := hf.New(hf.Config{BaseURL: *hfBase, Version: version, Hardware: hardware.Get,
-		ModelsDir: func() string { return resolve().ModelsDir }, Logger: logger})
+		ModelsDir: func() string { return resolve().ModelsDir }, Logger: logger,
+		Correction: func() float64 { return corr.Get(hardware.Get()) }})
 	if err != nil {
 		return fmt.Errorf("--hf-base: %w", err)
 	}
-	cat := catalog.New(entries, hardware.Get, func() string { return resolve().ModelsDir })
+	cat := catalog.New(entries, hardware.Get, func() string { return resolve().ModelsDir },
+		func() float64 { return corr.Get(hardware.Get()) })
 	owner := func(p string) (models.Owner, bool) {
 		n, t, ok := cat.Owner(p)
 		return models.Owner{Name: n, Tags: t}, ok

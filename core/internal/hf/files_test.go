@@ -3,6 +3,7 @@ package hf
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/countingticks/openvatra/core/internal/catalog"
+	"github.com/countingticks/openvatra/core/internal/hw"
 )
 
 func quants(l Listing) []string {
@@ -336,5 +338,47 @@ func TestFilesUnsafeRepoSendsNothing(t *testing.T) {
 	}
 	if n := len(f.requests()); n != 0 {
 		t.Fatalf("sent %d requests", n)
+	}
+}
+
+// speedPC is a 12 GiB GPU at 504 GB/s and RAM at 30 GB/s.
+func speedPC() hw.Report {
+	return hw.Report{
+		GPU:      &hw.GPU{Name: "GPU", TotalBytes: 12213 << 20, Bandwidth: 504e9, BandwidthSource: hw.BandwidthTable},
+		RAMBytes: 32 << 30, RAMBandwidth: 30e9,
+	}
+}
+
+// speedOf lists repo o/<name> with entries and returns the group of quant Q4_K_M.
+func speedOf(t *testing.T, name string, correction func() float64, entries ...string) Group {
+	t.Helper()
+	routes := map[string]http.HandlerFunc{}
+	for path, h := range fakeRepo(entries...) {
+		routes[strings.Replace(path, "/o/m", "/o/"+name, 1)] = h
+	}
+	c := newFakeHF(t, routes).client(t, Config{Hardware: speedPC, Correction: correction, ModelsDir: func() string { return "" }})
+	l, err := c.Files(context.Background(), "o", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return group(t, l, "Q4_K_M")
+}
+
+func TestFilesSpeed(t *testing.T) {
+	const size = 21718480960
+	moe := speedOf(t, "X-35B-A3B-GGUF", nil, gguf("X-Q4_K_M.gguf", size))
+	dense := speedOf(t, "m", nil, gguf("m-Q4_K_M.gguf", size))
+	if moe.Speed != "fast" || dense.Speed != "slow" || moe.TokensPerSecond <= dense.TokensPerSecond {
+		t.Fatalf("moe = %s %.1f, dense = %s %.1f; want fast above slow", moe.Speed, moe.TokensPerSecond, dense.Speed, dense.TokensPerSecond)
+	}
+
+	withProjector := speedOf(t, "X-35B-A3B-GGUF", nil, gguf("X-Q4_K_M.gguf", size), gguf("mmproj-F16.gguf", 900000000))
+	if withProjector.TokensPerSecond != moe.TokensPerSecond {
+		t.Fatalf("a projector changed the speed: %v, want %v", withProjector.TokensPerSecond, moe.TokensPerSecond)
+	}
+
+	doubled := speedOf(t, "X-35B-A3B-GGUF", func() float64 { return 2 }, gguf("X-Q4_K_M.gguf", size))
+	if got := doubled.TokensPerSecond; math.Abs(got-2*moe.TokensPerSecond) > 1e-9 {
+		t.Fatalf("a correction of 2 gave %v, want %v", got, 2*moe.TokensPerSecond)
 	}
 }

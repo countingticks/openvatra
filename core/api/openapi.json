@@ -1264,6 +1264,18 @@
           },
           "sizeBytes": {
             "type": "integer"
+          },
+          "speed": {
+            "enum": [
+              "fast",
+              "usable",
+              "slow",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "tokensPerSecond": {
+            "type": "number"
           }
         },
         "required": [
@@ -1271,6 +1283,8 @@
           "files",
           "sizeBytes",
           "fit",
+          "speed",
+          "tokensPerSecond",
           "installed"
         ],
         "type": "object"
@@ -1453,6 +1467,9 @@
           "needsGB": {
             "type": "integer"
           },
+          "params": {
+            "type": "string"
+          },
           "rank": {
             "type": "integer"
           },
@@ -1460,6 +1477,15 @@
             "type": "string"
           },
           "revision": {
+            "type": "string"
+          },
+          "speed": {
+            "enum": [
+              "fast",
+              "usable",
+              "slow",
+              "unknown"
+            ],
             "type": "string"
           },
           "summary": {
@@ -1470,6 +1496,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tokensPerSecond": {
+            "type": "number"
           }
         },
         "required": [
@@ -1484,6 +1513,8 @@
           "needsGB",
           "rank",
           "fit",
+          "speed",
+          "tokensPerSecond",
           "installed",
           "diskShortBytes"
         ],

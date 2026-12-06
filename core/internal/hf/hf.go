@@ -29,31 +29,33 @@ const (
 
 // Config is what a Client needs. Hardware and ModelsDir are read on every call.
 type Config struct {
-	BaseURL   string // "" = https://huggingface.co; otherwise http://127.0.0.1:<port> or http://localhost:<port> only
-	Version   string // core's version, for the User-Agent "OpenVatra/<version>"
-	Hardware  func() hw.Report
-	ModelsDir func() string
-	DiskFree  func(dir string) (uint64, error) // nil = hw.DiskFree
-	Logger    *slog.Logger                     // nil = discard
-	Now       func() time.Time                 // nil = time.Now; the cache's clock
-	Timeout   time.Duration                    // 0 = 15 s, per request
+	BaseURL    string // "" = https://huggingface.co; otherwise http://127.0.0.1:<port> or http://localhost:<port> only
+	Version    string // core's version, for the User-Agent "OpenVatra/<version>"
+	Hardware   func() hw.Report
+	Correction func() float64 // the speed estimate's correction; nil = 1, read on every Files answer
+	ModelsDir  func() string
+	DiskFree   func(dir string) (uint64, error) // nil = hw.DiskFree
+	Logger     *slog.Logger                     // nil = discard
+	Now        func() time.Time                 // nil = time.Now; the cache's clock
+	Timeout    time.Duration                    // 0 = 15 s, per request
 }
 
 // Client talks to Hugging Face. It is safe for use by several goroutines.
 type Client struct {
-	base      *url.URL
-	local     bool // base is a loopback test server
-	userAgent string
-	hardware  func() hw.Report
-	modelsDir func() string
-	diskFree  func(dir string) (uint64, error)
-	log       *slog.Logger
-	now       func() time.Time
-	http      *http.Client
-	checkHTTP *http.Client // Check's: a large vocabulary makes a header several MB, so it gets twice the time
-	cache     *cache
-	limit     *bucket       // every Hugging Face API request takes a token (decision 18: not the file transfers)
-	searchSem chan struct{} // one search at a time
+	base       *url.URL
+	local      bool // base is a loopback test server
+	userAgent  string
+	hardware   func() hw.Report
+	correction func() float64
+	modelsDir  func() string
+	diskFree   func(dir string) (uint64, error)
+	log        *slog.Logger
+	now        func() time.Time
+	http       *http.Client
+	checkHTTP  *http.Client // Check's: a large vocabulary makes a header several MB, so it gets twice the time
+	cache      *cache
+	limit      *bucket       // every Hugging Face API request takes a token (decision 18: not the file transfers)
+	searchSem  chan struct{} // one search at a time
 }
 
 var (
@@ -96,14 +98,15 @@ func New(cfg Config) (*Client, error) {
 		return nil, ErrBadBase
 	}
 	c := &Client{
-		base:      base,
-		local:     local,
-		userAgent: "OpenVatra/" + cfg.Version,
-		hardware:  cfg.Hardware,
-		modelsDir: cfg.ModelsDir,
-		diskFree:  cfg.DiskFree,
-		log:       cfg.Logger,
-		now:       cfg.Now,
+		base:       base,
+		local:      local,
+		userAgent:  "OpenVatra/" + cfg.Version,
+		hardware:   cfg.Hardware,
+		correction: cfg.Correction,
+		modelsDir:  cfg.ModelsDir,
+		diskFree:   cfg.DiskFree,
+		log:        cfg.Logger,
+		now:        cfg.Now,
 	}
 	if c.hardware == nil {
 		c.hardware = func() hw.Report { return hw.Report{} }

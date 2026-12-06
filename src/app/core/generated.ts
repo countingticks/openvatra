@@ -506,11 +506,14 @@ export type Item = {
   licence: string
   name: string
   needsGB: number
+  params?: string
   rank: number
   repo: string
   revision: string
+  speed: 'fast' | 'usable' | 'slow' | 'unknown'
   summary: string
   tags: string[]
+  tokensPerSecond: number
 }
 export type View = {
   diskFreeBytes: number | null
@@ -1219,6 +1222,8 @@ export type Group = {
   installed: boolean
   quant: string
   sizeBytes: number
+  speed: 'fast' | 'usable' | 'slow' | 'unknown'
+  tokensPerSecond: number
 }
 export type Listing = {
   diskFreeBytes: number | null

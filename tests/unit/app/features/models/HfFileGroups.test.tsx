@@ -26,6 +26,8 @@ const group = (patch: Partial<Group> = {}): Group => ({
   quant: 'Q4_K_M',
   sizeBytes: 4 * GB,
   fit: 'fits',
+  speed: 'unknown',
+  tokensPerSecond: 0,
   installed: false,
   files: [],
   ...patch

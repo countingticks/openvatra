@@ -42,6 +42,8 @@ export function exampleCatalogEntry(overrides: Partial<CoreCatalogItem> = {}): C
     needsGB: 4,
     rank: 1,
     fit: 'fits',
+    speed: 'unknown',
+    tokensPerSecond: 0,
     installed: false,
     diskShortBytes: 0,
     ...overrides
