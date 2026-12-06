@@ -301,13 +301,21 @@ func TestShapeFromHeader(t *testing.T) {
 		},
 		{
 			"moe: the last expert tensor runs to the end of the file", denseKeys(u32KV("llama.expert_count", 8)), moeTensors, 5000,
-			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, ExpertBytes: 2000 + 2000},
+			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, ExpertBytes: 2000 + 2000, ExpertCount: 8},
 		},
 		{
 			"input tables, the last running to the end of the file", denseKeys(), []tensor{
 				{"token_embd.weight", []uint64{4}, 0}, {"blk.0.attn_q.weight", []uint64{4}, 100}, {"per_layer_token_embd.weight", []uint64{4}, 300},
 			}, 1000,
 			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, InputBytes: 100 + 700},
+		},
+		{
+			"experts a token reads", denseKeys(u32KV("llama.expert_count", 8), u32KV("llama.expert_used_count", 2)), moeTensors, 5000,
+			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, ExpertBytes: 4000, ExpertCount: 8, ExpertsUsed: 2},
+		},
+		{
+			"expert_used_count on a dense model", denseKeys(u32KV("llama.expert_used_count", 2)), nil, 0,
+			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96},
 		},
 		{
 			"expert tensors without expert_count", denseKeys(), moeTensors, 5000,
@@ -347,7 +355,7 @@ func TestShapeFromHeader(t *testing.T) {
 			"alignment 64 shifts the data start",
 			denseKeys(u32KV("llama.expert_count", 2), u32KV("general.alignment", 64)),
 			[]tensor{{"blk.0.ffn_gate_exps.weight", []uint64{1}, 0}}, 300,
-			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, ExpertBytes: 300},
+			engine.Shape{MaxContext: 4096, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 96, ExpertBytes: 300, ExpertCount: 2},
 		},
 		{
 			"a tensor with 9 dimensions fails the table", denseKeys(u32KV("llama.expert_count", 2)),

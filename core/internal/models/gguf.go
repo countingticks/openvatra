@@ -75,7 +75,7 @@ var encoderArchitectures = map[string]bool{
 // shapeSuffixes are the "<arch>." keys the shape is read from; the architecture key may come after them, so they
 // are kept by full key and looked up at the end, like pooling_type.
 var shapeSuffixes = []string{
-	".context_length", ".block_count", ".embedding_length", ".expert_count",
+	".context_length", ".block_count", ".embedding_length", ".expert_count", ".expert_used_count",
 	".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length",
 	".full_attention_interval", ".nextn_predict_layers",
 }
@@ -533,6 +533,8 @@ func (h header) shape(fileSize int64) engine.Shape {
 		s.Layers = 0
 	case experts > 0: // decision 3: MoE means the key and the tensors
 		s.ExpertBytes = bytes
+		s.ExpertCount = experts
+		s.ExpertsUsed, _ = get(".expert_used_count")
 	}
 	return s
 }
