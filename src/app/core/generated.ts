@@ -1193,6 +1193,8 @@ export type Event =
   | CompactionSkippedEvent
   | SchedStateEvent
 export type Gpu = {
+  bandwidth: number
+  bandwidthSource: 'table' | 'tier' | 'ram'
   freeBytes: number
   name: string
   totalBytes: number
@@ -1201,6 +1203,7 @@ export type Gpu = {
 export type Report = {
   error?: string
   gpu: Gpu | null
+  ramBandwidth: number
   ramBytes: number
 }
 export type GroupFile = {

@@ -61,7 +61,7 @@ describe('useSetup', () => {
     core.emitState({ status: 'starting' })
     expect(screen.getByText(`ram ${exampleHardware.ramBytes}`)).toBeInTheDocument()
 
-    const other: HardwareReport = { gpu: null, ramBytes: 8 * 1024 ** 3 }
+    const other: HardwareReport = { gpu: null, ramBytes: 8 * 1024 ** 3, ramBandwidth: 0 }
     coreHttp.answer('/api/hardware', other)
     core.emitState({ ...ready, connection: { ...exampleConnection, token: 'b'.repeat(64) } })
 

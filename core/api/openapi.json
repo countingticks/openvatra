@@ -1187,6 +1187,17 @@
       },
       "GPU": {
         "properties": {
+          "bandwidth": {
+            "type": "integer"
+          },
+          "bandwidthSource": {
+            "enum": [
+              "table",
+              "tier",
+              "ram"
+            ],
+            "type": "string"
+          },
           "freeBytes": {
             "type": "integer"
           },
@@ -1204,7 +1215,9 @@
           "name",
           "vendor",
           "totalBytes",
-          "freeBytes"
+          "freeBytes",
+          "bandwidth",
+          "bandwidthSource"
         ],
         "type": "object"
       },
@@ -2207,13 +2220,17 @@
               }
             ]
           },
+          "ramBandwidth": {
+            "type": "integer"
+          },
           "ramBytes": {
             "type": "integer"
           }
         },
         "required": [
           "gpu",
-          "ramBytes"
+          "ramBytes",
+          "ramBandwidth"
         ],
         "type": "object"
       },
