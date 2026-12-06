@@ -1,0 +1,47 @@
+{
+  "query": "go html parser",
+  "number_of_results": 0,
+  "results": [
+    {
+      "url": "https://pkg.go.dev/golang.org/x/net/html",
+      "title": "html package - golang.org/x/net/html - Go Packages",
+      "content": "Package html implements an HTML5-compliant tokenizer and parser.",
+      "engine": "duckduckgo",
+      "parsed_url": ["https", "pkg.go.dev", "/golang.org/x/net/html", "", "", ""],
+      "template": "default.html",
+      "engines": ["duckduckgo", "brave"],
+      "positions": [1, 1],
+      "score": 4.0,
+      "category": "general"
+    },
+    {
+      "url": "https://example.org/blog/parsing-html",
+      "title": "Parsing HTML in Go",
+      "content": "Walk the tree and keep the text.",
+      "engine": "brave",
+      "parsed_url": ["https", "example.org", "/blog/parsing-html", "", "", ""],
+      "template": "default.html",
+      "engines": ["brave"],
+      "positions": [2],
+      "score": 0.5,
+      "category": "general"
+    },
+    {
+      "url": "https://github.com/golang/net/tree/master/html",
+      "title": "net/html source",
+      "content": "Go supplementary network libraries.",
+      "engine": "duckduckgo",
+      "parsed_url": ["https", "github.com", "/golang/net/tree/master/html", "", "", ""],
+      "template": "default.html",
+      "engines": ["duckduckgo"],
+      "positions": [3],
+      "score": 0.33,
+      "category": "general"
+    }
+  ],
+  "answers": [],
+  "corrections": [],
+  "infoboxes": [],
+  "suggestions": [],
+  "unresponsive_engines": []
+}
