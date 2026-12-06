@@ -506,14 +506,11 @@ export type Item = {
   licence: string
   name: string
   needsGB: number
-  params?: string
   rank: number
   repo: string
   revision: string
-  speed: 'fast' | 'usable' | 'slow' | 'unknown'
   summary: string
   tags: string[]
-  tokensPerSecond: number
 }
 export type View = {
   diskFreeBytes: number | null
@@ -793,8 +790,6 @@ export type Choice = {
   placement: 'gpu' | 'experts' | 'layers' | 'cpu'
   ramBytes: number
   source: 'estimate' | 'measured' | 'unknown'
-  speed: 'fast' | 'usable' | 'slow' | 'unknown'
-  speedSource: 'estimate' | 'measured' | 'unknown'
   tokensPerSecond: number
   vramBytes: number
 }
@@ -1198,8 +1193,6 @@ export type Event =
   | CompactionSkippedEvent
   | SchedStateEvent
 export type Gpu = {
-  bandwidth: number
-  bandwidthSource: 'table' | 'tier' | 'ram'
   freeBytes: number
   name: string
   totalBytes: number
@@ -1208,7 +1201,6 @@ export type Gpu = {
 export type Report = {
   error?: string
   gpu: Gpu | null
-  ramBandwidth: number
   ramBytes: number
 }
 export type GroupFile = {
@@ -1222,8 +1214,6 @@ export type Group = {
   installed: boolean
   quant: string
   sizeBytes: number
-  speed: 'fast' | 'usable' | 'slow' | 'unknown'
-  tokensPerSecond: number
 }
 export type Listing = {
   diskFreeBytes: number | null

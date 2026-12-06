@@ -2,7 +2,6 @@ import { act, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useSetup } from '@app/features/models/useSetup'
 import type { HardwareReport } from '@app/core/types'
-import type { Item as CoreCatalogItem } from '@app/core/generated'
 import {
   exampleCatalogEntry,
   exampleConnection,
@@ -55,28 +54,6 @@ describe('useSetup', () => {
     expect(await screen.findByText('qwen3-4b 1234')).toBeInTheDocument()
   })
 
-  it.each<[string, Partial<CoreCatalogItem>, string]>([
-    ['an unknown speed word', { speed: 'quick' } as unknown as Partial<CoreCatalogItem>, 'no catalog'],
-    [
-      'a speed that is not a number',
-      { tokensPerSecond: '40' } as unknown as Partial<CoreCatalogItem>,
-      'no catalog'
-    ],
-    ['a known speed', { speed: 'fast', tokensPerSecond: 40 }, 'qwen3-4b 1024']
-  ])('reads the catalog with %s', async (_name, patch, shown) => {
-    renderWithStore(
-      <Probe />,
-      {},
-      {
-        setup: {
-          catalog: { entries: [exampleCatalogEntry(patch)], diskFreeBytes: 7, recommended: null }
-        }
-      }
-    )
-
-    expect(await screen.findByText(shown)).toBeInTheDocument()
-  })
-
   it('keeps the old hardware while core restarts, then shows the new answer', async () => {
     const { core, coreHttp } = renderWithStore(<Probe />)
     expect(await screen.findByText(`ram ${exampleHardware.ramBytes}`)).toBeInTheDocument()
@@ -84,7 +61,7 @@ describe('useSetup', () => {
     core.emitState({ status: 'starting' })
     expect(screen.getByText(`ram ${exampleHardware.ramBytes}`)).toBeInTheDocument()
 
-    const other: HardwareReport = { gpu: null, ramBytes: 8 * 1024 ** 3, ramBandwidth: 0 }
+    const other: HardwareReport = { gpu: null, ramBytes: 8 * 1024 ** 3 }
     coreHttp.answer('/api/hardware', other)
     core.emitState({ ...ready, connection: { ...exampleConnection, token: 'b'.repeat(64) } })
 

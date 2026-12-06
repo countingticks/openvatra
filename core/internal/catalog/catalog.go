@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/countingticks/openvatra/core/internal/fit"
 	"github.com/countingticks/openvatra/core/internal/hw"
 )
 
@@ -57,8 +56,6 @@ type Entry struct {
 	Files    []File   `json:"files"`
 	NeedsGB  int      `json:"needsGB"` // memory to run it comfortably at the default 16 k context
 	Rank     int      `json:"rank"`    // higher = better answers; picks the recommendation
-	// Params is "<total>B-A<active>B" for a mixture of experts whose name doesn't show it.
-	Params string `json:"params,omitempty"`
 	// BaseURL replaces https://huggingface.co. Only a test catalog (ParseTest) may set it, and only to a local address.
 	BaseURL string `json:"baseUrl,omitempty"`
 }
@@ -119,8 +116,6 @@ func (e Entry) validate(allowBase bool) error {
 		return errors.New("at least one file is required")
 	case e.NeedsGB <= 0:
 		return errors.New("needsGB must be positive")
-	case e.Params != "" && !paramsOK(e.Params):
-		return errors.New("params must look like 21B-A3.6B")
 	}
 	for _, t := range e.Tags {
 		if !slices.Contains(tags, t) {
@@ -140,11 +135,6 @@ func (e Entry) validate(allowBase bool) error {
 		names[f.Name] = true
 	}
 	return nil
-}
-
-func paramsOK(s string) bool {
-	_, _, ok := fit.ParseParams(s)
-	return ok
 }
 
 // localBase accepts http://127.0.0.1:<port> or http://localhost:<port> and nothing else.
@@ -178,11 +168,8 @@ func FitForBytes(need uint64, r hw.Report) string {
 // Item is an entry as GET /api/catalog shows it for this PC.
 type Item struct {
 	Entry
-	Fit string `json:"fit" enum:"fits,slower,tooBig"`
-	// Speed is how fast answers will come, by estimate; TokensPerSecond is that estimate, 0 = not known.
-	Speed           string  `json:"speed" enum:"fast,usable,slow,unknown"`
-	TokensPerSecond float64 `json:"tokensPerSecond"`
-	Installed       bool    `json:"installed"`
+	Fit       string `json:"fit" enum:"fits,slower,tooBig"`
+	Installed bool   `json:"installed"`
 	// DiskShortBytes is how much space is missing to download it (with diskSpare left over); 0 when it fits or is
 	// unknown, so an unreadable drive never blocks a download.
 	DiskShortBytes uint64 `json:"diskShortBytes"`
@@ -204,17 +191,15 @@ var (
 
 // Catalog answers for the live hardware report and models folder.
 type Catalog struct {
-	entries    []Entry
-	hardware   func() hw.Report
-	modelsDir  func() string
-	correction func() float64
-	diskFree   func(dir string) (uint64, error) // a seam for tests
+	entries   []Entry
+	hardware  func() hw.Report
+	modelsDir func() string
+	diskFree  func(dir string) (uint64, error) // a seam for tests
 }
 
-// New returns a Catalog over entries. hardware, modelsDir and correction (the speed estimate's, nil = 1) are read on
-// every call: all can change while core runs.
-func New(entries []Entry, hardware func() hw.Report, modelsDir func() string, correction func() float64) *Catalog {
-	return &Catalog{entries: entries, hardware: hardware, modelsDir: modelsDir, correction: correction, diskFree: hw.DiskFree}
+// New returns a Catalog over entries. hardware and modelsDir are read on every call: both can change while core runs.
+func New(entries []Entry, hardware func() hw.Report, modelsDir func() string) *Catalog {
+	return &Catalog{entries: entries, hardware: hardware, modelsDir: modelsDir, diskFree: hw.DiskFree}
 }
 
 // View labels every entry. Disk space is read fresh each time; it changes as files come and go.
@@ -222,12 +207,6 @@ func (c *Catalog) View() View {
 	report := c.hardware()
 	dir := c.modelsDir()
 	free, freeKnown := c.free(dir)
-	correction := 1.0
-	if c.correction != nil {
-		if v := c.correction(); v > 0 {
-			correction = v
-		}
-	}
 
 	v := View{Entries: make([]Item, 0, len(c.entries))}
 	if freeKnown {
@@ -235,17 +214,6 @@ func (c *Catalog) View() View {
 	}
 	for _, e := range c.entries {
 		it := Item{Entry: e, Fit: FitFor(e.NeedsGB, report)}
-		// The projector is not read for a token. Shown for every fit: the UI hides it for tooBig.
-		var bytes int64
-		names := []string{e.Params, e.Name}
-		for _, f := range e.Files {
-			if !strings.Contains(strings.ToLower(f.Name), "mmproj") {
-				bytes += f.SizeBytes
-				names = append(names, f.Name)
-			}
-		}
-		it.TokensPerSecond = fit.SpeedForFile(bytes, report, names...) * correction
-		it.Speed = fit.SpeedLabel(it.TokensPerSecond)
 		folder := "" // Join("", id) would be a path relative to core's working folder
 		if dir != "" {
 			folder = filepath.Join(dir, e.ID)

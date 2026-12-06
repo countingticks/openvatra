@@ -91,7 +91,7 @@ describe('GpuCard', () => {
   })
 
   it('says so without a graphics card, and shows the RAM', async () => {
-    show({ hardware: { gpu: null, ramBytes: 32 * gib, ramBandwidth: 0 } })
+    show({ hardware: { gpu: null, ramBytes: 32 * gib } })
     const group = await card()
 
     expect(group).toHaveTextContent('No graphics card found. Models run on the CPU.')

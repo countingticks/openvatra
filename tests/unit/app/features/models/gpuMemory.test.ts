@@ -7,9 +7,7 @@ const gpu = (freeGib: number): Gpu => ({
   name: 'Card',
   vendor: 'nvidia',
   totalBytes: 12 * gib,
-  freeBytes: freeGib * gib,
-  bandwidth: 0,
-  bandwidthSource: 'tier'
+  freeBytes: freeGib * gib
 })
 
 const model = (vramGib: number | null): ModelInfo => ({

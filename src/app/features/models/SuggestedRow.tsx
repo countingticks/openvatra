@@ -8,7 +8,6 @@ import {
   useStartDownloadMutation
 } from '@app/core/generated'
 import { failureReason, fitLook, fitWords, formatSize, softButton } from './modelText'
-import { SpeedWord } from './SpeedWord'
 import type { DownloadItem } from '@app/core/types'
 import type { CatalogEntry } from './catalogView'
 
@@ -65,12 +64,6 @@ export function SuggestedRow({ entry, recommended, item }: SuggestedRowProps): R
           <look.icon aria-hidden className="size-3.5" />
           {fitWords(entry.fit)}
         </span>
-        <SpeedWord
-          speed={entry.speed}
-          tokensPerSecond={entry.tokensPerSecond}
-          source="estimate"
-          fit={entry.fit}
-        />
         <span className="w-14 shrink-0 text-right text-xs text-muted-foreground">
           {formatSize(entry.sizeBytes)}
         </span>

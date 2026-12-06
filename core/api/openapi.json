@@ -570,23 +570,6 @@
             ],
             "type": "string"
           },
-          "speed": {
-            "enum": [
-              "fast",
-              "usable",
-              "slow",
-              "unknown"
-            ],
-            "type": "string"
-          },
-          "speedSource": {
-            "enum": [
-              "estimate",
-              "measured",
-              "unknown"
-            ],
-            "type": "string"
-          },
           "tokensPerSecond": {
             "type": "number"
           },
@@ -602,9 +585,7 @@
           "ramBytes",
           "source",
           "capped",
-          "tokensPerSecond",
-          "speed",
-          "speedSource"
+          "tokensPerSecond"
         ],
         "type": "object"
       },
@@ -1206,17 +1187,6 @@
       },
       "GPU": {
         "properties": {
-          "bandwidth": {
-            "type": "integer"
-          },
-          "bandwidthSource": {
-            "enum": [
-              "table",
-              "tier",
-              "ram"
-            ],
-            "type": "string"
-          },
           "freeBytes": {
             "type": "integer"
           },
@@ -1234,9 +1204,7 @@
           "name",
           "vendor",
           "totalBytes",
-          "freeBytes",
-          "bandwidth",
-          "bandwidthSource"
+          "freeBytes"
         ],
         "type": "object"
       },
@@ -1264,18 +1232,6 @@
           },
           "sizeBytes": {
             "type": "integer"
-          },
-          "speed": {
-            "enum": [
-              "fast",
-              "usable",
-              "slow",
-              "unknown"
-            ],
-            "type": "string"
-          },
-          "tokensPerSecond": {
-            "type": "number"
           }
         },
         "required": [
@@ -1283,8 +1239,6 @@
           "files",
           "sizeBytes",
           "fit",
-          "speed",
-          "tokensPerSecond",
           "installed"
         ],
         "type": "object"
@@ -1467,9 +1421,6 @@
           "needsGB": {
             "type": "integer"
           },
-          "params": {
-            "type": "string"
-          },
           "rank": {
             "type": "integer"
           },
@@ -1477,15 +1428,6 @@
             "type": "string"
           },
           "revision": {
-            "type": "string"
-          },
-          "speed": {
-            "enum": [
-              "fast",
-              "usable",
-              "slow",
-              "unknown"
-            ],
             "type": "string"
           },
           "summary": {
@@ -1496,9 +1438,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "tokensPerSecond": {
-            "type": "number"
           }
         },
         "required": [
@@ -1513,8 +1452,6 @@
           "needsGB",
           "rank",
           "fit",
-          "speed",
-          "tokensPerSecond",
           "installed",
           "diskShortBytes"
         ],
@@ -2270,17 +2207,13 @@
               }
             ]
           },
-          "ramBandwidth": {
-            "type": "integer"
-          },
           "ramBytes": {
             "type": "integer"
           }
         },
         "required": [
           "gpu",
-          "ramBytes",
-          "ramBandwidth"
+          "ramBytes"
         ],
         "type": "object"
       },

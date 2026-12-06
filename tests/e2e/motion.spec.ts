@@ -69,7 +69,9 @@ test('System with Windows asking for less motion: Settings opens without animati
   await mainWindow.emulateMedia({ reducedMotion: 'reduce' })
   await expect(mainWindow.locator('html')).toHaveAttribute('data-motion', 'reduce')
 
-  const running = await mainWindow.evaluate(async () => {
+  // Reduced motion keeps every animation at 0.01 ms (so end events still fire), so the test reads each one's
+  // duration: whether one is still "running" a frame later depends on how fast the runner paints.
+  const visible = await mainWindow.evaluate(async () => {
     const frame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()))
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true }))
     let dialog = document.querySelector('[role="dialog"]')
@@ -78,9 +80,11 @@ test('System with Windows asking for less motion: Settings opens without animati
       dialog = document.querySelector('[role="dialog"]')
     }
     await frame()
-    return dialog.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length
+    return dialog
+      .getAnimations({ subtree: true })
+      .filter((a) => Number(a.effect?.getComputedTiming().duration ?? 0) > 1).length
   })
-  expect(running).toBe(0)
+  expect(visible).toBe(0)
 
   // The closing animation's end event still fires, so the dialog unmounts.
   await mainWindow.keyboard.press('Escape')
