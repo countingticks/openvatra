@@ -12,19 +12,22 @@ import (
 // stubHardware answers Get with no GPU and Refresh with one, so a test can tell which was called.
 type stubHardware struct{}
 
-func (stubHardware) Get() hw.Report { return hw.Report{RAMBytes: 16, Error: "no GPU found"} }
+func (stubHardware) Get() hw.Report {
+	return hw.Report{RAMBytes: 16, RAMBandwidth: 30, Error: "no GPU found"}
+}
 
 func (stubHardware) Refresh() hw.Report {
-	return hw.Report{GPU: &hw.GPU{Name: "RTX", Vendor: hw.VendorNVIDIA, TotalBytes: 8, FreeBytes: 4}, RAMBytes: 16}
+	return hw.Report{GPU: &hw.GPU{Name: "RTX", Vendor: hw.VendorNVIDIA, TotalBytes: 8, FreeBytes: 4,
+		Bandwidth: 504, BandwidthSource: "table"}, RAMBytes: 16, RAMBandwidth: 30}
 }
 
 func TestHardwareEndpoints(t *testing.T) {
 	tests := []struct {
 		method, path, want string
 	}{
-		{http.MethodGet, "/api/hardware", `{"gpu":null,"ramBytes":16,"error":"no GPU found"}`},
+		{http.MethodGet, "/api/hardware", `{"gpu":null,"ramBytes":16,"ramBandwidth":30,"error":"no GPU found"}`},
 		{http.MethodPost, "/api/hardware/refresh",
-			`{"gpu":{"name":"RTX","vendor":"nvidia","totalBytes":8,"freeBytes":4},"ramBytes":16}`},
+			`{"gpu":{"name":"RTX","vendor":"nvidia","totalBytes":8,"freeBytes":4,"bandwidth":504,"bandwidthSource":"table"},"ramBytes":16,"ramBandwidth":30}`},
 	}
 	for _, tt := range tests {
 		req := httptest.NewRequest(tt.method, tt.path, nil)

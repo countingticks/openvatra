@@ -100,6 +100,9 @@ func TestChoose(t *testing.T) {
 			if tt.layers != (got.Layers > 0 && got.Layers < tt.shape.Layers) {
 				t.Fatalf("Layers = %d of %d, want between 1 and all but one: %v", got.Layers, tt.shape.Layers, tt.layers)
 			}
+			if got.Speed != SpeedUnknown || got.SpeedSource != SpeedSourceUnknown {
+				t.Fatalf("speed = %q, %q, want unknown", got.Speed, got.SpeedSource)
+			}
 			if tt.want.Fit == FitUnknown {
 				if got.Source != "unknown" || got.VRAMBytes != 0 || got.RAMBytes != 0 {
 					t.Fatalf("choice = %+v, want source unknown and no bytes", got)

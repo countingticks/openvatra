@@ -37,6 +37,9 @@ type GPU struct {
 	Vendor     string `json:"vendor"`
 	TotalBytes uint64 `json:"totalBytes"`
 	FreeBytes  uint64 `json:"freeBytes"`
+	// Bandwidth is the memory bandwidth in bytes/s; 0 = not known.
+	Bandwidth       uint64 `json:"bandwidth"`
+	BandwidthSource string `json:"bandwidthSource" enum:"table,tier,ram"`
 }
 
 // Report is the JSON of GET /api/hardware. GPU is null when there is none (or the check failed); Error says why a
@@ -44,7 +47,9 @@ type GPU struct {
 type Report struct {
 	GPU      *GPU   `json:"gpu"`
 	RAMBytes uint64 `json:"ramBytes"`
-	Error    string `json:"error,omitempty"`
+	// RAMBandwidth is measured once per core run, in bytes/s; 0 = not measured.
+	RAMBandwidth uint64 `json:"ramBandwidth"`
+	Error        string `json:"error,omitempty"`
 }
 
 // deviceLine matches "  Vulkan0: NVIDIA GeForce RTX 4070 SUPER (12213 MiB, 11033 MiB free)". The name is greedy
@@ -104,14 +109,18 @@ type Checker struct {
 	// Seams for tests.
 	listDevices func(ctx context.Context, path string) ([]byte, error)
 	ram         func() (uint64, error)
+	bandwidth   func() uint64
 
-	mu     sync.Mutex // held while measuring, so parallel requests share one run
-	cached *Report
+	mu        sync.Mutex // held while measuring, so parallel requests share one run
+	cached    *Report
+	ramBW     uint64 // the RAM test is slow and the answer does not change: run it once
+	ramBWDone bool
 }
 
 // NewChecker returns a Checker that runs the llama-server at serverPath().
 func NewChecker(serverPath func() string, log *slog.Logger) *Checker {
-	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM}
+	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM,
+		bandwidth: func() uint64 { return measureRAMBandwidth(256<<20, 3) }}
 }
 
 // Get returns the cached report, measuring first if there is none.
@@ -143,6 +152,13 @@ func (c *Checker) measure() Report {
 		r.RAMBytes = ram
 	}
 
+	if !c.ramBWDone {
+		c.ramBW = c.bandwidth()
+		c.ramBWDone = true
+		c.log.Info("hardware check: memory bandwidth", "gbPerSecond", float64(c.ramBW)/1e9)
+	}
+	r.RAMBandwidth = c.ramBW
+
 	path := c.serverPath()
 	configured := path != ""
 	if !configured {
@@ -159,7 +175,9 @@ func (c *Checker) measure() Report {
 			if r.GPU == nil {
 				c.log.Info("hardware check: no GPU reported")
 			} else {
-				c.log.Info("hardware check", "gpu", r.GPU.Name, "vramMiB", r.GPU.TotalBytes/mib, "ramMiB", r.RAMBytes/mib)
+				r.GPU.Bandwidth, r.GPU.BandwidthSource = GPUBandwidth(*r.GPU, c.ramBW)
+				c.log.Info("hardware check", "gpu", r.GPU.Name, "vramMiB", r.GPU.TotalBytes/mib, "ramMiB", r.RAMBytes/mib,
+					"bandwidthGBs", float64(r.GPU.Bandwidth)/1e9)
 			}
 		}
 	}

@@ -42,6 +42,8 @@ export function exampleCatalogEntry(overrides: Partial<CoreCatalogItem> = {}): C
     needsGB: 4,
     rank: 1,
     fit: 'fits',
+    speed: 'unknown',
+    tokensPerSecond: 0,
     installed: false,
     diskShortBytes: 0,
     ...overrides
@@ -82,9 +84,12 @@ export const exampleHardware: HardwareReport = {
     name: 'NVIDIA GeForce RTX 4070',
     vendor: 'nvidia',
     totalBytes: 12 * 1024 ** 3,
-    freeBytes: 11 * 1024 ** 3
+    freeBytes: 11 * 1024 ** 3,
+    bandwidth: 504e9,
+    bandwidthSource: 'table'
   },
-  ramBytes: 32 * 1024 ** 3
+  ramBytes: 32 * 1024 ** 3,
+  ramBandwidth: 30e9
 }
 
 /** The fake window API, plus a way to play main's part. */

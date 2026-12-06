@@ -19,6 +19,8 @@ const choice = (context: number): NonNullable<ModelInfo['context']> => ({
   ramBytes: 0,
   vramBytes: 1,
   tokensPerSecond: 0,
+  speed: 'unknown',
+  speedSource: 'unknown',
   source: 'estimate'
 })
 

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/countingticks/openvatra/core/internal/api"
@@ -295,6 +296,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 	needs := measuredNeedsFor(chatStore, llama.Needs, logger)
 	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
 	var files *attachments.Service
+	discover := func() []models.Model {
+		found, err := models.Discover(resolve().ModelsDir)
+		if err != nil {
+			return nil
+		}
+		return found
+	}
+	corr := newSpeedCorrection(chatStore, discover, logger)
 	lc := llamacpp.New(llamacpp.Config{
 		Image: func(ctx context.Context, ref string) (string, []byte, error) {
 			if files == nil {
@@ -307,7 +316,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return mime, data, err
 		},
 		Plan:           planFunc(resolve, hardware.Get, needs, logger),
-		Record:         recordFunc(chatStore, logger),
+		Record:         recordFunc(chatStore, logger, corr.Invalidate),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: func() string { return resolveEmbedding(resolve()) },
 		IdleTimeout: func(id string) time.Duration {
@@ -356,11 +365,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 		logger.Warn("using a local Hugging Face", "base", *hfBase)
 	}
 	hfClient, err := hf.New(hf.Config{BaseURL: *hfBase, Version: version, Hardware: hardware.Get,
-		ModelsDir: func() string { return resolve().ModelsDir }, Logger: logger})
+		ModelsDir: func() string { return resolve().ModelsDir }, Logger: logger,
+		Correction: func() float64 { return corr.Get(hardware.Get()) }})
 	if err != nil {
 		return fmt.Errorf("--hf-base: %w", err)
 	}
-	cat := catalog.New(entries, hardware.Get, func() string { return resolve().ModelsDir })
+	cat := catalog.New(entries, hardware.Get, func() string { return resolve().ModelsDir },
+		func() float64 { return corr.Get(hardware.Get()) })
 	owner := func(p string) (models.Owner, bool) {
 		n, t, ok := cat.Owner(p)
 		return models.Owner{Name: n, Tags: t}, ok
@@ -429,11 +440,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	// The list and the models event show the choice each model loads with, for the config and hardware of the moment.
 	choose := func(m models.Model) *fit.Choice {
-		c := resolve()
-		size, placement := c.Size(m.ID)
-		return choiceFor(c, m, hardware.Get(), needs, size, placement)
+		r := hardware.Get()
+		return listedChoice(resolve(), m, r, needs, corr.Get(r))
 	}
-	fitAt := fitFunc(resolve, hardware.Get, needs)
+	fitAt := fitFunc(resolve, hardware.Get, needs, corr)
 	feed.Start(ctx, eventLog, lc, listModels, choose, dl)
 	defer lc.Close() // after the server is down, so no request is mid-stream
 	// Runs need a writable database; without one the run and chat routes answer 503 and /v1 takes no lease.
@@ -604,7 +614,8 @@ func fitModelKey(spec engine.Spec) (store.FitModel, error) {
 }
 
 // recordFunc keeps what the provider measured; a failure is a warning and nothing else. nil without a database.
-func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement) {
+// onPlain, when set, is called after a plain speed was kept: the correction of the estimates may have changed.
+func recordFunc(db *store.Store, logger *slog.Logger, onPlain func()) func(llamacpp.Measurement) {
 	if db == nil {
 		return nil
 	}
@@ -624,6 +635,9 @@ func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement)
 			}
 			if err == nil && m.PlainTokensPerSecond > 0 {
 				err = db.RecordFitPlainSpeed(context.Background(), key, place, m.PlainTokensPerSecond)
+				if err == nil && onPlain != nil {
+					onPlain()
+				}
 			}
 		}
 		if err != nil {
@@ -743,9 +757,87 @@ func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor) *f
 	return choiceFor(c, m, r, needs, size, placement)
 }
 
+// listedChoice is chosen with the speed filled in: what the models list shows.
+func listedChoice(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, correction float64) *fit.Choice {
+	ch := chosen(c, m, r, needs)
+	if ch != nil {
+		*ch = fit.WithSpeed(*ch, loadShape(c, m), r, correction)
+	}
+	return ch
+}
+
+// speedCorrection is how much faster or slower than the estimate this PC's plain speeds ran (fit.Correction), kept
+// until a plain speed is recorded or the bandwidths change.
+type speedCorrection struct {
+	db         *store.Store
+	models     func() []models.Model
+	logger     *slog.Logger
+	mu         sync.Mutex // held while reading the table, so concurrent callers compute once
+	valid      bool
+	gpuBW, rBW uint64
+	value      float64
+}
+
+func newSpeedCorrection(db *store.Store, installed func() []models.Model, logger *slog.Logger) *speedCorrection {
+	return &speedCorrection{db: db, models: installed, logger: logger}
+}
+
+// Get is the correction for r; 1 without a database or any usable sample.
+func (s *speedCorrection) Get(r hw.Report) float64 {
+	if s == nil || s.db == nil {
+		return 1
+	}
+	var gpuBW uint64
+	if r.GPU != nil {
+		gpuBW = r.GPU.Bandwidth
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.valid && s.gpuBW == gpuBW && s.rBW == r.RAMBandwidth {
+		return s.value
+	}
+	rows, err := s.db.PlainSpeeds(context.Background())
+	if err != nil {
+		s.logger.Debug("speed correction: plain speeds unreadable", "err", err)
+		return 1
+	}
+	installed := s.models()
+	var samples []fit.Sample
+	for _, row := range rows {
+		i := slices.IndexFunc(installed, func(m models.Model) bool { return m.ID == row.ModelID })
+		if i < 0 || installed[i].Kind != models.KindChat || installed[i].Shape.FileBytes != row.FileBytes {
+			continue // deleted or replaced file
+		}
+		if row.Placement == fit.PlaceExperts && !row.Memory && row.GPUExpertLayers == 0 {
+			continue
+		}
+		shape := installed[i].Shape
+		c := fit.Choice{Fit: fit.FitFits, Placement: row.Placement, Layers: row.Layers, GPUExpertLayers: row.GPUExpertLayers,
+			ExpertLayers: shape.Layers}
+		if row.Memory {
+			c.VRAMBytes, c.RAMBytes = row.VRAMBytes, row.RAMBytes
+		}
+		samples = append(samples, fit.Sample{Plain: row.PlainTokensPerSecond, Estimate: fit.Speed(shape, c, r)})
+	}
+	s.value = fit.Correction(samples)
+	s.valid, s.gpuBW, s.rBW = true, gpuBW, r.RAMBandwidth
+	s.logger.Debug("speed correction", "value", s.value, "rows", len(rows), "samples", len(samples))
+	return s.value
+}
+
+// Invalidate makes the next Get read the table again.
+func (s *speedCorrection) Invalidate() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.valid = false
+	s.mu.Unlock()
+}
+
 // fitFunc answers what a context size (0 = auto) and placement would mean for chat model id, in place of the stored
 // ones. Nothing is loaded, written or published.
-func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
+func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor, corr *speedCorrection,
 ) func(id string, context int, placement string) (fit.Choice, error) {
 	return func(id string, context int, placement string) (fit.Choice, error) {
 		c := resolve()
@@ -753,20 +845,21 @@ func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs 
 		if err != nil {
 			return fit.Choice{}, err
 		}
-		return fitModel(c, found, id, hardware(), needs, context, placement)
+		r := hardware()
+		return fitModel(c, found, id, r, needs, context, placement, corr.Get(r))
 	}
 }
 
 // fitModel is fitFunc over the models already found. An id that is not a chat model is an unknown model.
 func fitModel(c llamacpp.Resolved, found []models.Model, id string, r hw.Report, needs needsFor, context int,
-	placement string,
+	placement string, correction float64,
 ) (fit.Choice, error) {
 	for _, m := range found {
 		if m.ID != id {
 			continue
 		}
 		if choice := choiceFor(c, m, r, needs, context, placement); choice != nil {
-			return *choice, nil
+			return fit.WithSpeed(*choice, loadShape(c, m), r, correction), nil
 		}
 		break
 	}

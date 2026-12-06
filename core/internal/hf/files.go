@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/countingticks/openvatra/core/internal/catalog"
+	"github.com/countingticks/openvatra/core/internal/fit"
 	"github.com/countingticks/openvatra/core/internal/hw"
 	"github.com/countingticks/openvatra/core/internal/models"
 )
@@ -37,7 +38,10 @@ type Group struct {
 	Files     []GroupFile `json:"files"`     // model parts in part order, then the projector
 	SizeBytes int64       `json:"sizeBytes"` // all files, projector included
 	Fit       string      `json:"fit" enum:"fits,slower,tooBig"`
-	Installed bool        `json:"installed"`
+	// Speed is how fast answers will come, by estimate; TokensPerSecond is that estimate, 0 = not known.
+	Speed           string  `json:"speed" enum:"fast,usable,slow,unknown"`
+	TokensPerSecond float64 `json:"tokensPerSecond"`
+	Installed       bool    `json:"installed"`
 }
 
 // GroupFile, not File: the OpenAPI document already has catalog.File, and two types may not share a name.
@@ -286,6 +290,12 @@ func (c *Client) listing(owner, name string, a repoAnswer) Listing {
 	projector.Projector = true
 	report := c.hardware()
 	dir := c.modelsDir()
+	correction := 1.0
+	if c.correction != nil {
+		if v := c.correction(); v > 0 {
+			correction = v
+		}
+	}
 	groups := []Group{}
 	for _, lg := range usable {
 		g, label := lg.g, lg.label
@@ -303,12 +313,19 @@ func (c *Client) listing(owner, name string, a repoAnswer) Listing {
 		for _, f := range files {
 			size += f.SizeBytes
 		}
+		modelBytes := size
+		if hasProjector {
+			modelBytes -= projector.SizeBytes
+		}
+		tps := fit.SpeedForFile(modelBytes, report, name, label, files[0].Name) * correction
 		groups = append(groups, Group{
-			Quant:     label,
-			Files:     files,
-			SizeBytes: size,
-			Fit:       catalog.FitForBytes(uint64(size)+runOverhead, report),
-			Installed: installed(Folder(dir, repo, label), files),
+			Quant:           label,
+			Files:           files,
+			SizeBytes:       size,
+			Fit:             catalog.FitForBytes(uint64(size)+runOverhead, report),
+			Speed:           fit.SpeedLabel(tps),
+			TokensPerSecond: tps,
+			Installed:       installed(Folder(dir, repo, label), files),
 		})
 	}
 	slices.SortFunc(groups, func(x, y Group) int {

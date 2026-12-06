@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -507,17 +508,17 @@ func TestFitModel(t *testing.T) {
 	}}.Resolve("")
 
 	t.Run("an embedding model is unknown", func(t *testing.T) {
-		if _, err := fitModel(stored, found, "nomic", report, plain(needs), 0, "auto"); !errors.Is(err, provider.ErrUnknownModel) {
+		if _, err := fitModel(stored, found, "nomic", report, plain(needs), 0, "auto", 1); !errors.Is(err, provider.ErrUnknownModel) {
 			t.Fatalf("err = %v, want ErrUnknownModel", err)
 		}
 	})
 	t.Run("a missing model is unknown", func(t *testing.T) {
-		if _, err := fitModel(stored, found, "nope", report, plain(needs), 0, "auto"); !errors.Is(err, provider.ErrUnknownModel) {
+		if _, err := fitModel(stored, found, "nope", report, plain(needs), 0, "auto", 1); !errors.Is(err, provider.ErrUnknownModel) {
 			t.Fatalf("err = %v, want ErrUnknownModel", err)
 		}
 	})
 	t.Run("the query's placement and size override the stored ones", func(t *testing.T) {
-		got, err := fitModel(stored, found, "qwen", report, plain(needs), 8192, fit.PlaceCPU)
+		got, err := fitModel(stored, found, "qwen", report, plain(needs), 8192, fit.PlaceCPU, 1)
 		if err != nil || got.Placement != fit.PlaceCPU || got.Context != 8192 {
 			t.Fatalf("choice = %+v, err = %v, want 8192 on the CPU", got, err)
 		}
@@ -1074,7 +1075,7 @@ func newMeasuredFixture(t *testing.T, estimate fit.Needs) *measuredFixture {
 
 func (f *measuredFixture) record(t *testing.T, c llamacpp.Resolved, m llamacpp.Measurement) {
 	t.Helper()
-	if rec := recordFunc(f.db, slog.New(slog.NewTextHandler(io.Discard, nil))); rec == nil {
+	if rec := recordFunc(f.db, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); rec == nil {
 		t.Fatal("recordFunc is nil with a database")
 	} else {
 		rec(m)
@@ -1113,11 +1114,11 @@ func TestFitAnswersMeasuredOnlyForTheSizeLoaded(t *testing.T) {
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
 	found := []models.Model{f.m}
 
-	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU)
+	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, 1)
 	if err != nil || got.Source != "measured" || got.TokensPerSecond != 24 || got.VRAMBytes != 2<<30 {
 		t.Fatalf("the size loaded: choice = %+v, err = %v", got, err)
 	}
-	got, err = fitModel(c, found, "qwen", f.report, f.needs, 16384, fit.PlaceGPU)
+	got, err = fitModel(c, found, "qwen", f.report, f.needs, 16384, fit.PlaceGPU, 1)
 	if err != nil || got.Source != "estimate" || got.TokensPerSecond != 0 {
 		t.Fatalf("another size: choice = %+v, err = %v", got, err)
 	}
@@ -1134,12 +1135,12 @@ func TestFitUsesOnlyTheModesRows(t *testing.T) {
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24, PlainTokensPerSecond: 20})
 	found := []models.Model{f.m}
 
-	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU)
+	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, 1)
 	if err != nil || got.Source != "measured" || got.TokensPerSecond != 24 || got.VRAMBytes != 2<<30 {
 		t.Fatalf("Faster answers on: choice = %+v, err = %v", got, err)
 	}
 	off := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve("")
-	got, err = fitModel(off, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU)
+	got, err = fitModel(off, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, 1)
 	if err != nil || got.Source != "estimate" || got.TokensPerSecond != 0 {
 		t.Fatalf("Faster answers off: choice = %+v, err = %v", got, err)
 	}
@@ -1170,7 +1171,7 @@ func TestMeasurementsStopCountingWhenTheModelChanges(t *testing.T) {
 
 func TestWithoutADatabaseNothingIsRecordedOrMeasured(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if recordFunc(nil, logger) != nil {
+	if recordFunc(nil, logger, nil) != nil {
 		t.Fatal("recordFunc has a function without a database")
 	}
 	m := models.Model{ID: "qwen", Kind: models.KindChat, Shape: engine.Shape{FileBytes: 1000, MaxContext: 131072}}
@@ -1250,5 +1251,124 @@ func TestPrepareEngines(t *testing.T) {
 				t.Errorf("log = %q, want %q", log.String(), tt.wantLog)
 			}
 		})
+	}
+}
+
+// speedFixture is a dense chat model of 5 GB with a real file and a store, on a 12 GiB GPU at 504 GB/s.
+func speedFixture(t *testing.T) (*measuredFixture, llamacpp.Resolved) {
+	t.Helper()
+	f := newMeasuredFixture(t, estimateOf(1<<30))
+	f.m.Shape = engine.Shape{FileBytes: 5e9, Layers: 32, MaxContext: 131072}
+	f.report = hw.Report{
+		GPU:      &hw.GPU{TotalBytes: 12 << 30, Bandwidth: 504e9, BandwidthSource: hw.BandwidthTable},
+		RAMBytes: 64 << 30, RAMBandwidth: 30e9,
+	}
+	return f, resolved("")
+}
+
+// recordPlain stores a plain speed of m on the gpu at context size ctx.
+func recordPlain(t *testing.T, f *measuredFixture, c llamacpp.Resolved, ctx int, plain float64) {
+	t.Helper()
+	spec := specFor(c, f.m, false, &fit.Choice{Context: ctx, Placement: fit.PlaceGPU})
+	f.record(t, c, llamacpp.Measurement{Spec: spec, PlainTokensPerSecond: plain})
+}
+
+func discovered(found ...models.Model) func() []models.Model {
+	return func() []models.Model { return found }
+}
+
+func TestSpeedCorrection(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	f, c := speedFixture(t)
+	estimate := fit.Speed(f.m.Shape, fit.Choice{Fit: fit.FitFits, Placement: fit.PlaceGPU}, f.report)
+	if estimate <= 0 {
+		t.Fatal("no estimate for the fixture")
+	}
+
+	corr := newSpeedCorrection(f.db, discovered(f.m), logger)
+	if got := corr.Get(f.report); got != 1 {
+		t.Fatalf("no rows: correction = %v, want 1", got)
+	}
+
+	recordPlain(t, f, c, 8192, 1.5*estimate)
+	corr.Invalidate()
+	if got := corr.Get(f.report); math.Abs(got-1.5) > 1e-9 {
+		t.Fatalf("a plain speed 1.5 times the estimate: correction = %v, want 1.5", got)
+	}
+
+	other := newSpeedCorrection(f.db, discovered(), logger) // the model is not installed
+	if got := other.Get(f.report); got != 1 {
+		t.Fatalf("a model not installed: correction = %v, want 1", got)
+	}
+	replaced := f.m
+	replaced.Shape.FileBytes = 6e9
+	if got := newSpeedCorrection(f.db, discovered(replaced), logger).Get(f.report); got != 1 {
+		t.Fatalf("a replaced file: correction = %v, want 1", got)
+	}
+	if got := newSpeedCorrection(nil, discovered(f.m), logger).Get(f.report); got != 1 {
+		t.Fatalf("no database: correction = %v, want 1", got)
+	}
+}
+
+func TestSpeedCorrectionIsCachedUntilInvalidated(t *testing.T) {
+	f, c := speedFixture(t)
+	estimate := fit.Speed(f.m.Shape, fit.Choice{Fit: fit.FitFits, Placement: fit.PlaceGPU}, f.report)
+	corr := newSpeedCorrection(f.db, discovered(f.m), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	recordPlain(t, f, c, 8192, 1.2*estimate)
+	if got := corr.Get(f.report); math.Abs(got-1.2) > 1e-9 {
+		t.Fatalf("first correction = %v, want 1.2", got)
+	}
+
+	recordPlain(t, f, c, 16384, 1.6*estimate)
+	if got := corr.Get(f.report); math.Abs(got-1.2) > 1e-9 {
+		t.Fatalf("a new row before Invalidate: correction = %v, want the cached 1.2", got)
+	}
+	corr.Invalidate()
+	if got := corr.Get(f.report); math.Abs(got-1.4) > 1e-9 {
+		t.Fatalf("after Invalidate: correction = %v, want 1.4", got)
+	}
+
+	recordPlain(t, f, c, 32768, 2*estimate)
+	slower := f.report
+	slower.RAMBandwidth = 20e9
+	if got := corr.Get(slower); math.Abs(got-1.6) > 1e-9 {
+		t.Fatalf("another RAM bandwidth: correction = %v, want 1.6 without Invalidate", got)
+	}
+}
+
+func TestRecordCallsOnPlainOnlyForAPlainSpeed(t *testing.T) {
+	f, c := speedFixture(t)
+	calls := 0
+	rec := recordFunc(f.db, slog.New(slog.NewTextHandler(io.Discard, nil)), func() { calls++ })
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU})
+	rec(llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
+	if calls != 0 {
+		t.Fatalf("onPlain called %d times for no plain speed, want 0", calls)
+	}
+	rec(llamacpp.Measurement{Spec: spec, TokensPerSecond: 24, PlainTokensPerSecond: 20})
+	if calls != 1 {
+		t.Fatalf("onPlain called %d times for a plain speed, want 1", calls)
+	}
+}
+
+func TestListedChoiceAndFitModelCarryTheSpeed(t *testing.T) {
+	f, c := speedFixture(t)
+	found := []models.Model{f.m}
+
+	listed := listedChoice(c, f.m, f.report, f.needs, 1)
+	if listed == nil || listed.Speed != fit.SpeedFast || listed.SpeedSource != "estimate" || listed.TokensPerSecond <= 0 {
+		t.Fatalf("listed choice = %+v, want a fast estimate", listed)
+	}
+	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, 1)
+	if err != nil || got.Speed != fit.SpeedFast || got.SpeedSource != "estimate" || got.TokensPerSecond <= 0 {
+		t.Fatalf("fit = %+v, err = %v, want a fast estimate", got, err)
+	}
+
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU})
+	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
+	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
+	got, err = fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, 1)
+	if err != nil || got.Speed != fit.SpeedUsable || got.SpeedSource != "measured" || got.TokensPerSecond != 24 {
+		t.Fatalf("after a recorded speed: fit = %+v, err = %v, want a measured 24, usable", got, err)
 	}
 }

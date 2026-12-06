@@ -123,7 +123,7 @@ func TestHFFilesPassesTheRepoThrough(t *testing.T) {
 	free := uint64(77)
 	stub := &stubHF{listing: hf.Listing{
 		Repo: "o/m", Revision: strings.Repeat("a", 40), Tags: []string{}, DiskFreeBytes: &free,
-		Groups: []hf.Group{{Quant: "Q4_0", Files: []hf.GroupFile{{Name: "m-Q4_0.gguf", SizeBytes: 10, SHA256: strings.Repeat("b", 64), Path: "sub/m-Q4_0.gguf"}}, SizeBytes: 10, Fit: "fits"}},
+		Groups: []hf.Group{{Quant: "Q4_0", Files: []hf.GroupFile{{Name: "m-Q4_0.gguf", SizeBytes: 10, SHA256: strings.Repeat("b", 64), Path: "sub/m-Q4_0.gguf"}}, SizeBytes: 10, Fit: "fits", Speed: "unknown"}},
 	}}
 	rec := getHF(t, stub, "/api/hf/repos/o/m/files")
 	if rec.Code != http.StatusOK || stub.owner != "o" || stub.name != "m" {

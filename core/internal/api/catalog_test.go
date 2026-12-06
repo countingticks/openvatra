@@ -20,7 +20,7 @@ type stubCatalog struct{}
 func (stubCatalog) View() catalog.View {
 	id := "qwen"
 	return catalog.View{
-		Entries:     []catalog.Item{{Entry: catalog.Entry{ID: id, Tags: []string{"chat"}, Files: []catalog.File{}}, Fit: catalog.FitFits}},
+		Entries:     []catalog.Item{{Entry: catalog.Entry{ID: id, Tags: []string{"chat"}, Files: []catalog.File{}}, Fit: catalog.FitFits, Speed: "unknown"}},
 		Recommended: &id,
 	}
 }
