@@ -113,6 +113,7 @@ vendor/          git submodules (Open WebUI); never edit files here
   permission, reading the clipboard included, is denied.
 - Never load remote web pages inside the app; open external links in the default browser (http/https only).
 - Services listen on `127.0.0.1` only. `core` also requires its token on every request; never log the token.
+- core's page fetcher reaches public addresses only; a local SearXNG the user set is the one exception.
 - `data/core.json` holds the shell token and is readable by the current user only (protected DACL); never copy
   it elsewhere or log its contents.
 - Never commit secrets, tokens, keys, `.env` files or model files.
