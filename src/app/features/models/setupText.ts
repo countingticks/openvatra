@@ -12,7 +12,13 @@ export function hardwareLine(hardware: HardwareReport): string {
   return `${hardware.gpu.name} · ${Math.round(hardware.gpu.totalBytes / 1024 ** 3)} GB graphics memory · ${ram}`
 }
 
-export function fitText(fit: CatalogEntry['fit']): string {
+/** The recommended model's line on the first-run card; a known speed replaces the plain fit words. */
+export function fitText(fit: CatalogEntry['fit'], speed: CatalogEntry['speed']): string {
+  if (fit !== 'tooBig') {
+    if (speed === 'fast') return 'Runs fast on your PC'
+    if (speed === 'usable') return 'Runs at a usable speed on your PC'
+    if (speed === 'slow') return 'Runs slowly on your PC'
+  }
   switch (fit) {
     case 'fits':
       return 'Fits your PC'
