@@ -8,11 +8,13 @@ const ready = { status: 'ready', port: 53121, version: '1', connection: exampleC
 const path = '/api/config/search'
 
 type Value = {
-  provider: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
+  provider: 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
   searxngUrl: string | null
 }
 
-function show(value: Value = { provider: 'none', searxngUrl: null }): ReturnType<typeof renderWithStore> {
+function show(
+  value: Value = { provider: 'duckduckgo', searxngUrl: null }
+): ReturnType<typeof renderWithStore> {
   const rendered = renderWithStore(<WebSearchSettings />, {}, { coreState: ready })
   rendered.coreHttp.setConfig('search', { rev: 4, value })
   return rendered
@@ -38,32 +40,28 @@ async function choose(name: string): Promise<void> {
 const address = (): HTMLElement => screen.getByRole('textbox', { name: 'SearXNG address' })
 
 describe('WebSearchSettings', () => {
-  it('shows the saved provider, and no address field with None', async () => {
+  it('shows the saved provider, and no address field with DuckDuckGo', async () => {
     show()
 
     expect(await screen.findByRole('heading', { name: 'Web search' })).toBeInTheDocument()
-    await waitFor(async () => expect(await picker()).toHaveTextContent('None'))
+    await waitFor(async () => expect(await picker()).toHaveTextContent('DuckDuckGo'))
     expect(screen.queryByRole('textbox', { name: 'SearXNG address' })).not.toBeInTheDocument()
   })
 
-  it('lists every provider with what it needs', async () => {
+  it('lists every provider by name alone', async () => {
     show()
 
     fireEvent.click(await picker())
 
-    const names = (await screen.findAllByRole('option')).map((option) =>
-      option.getAttribute('aria-labelledby')
-    )
-    expect(names).toHaveLength(6)
-    for (const [name, hint] of [
-      ['DuckDuckGo', 'No key needed; it may turn searches away at times'],
-      ['Brave Search', 'Needs a key from brave.com/search/api'],
-      ['Google (Serper)', "Google's results; needs a key from serper.dev"],
-      ['Tavily', 'Search made for AI; needs a key from tavily.com'],
-      ['SearXNG', 'Your own SearXNG server']
-    ]) {
-      expect(screen.getByRole('option', { name })).toHaveAccessibleDescription(hint)
-    }
+    const options = await screen.findAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      'DuckDuckGo',
+      'Brave Search',
+      'Google (Serper)',
+      'Tavily',
+      'SearXNG'
+    ])
+    for (const option of options) expect(option).not.toHaveAccessibleDescription()
   })
 
   it('saves Brave at once with the last rev', async () => {
@@ -124,7 +122,7 @@ describe('WebSearchSettings', () => {
   })
 
   it('saves SearXNG at once when an address is saved, and shows it', async () => {
-    const { coreHttp } = show({ provider: 'none', searxngUrl: 'http://localhost:8888' })
+    const { coreHttp } = show({ provider: 'duckduckgo', searxngUrl: 'http://localhost:8888' })
 
     await choose('SearXNG')
 
@@ -145,7 +143,7 @@ describe('WebSearchSettings', () => {
     await choose('Brave Search')
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
-    expect(await picker()).toHaveTextContent('None')
+    expect(await picker()).toHaveTextContent('DuckDuckGo')
   })
 
   describe('Brave key and test', () => {
@@ -226,14 +224,6 @@ describe('WebSearchSettings', () => {
 
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Brave refused the key.'))
       expect(screen.getByRole('status')).toHaveClass('text-destructive')
-    })
-
-    it('does not offer Test with None', async () => {
-      show()
-
-      await picker()
-
-      expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
     })
 
     it.each([

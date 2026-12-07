@@ -199,7 +199,8 @@ describe('AnswerOptions', () => {
     await waitFor(() =>
       expect(JSON.parse(platform.storage.values.get('chat.options:new') ?? 'null')).toEqual({
         ...defaults,
-        preset: 'precise'
+        preset: 'precise',
+        search: true
       })
     )
     expect(coreWrites(coreHttp)).toEqual([])

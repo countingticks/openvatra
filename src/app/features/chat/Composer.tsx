@@ -1,11 +1,17 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
-import { ArrowUp, Paperclip, Square } from 'lucide-react'
+import { ArrowUp, Paperclip, Plus, Square } from 'lucide-react'
 import { usePlatform } from '@app/platform/usePlatform'
 import type { Attachment, Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
 import { SlashMenu } from './SlashMenu'
 import { commandReason, matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
 import { Hint } from '@app/ui/Hint'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@app/ui/dropdown-menu'
 import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { FileChip } from '@app/features/runs'
 import { useComposerFiles } from './useComposerFiles'
@@ -59,8 +65,8 @@ export interface ComposerHandle {
 }
 
 interface ComposerProps {
-  /** Buttons after the paperclip. */
-  tools?: React.ReactNode
+  /** Items in the + menu after Attach files. */
+  menuItems?: React.ReactNode
   /** Set when the chat's model can't see images: image chips show it and Send waits while one is attached. */
   imageWarning?: ChipWarning | null
   ref?: React.Ref<ComposerHandle>
@@ -83,7 +89,7 @@ export function Composer({
   imageWarning,
   onSend,
   onStop,
-  tools,
+  menuItems,
   footer,
   commands = []
 }: ComposerProps): React.JSX.Element {
@@ -330,17 +336,24 @@ export function Composer({
               event.target.value = ''
             }}
           />
-          <Hint label="Attach files">
-            <button
-              type="button"
-              aria-label="Attach files"
-              onClick={() => picker.current?.click()}
-              className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Paperclip aria-hidden className="size-[18px]" />
-            </button>
-          </Hint>
-          {tools}
+          {/* Not modal, like the model and context popovers: a click on another button opens it at once. */}
+          <DropdownMenu modal={false}>
+            <Hint label="Add files and tools">
+              <DropdownMenuTrigger
+                aria-label="Add files and tools"
+                className="grid size-[34px] shrink-0 place-items-center rounded-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+              >
+                <Plus aria-hidden className="size-[18px]" />
+              </DropdownMenuTrigger>
+            </Hint>
+            <DropdownMenuContent side="top" className="w-72">
+              <DropdownMenuItem onClick={() => picker.current?.click()}>
+                <Paperclip aria-hidden />
+                Attach files
+              </DropdownMenuItem>
+              {menuItems}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <label htmlFor="chat-message" className="sr-only">
             Message
           </label>

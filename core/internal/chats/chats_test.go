@@ -674,11 +674,12 @@ func TestUpdateWithOptionsAppendsThemOnceAndRemembersThemWithoutInstructions(t *
 	f.waitFor("run.finished", "run:"+ref.RunID)
 
 	want := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief.", Search: true}
+	first := f.countType("chat.options") // the first chat's own options, search on
 	chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &want})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Options != want || f.countType("chat.options") != 1 {
+	if chat.Options != want || f.countType("chat.options") != first+1 {
 		t.Fatalf("options = %+v, chat.options events = %d", chat.Options, f.countType("chat.options"))
 	}
 	last := config.Get[Settings](f.cfg, ID).LastOptions
@@ -758,7 +759,7 @@ func TestNewChatSentWithOptionsStartsWithThemAndRemembersThem(t *testing.T) {
 	}
 }
 
-func TestNewChatWithoutOptionsStartsFromLastOptionsOrTheDefaults(t *testing.T) {
+func TestNewChatWithoutOptionsStartsFromLastOptionsOrSearchesTheWeb(t *testing.T) {
 	f := newFixture(t, installed, answer)
 	f.setLastOptions(LastOptions{Thinking: false, Effort: "low", Preset: "creative"})
 	ref := f.send(SendInput{RequestID: "r1", Text: "hello"})
@@ -776,11 +777,10 @@ func TestNewChatWithoutOptionsStartsFromLastOptionsOrTheDefaults(t *testing.T) {
 
 	g := newFixture(t, installed, answer)
 	ref = g.send(SendInput{RequestID: "r1", Text: "hello"})
-	if got := g.chatOptions(ref.ChatID); got != event.DefaultChatOptions() {
-		t.Errorf("options = %+v, want the defaults", got)
-	}
-	if n := g.countType("chat.options"); n != 0 {
-		t.Errorf("chat.options events = %d, want 0", n)
+	firstChat := event.DefaultChatOptions()
+	firstChat.Search = true
+	if got := g.chatOptions(ref.ChatID); got != firstChat {
+		t.Errorf("options = %+v, want the defaults with search on", got)
 	}
 }
 

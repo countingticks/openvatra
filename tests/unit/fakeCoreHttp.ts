@@ -246,7 +246,7 @@ export function createFakeCoreHttp(): FakeCoreHttp {
           provider,
           searxngUrl,
           keySet,
-          ready: provider !== 'none' && (keySet || !needsKey)
+          ready: keySet || !needsKey
         })
       }
       if (call.method === 'PUT' && path.startsWith('/api/search/keys/')) {

@@ -182,6 +182,11 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		options = &o
 	} else if l := config.Get[Settings](s.c.Config, ID).LastOptions; l != nil {
 		options = &event.ChatOptions{Thinking: l.Thinking, Effort: l.Effort, Preset: l.Preset, Search: l.Search}
+	} else {
+		// A first chat searches the web; chats made before search existed keep the defaults (search off).
+		o := event.DefaultChatOptions()
+		o.Search = true
+		options = &o
 	}
 	model, err := s.newChatModel(ctx, in.Model)
 	if err != nil {

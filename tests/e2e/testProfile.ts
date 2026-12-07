@@ -48,7 +48,7 @@ export async function waitForCore(userDataDir: string): Promise<{ port: number; 
 }
 
 /**
- * Points core at a fake llama-server and / or a models folder: settings.json no longer carries model settings, and the
+ * Points core at a fake llama-server and / or a models folder, with chats starting with web search off: settings.json no longer carries model settings, and the
  * engine path can only be set with the shell token, so this reads it from the test's own (temporary) core.json and
  * waits for core to be up. Never use it on a real profile.
  */
@@ -79,5 +79,9 @@ export async function seedCoreModels(
         : {})
     })
   }
-  if (seed.lastModel) await set('chat', { lastModel: seed.lastModel })
+  // A first chat searches the web; tests chat without it unless one turns it on in the + menu.
+  await set('chat', {
+    ...(seed.lastModel ? { lastModel: seed.lastModel } : {}),
+    lastOptions: { thinking: true, effort: 'medium', preset: 'default', search: false }
+  })
 }

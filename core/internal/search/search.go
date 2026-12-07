@@ -26,7 +26,7 @@ const (
 
 // SearchSettings is the "search" config section.
 type SearchSettings struct {
-	Provider   string  `json:"provider" enum:"none,duckduckgo,brave,google,tavily,searxng"`
+	Provider   string  `json:"provider" enum:"duckduckgo,brave,google,tavily,searxng"`
 	SearxngURL *string `json:"searxngUrl" doc:"your SearXNG's address, e.g. http://localhost:8888; null = none"`
 }
 
@@ -49,8 +49,8 @@ func NeedsKey(provider string) bool {
 
 // Validate checks the provider and the SearXNG address.
 func (s SearchSettings) Validate() error {
-	if _, ok := providerNames[s.Provider]; !ok && s.Provider != "none" {
-		return errors.New("provider must be none, duckduckgo, brave, google, tavily or searxng")
+	if _, ok := providerNames[s.Provider]; !ok {
+		return errors.New("provider must be duckduckgo, brave, google, tavily or searxng")
 	}
 	if s.SearxngURL != nil && !validURL(*s.SearxngURL) {
 		return errors.New("searxngUrl must be an http or https address")
@@ -93,10 +93,10 @@ type Service struct {
 
 // SearchStatus is the search setup as clients see it; the key itself is never in it.
 type SearchStatus struct {
-	Provider   string  `json:"provider" enum:"none,duckduckgo,brave,google,tavily,searxng"`
+	Provider   string  `json:"provider" enum:"duckduckgo,brave,google,tavily,searxng"`
 	SearxngURL *string `json:"searxngUrl"`
 	KeySet     bool    `json:"keySet" doc:"a key is saved for the current provider; the key itself is never returned"`
-	Ready      bool    `json:"ready" doc:"a search can run: a provider is chosen and has the key it needs"`
+	Ready      bool    `json:"ready" doc:"a search can run: the provider has the key it needs"`
 }
 
 // SearchTestResult is the outcome of one test search.
@@ -106,7 +106,6 @@ type SearchTestResult struct {
 }
 
 var (
-	ErrOff         = errors.New("web search is off")
 	ErrBadKey      = errors.New("bad search key")
 	ErrKeyProvider = errors.New("provider takes no key")
 )
@@ -144,7 +143,7 @@ func (s *Service) Status() SearchStatus {
 	set := s.settings()
 	keySet := NeedsKey(set.Provider) && s.currentKey(set.Provider) != ""
 	return SearchStatus{Provider: set.Provider, SearxngURL: set.SearxngURL, KeySet: keySet,
-		Ready: set.Provider != "none" && (keySet || !NeedsKey(set.Provider))}
+		Ready: keySet || !NeedsKey(set.Provider)}
 }
 
 // settings is the live "search" section.
@@ -192,7 +191,8 @@ func (s *Service) searcher(set SearchSettings) (web.Searcher, error) {
 		}
 		return sx, nil
 	default:
-		return nil, ErrOff
+		// unreachable: Validate admits only the providers above
+		return nil, errors.New("unknown search provider " + set.Provider)
 	}
 }
 
@@ -219,8 +219,6 @@ func Reason(err error) string {
 		keyOf += name + " "
 	}
 	switch {
-	case errors.Is(err, ErrOff):
-		return "Web search is off in Settings."
 	case errors.Is(err, web.ErrNoKey):
 		return keyOf + "key is saved."
 	case errors.Is(err, web.ErrKeyRefused):

@@ -457,9 +457,12 @@ describe('Composer attachments', () => {
     return rendered
   }
 
-  it('has a paperclip; picked files become chips that upload, then stop showing the spinner', async () => {
+  it('attaches from the + menu; picked files become chips that upload, then stop showing the spinner', async () => {
     const { coreHttp } = await showUploading()
-    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
+    const clicked = vi.spyOn(picker(), 'click').mockImplementation(() => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Add files and tools' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Attach files' }))
+    expect(clicked).toHaveBeenCalledOnce()
 
     pick(file('a.txt'), file('b.txt'))
 
