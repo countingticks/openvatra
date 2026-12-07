@@ -359,7 +359,7 @@ describe('Transcript', () => {
       expect(within(screen.getByRole('list', { name: 'Sources' })).getByText('Bad')).toBeInTheDocument()
     })
 
-    it('live: shows each stage, then the text with the sources under it', () => {
+    it('live: shows each stage, then the text, keeping the sources for the finished answer', () => {
       const running = run({ state: 'running' })
       const { push } = show(transcript([input(1, 'Hi')], [running], running))
 
@@ -384,7 +384,7 @@ describe('Transcript', () => {
 
       push(frame('message.delta', { text: 'Hello', n: 1 }))
       expect(screen.getByText('Hello')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', 'https://alpha.example')
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
     })
 
     it('live: the model loading line wins over the search line', () => {

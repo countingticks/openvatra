@@ -3,13 +3,15 @@ import type { RunSnapshot } from '@app/core/generated'
 import { useAppSelector } from '@app/store/hooks'
 import { AnswerBlock } from './AnswerBlock'
 import { PromptProgress } from './PromptProgress'
-import { SourceList } from './SourceList'
 import { searchProgressLine, thoughtLabel, sourceUrls } from './answerText'
 import { selectSched } from './liveSlice'
 import { waitingLine } from './runView'
 import { useLiveAnswer } from './useLiveAnswer'
 
-/** The answer a run is writing now; before any of it arrives, why it has not started (when there is a reason). */
+/**
+ * The answer a run is writing now; before any of it arrives, why it has not started (when there is a reason).
+ * Its sources wait for the finished answer, so the list does not sit mid-page while the text grows above it.
+ */
 export function LiveEntry({
   runId,
   activeRun,
@@ -48,8 +50,6 @@ export function LiveEntry({
       live
       reasoning={live.reasoning}
       thinkingLabel={live.text === '' ? 'Thinking…' : thoughtLabel(Math.max(1, thoughtMs ?? 0))}
-    >
-      {live.searched && live.text !== '' && <SourceList search={live.searched} />}
-    </AnswerBlock>
+    />
   )
 }
