@@ -58,6 +58,7 @@ type ChatOptions struct {
 	Effort       string `json:"effort" enum:"low,medium,high,xhigh,max"`
 	Preset       string `json:"preset" enum:"default,precise,creative"`
 	Instructions string `json:"instructions" doc:"this chat's instructions, at most 4,000 characters once trimmed"`
+	Search       bool   `json:"search,omitempty" doc:"search the web before each answer"`
 }
 
 func (ChatOptions) EventType() Type { return Type{Name: "chat.options", V: 1, Class: Durable} }
@@ -218,10 +219,27 @@ func (q *Quote) UnmarshalJSON(b []byte) error {
 
 // MessagePart is one part of a stored message.
 type MessagePart struct {
-	Kind       string      `json:"kind" enum:"text,reasoning,quote,attachment"`
+	Kind       string      `json:"kind" enum:"text,reasoning,quote,attachment,search"`
 	Text       string      `json:"text"`
 	Reply      string      `json:"reply,omitempty" doc:"a quote part's reply"`
 	Attachment *Attachment `json:"attachment,omitempty" doc:"an attachment part's file"`
+	Search     *WebSearch  `json:"search,omitempty" doc:"a search part's outcome"`
+}
+
+// SearchSource is one web result given to the model, numbered from 1 as the model cites it.
+type SearchSource struct {
+	N       int    `json:"n"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet"`
+	Fetched bool   `json:"fetched" doc:"the page's text was read, not only its snippet"`
+}
+
+// WebSearch is what an answer was given from the web.
+type WebSearch struct {
+	Queries []string       `json:"queries"`
+	Sources []SearchSource `json:"sources"`
+	Failed  string         `json:"failed,omitempty" doc:"why the search failed, one sentence; the answer went ahead without it"`
 }
 
 // InputParts is a user message's parts: one attachment part per attachment, then one quote part per quote, in
@@ -272,6 +290,7 @@ type MessageStats struct {
 	ReasoningMs     int64   `json:"reasoningMs"`
 	DurationMs      int64   `json:"durationMs"`
 	ContextSize     int     `json:"contextSize"`
+	SearchTokens    int     `json:"searchTokens,omitempty" doc:"estimated tokens of the web results in this answer's prompt"`
 }
 
 // MessageCompleted stores an answer. Partial means the text stopped early (stop, or failure mid-answer).
@@ -333,6 +352,36 @@ func (CompactionSkipped) EventType() Type {
 	return Type{Name: "compaction.skipped", V: 1, Class: Durable}
 }
 
+// SearchCompleted is the web search an answer is given: its queries and the sources, numbered as the model cites
+// them. Page text is not stored.
+type SearchCompleted struct {
+	ChatID   string         `json:"chatId"`
+	InputSeq int64          `json:"inputSeq"`
+	Queries  []string       `json:"queries"`
+	Sources  []SearchSource `json:"sources"`
+}
+
+func (SearchCompleted) EventType() Type { return Type{Name: "search.completed", V: 1, Class: Durable} }
+
+// SearchFailed is a web search that gave nothing; the answer goes ahead without it.
+type SearchFailed struct {
+	ChatID   string   `json:"chatId"`
+	InputSeq int64    `json:"inputSeq"`
+	Queries  []string `json:"queries,omitempty"`
+	Reason   string   `json:"reason"`
+}
+
+func (SearchFailed) EventType() Type { return Type{Name: "search.failed", V: 1, Class: Durable} }
+
+// SearchProgress is the stage a run's web search is at.
+type SearchProgress struct {
+	ChatID string `json:"chatId"`
+	Stage  string `json:"stage" enum:"queries,searching,reading"`
+	Pages  int    `json:"pages,omitempty" doc:"reading: how many pages"`
+}
+
+func (SearchProgress) EventType() Type { return Type{Name: "search.progress", V: 1, Class: Ephemeral} }
+
 // SchedWaiting is a run waiting for the lease and why.
 type SchedWaiting struct {
 	RunID string `json:"runId"`
@@ -354,5 +403,6 @@ var Types = []Payload{
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
 	CompactRequested{}, CompactionFailed{}, CompactionSkipped{},
+	SearchCompleted{}, SearchFailed{}, SearchProgress{},
 	SchedState{},
 }

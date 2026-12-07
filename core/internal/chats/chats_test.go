@@ -673,7 +673,7 @@ func TestUpdateWithOptionsAppendsThemOnceAndRemembersThemWithoutInstructions(t *
 	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
 	f.waitFor("run.finished", "run:"+ref.RunID)
 
-	want := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief."}
+	want := event.ChatOptions{Thinking: false, Effort: "high", Preset: "precise", Instructions: "Be brief.", Search: true}
 	chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &want})
 	if err != nil {
 		t.Fatal(err)
@@ -682,7 +682,7 @@ func TestUpdateWithOptionsAppendsThemOnceAndRemembersThemWithoutInstructions(t *
 		t.Fatalf("options = %+v, chat.options events = %d", chat.Options, f.countType("chat.options"))
 	}
 	last := config.Get[Settings](f.cfg, ID).LastOptions
-	if last == nil || *last != (LastOptions{Thinking: false, Effort: "high", Preset: "precise"}) {
+	if last == nil || *last != (LastOptions{Thinking: false, Effort: "high", Preset: "precise", Search: true}) {
 		t.Errorf("lastOptions = %+v", last)
 	}
 
@@ -765,6 +765,13 @@ func TestNewChatWithoutOptionsStartsFromLastOptionsOrTheDefaults(t *testing.T) {
 	want := event.ChatOptions{Thinking: false, Effort: "low", Preset: "creative"}
 	if got := f.chatOptions(ref.ChatID); got != want {
 		t.Errorf("options = %+v, want %+v", got, want)
+	}
+
+	s := newFixture(t, installed, answer)
+	s.setLastOptions(LastOptions{Thinking: true, Effort: "medium", Preset: "default", Search: true})
+	ref = s.send(SendInput{RequestID: "r1", Text: "hello"})
+	if got := s.chatOptions(ref.ChatID); !got.Search {
+		t.Errorf("options = %+v, want search from lastOptions", got)
 	}
 
 	g := newFixture(t, installed, answer)

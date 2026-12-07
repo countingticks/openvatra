@@ -37,6 +37,7 @@ type LastOptions struct {
 	Thinking bool   `json:"thinking"`
 	Effort   string `json:"effort" enum:"low,medium,high,xhigh,max"`
 	Preset   string `json:"preset" enum:"default,precise,creative"`
+	Search   bool   `json:"search,omitempty" doc:"search the web before each answer"`
 }
 
 func (s Settings) Validate() error {
@@ -180,7 +181,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		}
 		options = &o
 	} else if l := config.Get[Settings](s.c.Config, ID).LastOptions; l != nil {
-		options = &event.ChatOptions{Thinking: l.Thinking, Effort: l.Effort, Preset: l.Preset}
+		options = &event.ChatOptions{Thinking: l.Thinking, Effort: l.Effort, Preset: l.Preset, Search: l.Search}
 	}
 	model, err := s.newChatModel(ctx, in.Model)
 	if err != nil {
@@ -297,7 +298,7 @@ func (s *Service) rememberModel(model string) {
 
 // rememberOptions stores o, without its instructions, as lastOptions.
 func (s *Service) rememberOptions(o event.ChatOptions) {
-	last := LastOptions{Thinking: o.Thinking, Effort: o.Effort, Preset: o.Preset}
+	last := LastOptions{Thinking: o.Thinking, Effort: o.Effort, Preset: o.Preset, Search: o.Search}
 	s.updateSettings("the chat options", func(v *Settings) bool {
 		if v.LastOptions != nil && *v.LastOptions == last {
 			return false
