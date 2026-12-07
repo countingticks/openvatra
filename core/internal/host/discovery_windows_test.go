@@ -52,7 +52,34 @@ func TestDiscoveryFileIsOwnerOnly(t *testing.T) {
 	if err := WriteDiscovery(dir, sampleDiscovery()); err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.GetNamedSecurityInfo(filepath.Join(dir, DiscoveryFile), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	assertOwnerOnly(t, filepath.Join(dir, DiscoveryFile))
+}
+
+func TestWritePrivateIsOwnerOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret.bin")
+	if err := WritePrivate(path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePrivate(path, []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "second" {
+		t.Errorf("file holds %q, want %q", got, "second")
+	}
+	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("temp file left behind: %v", err)
+	}
+	assertOwnerOnly(t, path)
+}
+
+// assertOwnerOnly checks path has a protected DACL with one allow entry for the current user.
+func assertOwnerOnly(t *testing.T, path string) {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}

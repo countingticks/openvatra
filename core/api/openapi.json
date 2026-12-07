@@ -2683,6 +2683,86 @@
         ],
         "type": "object"
       },
+      "SearchKeyBody": {
+        "properties": {
+          "key": {
+            "description": "the Brave Search API key; 1 to 200 printable characters once trimmed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "SearchSettings": {
+        "properties": {
+          "provider": {
+            "enum": [
+              "none",
+              "brave",
+              "searxng"
+            ],
+            "type": "string"
+          },
+          "searxngUrl": {
+            "description": "your SearXNG's address, e.g. http://localhost:8888; null = none",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "searxngUrl"
+        ],
+        "type": "object"
+      },
+      "SearchStatus": {
+        "properties": {
+          "keySet": {
+            "description": "a Brave key is saved; the key itself is never returned",
+            "type": "boolean"
+          },
+          "provider": {
+            "enum": [
+              "none",
+              "brave",
+              "searxng"
+            ],
+            "type": "string"
+          },
+          "searxngUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "searxngUrl",
+          "keySet"
+        ],
+        "type": "object"
+      },
+      "SearchTestResult": {
+        "properties": {
+          "message": {
+            "description": "one sentence for the user",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
       "SectionEntry": {
         "properties": {
           "effective": {},
@@ -4193,6 +4273,114 @@
         "x-scope": "ui"
       }
     },
+    "/api/config/search": {
+      "get": {
+        "operationId": "getConfigSearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "rev": {
+                      "type": "integer"
+                    },
+                    "value": {
+                      "$ref": "#/components/schemas/SearchSettings"
+                    }
+                  },
+                  "required": [
+                    "rev",
+                    "value"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: internal."
+          }
+        },
+        "summary": "The search config section",
+        "tags": [
+          "config"
+        ],
+        "x-scope": "ui"
+      },
+      "put": {
+        "operationId": "putConfigSearch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "rev": {
+                    "type": "integer"
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/SearchSettings"
+                  }
+                },
+                "required": [
+                  "rev",
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "rev": {
+                      "type": "integer"
+                    },
+                    "value": {
+                      "$ref": "#/components/schemas/SearchSettings"
+                    }
+                  },
+                  "required": [
+                    "rev",
+                    "value"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+          }
+        },
+        "summary": "Replace the search config section if rev is still current",
+        "tags": [
+          "config"
+        ],
+        "x-scope": "ui"
+      }
+    },
     "/api/downloads": {
       "get": {
         "operationId": "listDownloads",
@@ -5092,6 +5280,128 @@
         "summary": "Stop a run, keeping the answer so far",
         "tags": [
           "runs"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/search": {
+      "get": {
+        "operationId": "getSearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "The web search setup and whether a key is saved",
+        "tags": [
+          "search"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/search/key": {
+      "delete": {
+        "operationId": "deleteSearchKey",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: internal."
+          }
+        },
+        "summary": "Remove the saved Brave Search key",
+        "tags": [
+          "search"
+        ],
+        "x-scope": "ui"
+      },
+      "put": {
+        "operationId": "setSearchKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, invalid_key, internal."
+          }
+        },
+        "summary": "Save the Brave Search key, encrypted",
+        "tags": [
+          "search"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/search/test": {
+      "post": {
+        "operationId": "testSearch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchTestResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "Run one test search with the configured provider",
+        "tags": [
+          "search"
         ],
         "x-scope": "ui"
       }

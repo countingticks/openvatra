@@ -45,6 +45,7 @@ var layers = map[string]pkg{
 	"engine/enginetest":     {layer: seamLayer},
 	"provider":              {layer: seamLayer},
 	"provider/providertest": {layer: seamLayer},
+	"secret":                {layer: seamLayer},
 	"web":                   {layer: seamLayer},
 
 	"attachments": {layer: application},
@@ -61,6 +62,7 @@ var layers = map[string]pkg{
 	"removal":     {layer: application},
 	"run":         {layer: application},
 	"sched":       {layer: application},
+	"search":      {layer: application},
 
 	"api":         {layer: adapter},
 	"api/openapi": {layer: adapter},

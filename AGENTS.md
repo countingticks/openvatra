@@ -116,6 +116,8 @@ vendor/          git submodules (Open WebUI); never edit files here
 - core's page fetcher reaches public addresses only; a local SearXNG the user set is the one exception.
 - `data/core.json` holds the shell token and is readable by the current user only (protected DACL); never copy
   it elsewhere or log its contents.
+- Secrets core stores (search keys) are DPAPI-encrypted for the current user in `data/secrets/`, never logged or
+  returned by the API.
 - Never commit secrets, tokens, keys, `.env` files or model files.
 
 ## Git workflow

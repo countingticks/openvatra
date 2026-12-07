@@ -910,6 +910,38 @@ func TestHFBaseFlagMustBeLoopback(t *testing.T) {
 	}
 }
 
+func TestSearchBaseFlagMustBeLoopback(t *testing.T) {
+	for _, base := range []string{"https://example.com", "http://10.0.0.1:80", "http://127.0.0.1:1/x"} {
+		t.Run(base, func(t *testing.T) {
+			err := run([]string{"--data-dir", t.TempDir(), "--search-base", base}, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "--search-base") {
+				t.Fatalf("err = %v, want one naming --search-base", err)
+			}
+		})
+	}
+}
+
+func TestCoreAnswersTheSearchSetup(t *testing.T) {
+	d, done := startCoreWith(t, []string{"--data-dir", t.TempDir(), "--search-base", "http://127.0.0.1:1"})
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/search", d.Port), nil)
+	req.Header.Set("Authorization", "Bearer "+d.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	err = json.NewDecoder(resp.Body).Decode(&got)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, decode %v", resp.StatusCode, err)
+	}
+	if got["provider"] != "none" || got["keySet"] != false || got["searxngUrl"] != nil {
+		t.Errorf("GET /api/search = %v, want provider none, no URL, no key", got)
+	}
+	shutdown(t, d.Port, d.Token)
+	waitExit(t, done)
+}
+
 // unknownNeeds knows nothing about any model.
 func unknownNeeds(engine.Spec) engine.Resources { return engine.Resources{} }
 

@@ -11,6 +11,7 @@ export const addTagTypes = [
   'hf',
   'models',
   'runs',
+  'search',
   'version',
   'core'
 ] as const
@@ -133,6 +134,14 @@ const injectedRtkApi = api
         PutConfigProviderLlamacppApiArg
       >({
         query: (queryArg) => ({ url: `/api/config/provider.llamacpp`, method: 'PUT', body: queryArg.body }),
+        invalidatesTags: ['config']
+      }),
+      getConfigSearch: build.query<GetConfigSearchApiResponse, GetConfigSearchApiArg>({
+        query: () => ({ url: `/api/config/search` }),
+        providesTags: ['config']
+      }),
+      putConfigSearch: build.mutation<PutConfigSearchApiResponse, PutConfigSearchApiArg>({
+        query: (queryArg) => ({ url: `/api/config/search`, method: 'PUT', body: queryArg.body }),
         invalidatesTags: ['config']
       }),
       listDownloads: build.query<ListDownloadsApiResponse, ListDownloadsApiArg>({
@@ -265,6 +274,22 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ['runs']
       }),
+      getSearch: build.query<GetSearchApiResponse, GetSearchApiArg>({
+        query: () => ({ url: `/api/search` }),
+        providesTags: ['search']
+      }),
+      deleteSearchKey: build.mutation<DeleteSearchKeyApiResponse, DeleteSearchKeyApiArg>({
+        query: () => ({ url: `/api/search/key`, method: 'DELETE' }),
+        invalidatesTags: ['search']
+      }),
+      setSearchKey: build.mutation<SetSearchKeyApiResponse, SetSearchKeyApiArg>({
+        query: (queryArg) => ({ url: `/api/search/key`, method: 'PUT', body: queryArg.searchKeyBody }),
+        invalidatesTags: ['search']
+      }),
+      testSearch: build.mutation<TestSearchApiResponse, TestSearchApiArg>({
+        query: () => ({ url: `/api/search/test`, method: 'POST' }),
+        invalidatesTags: ['search']
+      }),
       getVersion: build.query<GetVersionApiResponse, GetVersionApiArg>({
         query: () => ({ url: `/api/version` }),
         providesTags: ['version']
@@ -392,6 +417,21 @@ export type PutConfigProviderLlamacppApiArg = {
     value: LlamaCppSettings
   }
 }
+export type GetConfigSearchApiResponse = /** status 200 OK */ {
+  rev: number
+  value: SearchSettings
+}
+export type GetConfigSearchApiArg = void
+export type PutConfigSearchApiResponse = /** status 200 OK */ {
+  rev: number
+  value: SearchSettings
+}
+export type PutConfigSearchApiArg = {
+  body: {
+    rev: number
+    value: SearchSettings
+  }
+}
 export type ListDownloadsApiResponse = /** status 200 OK */ DownloadsBody
 export type ListDownloadsApiArg = void
 export type StartDownloadApiResponse = /** status 202 Accepted */ StatusBody
@@ -471,6 +511,16 @@ export type StopRunApiResponse = unknown
 export type StopRunApiArg = {
   id: string
 }
+export type GetSearchApiResponse = /** status 200 OK */ SearchStatus
+export type GetSearchApiArg = void
+export type DeleteSearchKeyApiResponse = unknown
+export type DeleteSearchKeyApiArg = void
+export type SetSearchKeyApiResponse = unknown
+export type SetSearchKeyApiArg = {
+  searchKeyBody: SearchKeyBody
+}
+export type TestSearchApiResponse = /** status 200 OK */ SearchTestResult
+export type TestSearchApiArg = void
 export type GetVersionApiResponse = /** status 200 OK */ VersionBody
 export type GetVersionApiArg = void
 export type HealthApiResponse = /** status 200 OK */ StatusBody
@@ -719,6 +769,11 @@ export type LlamaCppSettings = {
   options: {
     [key: string]: ModelOptions
   }
+}
+export type SearchSettings = {
+  provider: 'none' | 'brave' | 'searxng'
+  /** your SearXNG's address, e.g. http://localhost:8888; null = none */
+  searxngUrl: string | null
 }
 export type DownloadItem = {
   bytes: number
@@ -1256,6 +1311,21 @@ export type StartRun = {
   requestId: string
   text?: string
 }
+export type SearchStatus = {
+  /** a Brave key is saved; the key itself is never returned */
+  keySet: boolean
+  provider: 'none' | 'brave' | 'searxng'
+  searxngUrl: string | null
+}
+export type SearchKeyBody = {
+  /** the Brave Search API key; 1 to 200 printable characters once trimmed */
+  key: string
+}
+export type SearchTestResult = {
+  /** one sentence for the user */
+  message: string
+  ok: boolean
+}
 export type VersionBody = {
   api: number
   version: string
@@ -1280,6 +1350,8 @@ export const {
   usePutConfigEngineLlamaserverMutation,
   useGetConfigProviderLlamacppQuery,
   usePutConfigProviderLlamacppMutation,
+  useGetConfigSearchQuery,
+  usePutConfigSearchMutation,
   useListDownloadsQuery,
   useStartDownloadMutation,
   useCancelDownloadMutation,
@@ -1301,6 +1373,10 @@ export const {
   useGetRunQuery,
   useResumeRunMutation,
   useStopRunMutation,
+  useGetSearchQuery,
+  useDeleteSearchKeyMutation,
+  useSetSearchKeyMutation,
+  useTestSearchMutation,
   useGetVersionQuery,
   useHealthQuery
 } = injectedRtkApi

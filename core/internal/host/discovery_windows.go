@@ -19,7 +19,12 @@ func WriteDiscovery(dataDir string, d Discovery) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dataDir, DiscoveryFile)
+	return WritePrivate(filepath.Join(dataDir, DiscoveryFile), data)
+}
+
+// WritePrivate atomically replaces path with data, readable by the current
+// user only (protected DACL). The folder must exist.
+func WritePrivate(path string, data []byte) error {
 	tmp := path + ".tmp"
 	if err := writeOwnerOnly(tmp, data); err != nil {
 		os.Remove(tmp)
@@ -27,7 +32,7 @@ func WriteDiscovery(dataDir string, d Discovery) error {
 	}
 	if err := replaceFile(tmp, path); err != nil {
 		os.Remove(tmp)
-		return fmt.Errorf("replace %s: %w", DiscoveryFile, err)
+		return fmt.Errorf("replace %s: %w", filepath.Base(path), err)
 	}
 	return nil
 }

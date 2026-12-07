@@ -45,6 +45,7 @@ import (
 	runengine "github.com/countingticks/openvatra/core/internal/run"
 	"github.com/countingticks/openvatra/core/internal/sched"
 	"github.com/countingticks/openvatra/core/internal/seam"
+	"github.com/countingticks/openvatra/core/internal/search"
 	"github.com/countingticks/openvatra/core/internal/store"
 	"github.com/countingticks/openvatra/core/internal/trash"
 )
@@ -83,6 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// For the end-to-end tests only: main passes it solely when unpackaged with OPENVATRA_E2E=1.
 	testCatalog := fs.String("test-catalog", "", "catalog file that replaces the built-in list and may name a local server")
 	hfBase := fs.String("hf-base", "", "a local server that plays huggingface.co (e2e tests)")
+	searchBase := fs.String("search-base", "", "a local server that plays Brave Search and serves pages (e2e tests)")
 	// Both come from Electron main. Without them core still works; it just can't offer the CUDA engine.
 	llamaManifest := fs.String("llama-manifest", "", "llama.json with the pinned llama.cpp builds")
 	enginesDir := fs.String("engines-dir", "", "folder the downloaded llama.cpp engines go into")
@@ -111,6 +113,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// Checked here so a bad value stops core before it listens; the client itself is built once config is up.
 	if _, err := hf.New(hf.Config{BaseURL: *hfBase}); err != nil {
 		return fmt.Errorf("--hf-base: %w", err)
+	}
+	if *searchBase != "" && !localSearchBase(*searchBase) {
+		return fmt.Errorf("--search-base %q is not http://127.0.0.1:<port> or http://localhost:<port>", *searchBase)
 	}
 	var modes []string
 	for name, on := range map[string]bool{"--openapi": *openapi, "--detach": *detach, "--stop": *stopFlag} {
@@ -280,6 +285,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return g != nil && g.Vendor == hw.VendorNVIDIA
 	}
 	registerSections(cfg, env, home)
+	if *searchBase != "" {
+		logger.Warn("using a local search service")
+	}
+	// Made with or without a writable database: the section then reads its defaults.
+	searcher := search.New(search.Config{Dir: *dataDir, BraveBase: *searchBase, Version: version, Logger: logger,
+		Settings: func() search.SearchSettings { return config.Get[search.SearchSettings](cfg, search.ID) }})
 	enginePath := func() llamaserver.Build {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(env)
 	}
@@ -469,7 +480,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Handler: api.NewHandler(api.Deps{
 			Token: token, Origins: origins, Port: actualPort, Version: version, Shutdown: stop, ListModels: listModels, Choose: choose, Fit: fitAt, Resident: lc, Upstream: lc,
 			Config: cfg, Hardware: hardware, Catalog: cat, Removal: remover, Downloads: dl, Engines: engines, HF: hfClient,
-			Log: eventLog, Chats: chatService, Runs: engine, Attachments: files, Sched: scheduler, Logger: logger,
+			Log: eventLog, Chats: chatService, Runs: engine, Attachments: files, Search: searcher, Sched: scheduler,
+			Logger: logger,
 		}),
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
@@ -506,6 +518,15 @@ func registerSections(cfg *config.Store, env llamaserver.Env, home string) {
 	config.Register(cfg, llamaserver.ID, llamaserver.DefaultSettings(), llamaserver.Effective(env))
 	config.Register(cfg, llamacpp.ID, llamacpp.DefaultSettings(), llamacpp.Effective(home))
 	config.Register[chats.Settings, struct{}](cfg, chats.ID, chats.DefaultSettings(), nil)
+	config.Register[search.SearchSettings, struct{}](cfg, search.ID, search.DefaultSettings(), nil)
+}
+
+// localSearchBase accepts only a loopback http origin with a port, like --hf-base: e2e's fake Brave.
+func localSearchBase(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") &&
+		u.Port() != "" && (u.Path == "" || u.Path == "/") && u.User == nil && u.RawQuery == "" && !u.ForceQuery &&
+		u.Fragment == ""
 }
 
 // schedState is the scheduler's state as the retained sched.state event carries it.
