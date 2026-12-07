@@ -106,4 +106,91 @@ describe('WebSearchSettings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
     expect(screen.getByRole('radio', { name: 'None' })).toBeChecked()
   })
+
+  describe('Brave key and test', () => {
+    const brave: Value = { provider: 'brave', searxngUrl: null }
+    const keyBox = (): Promise<HTMLElement> => screen.findByLabelText('Brave Search key')
+    const keyWrites = (http: ReturnType<typeof renderWithStore>['coreHttp']): unknown[] =>
+      coreWrites(http).filter((write) => write.path === '/api/search/key')
+
+    it('saves a key once something is typed and then shows Key saved', async () => {
+      const { coreHttp } = show(brave)
+      const box = await keyBox()
+      const save = screen.getByRole('button', { name: 'Save' })
+      expect(save).toBeDisabled()
+
+      fireEvent.change(box, { target: { value: 'BSA-secret' } })
+      fireEvent.click(save)
+
+      expect(await screen.findByText('Key saved')).toBeInTheDocument()
+      expect(keyWrites(coreHttp)).toEqual([
+        { method: 'PUT', path: '/api/search/key', body: { key: 'BSA-secret' } }
+      ])
+      expect(screen.queryByLabelText('Brave Search key')).not.toBeInTheDocument()
+    })
+
+    it("shows core's message for a refused key and keeps what was typed", async () => {
+      const { coreHttp } = show(brave)
+      coreHttp.respond('PUT', '/api/search/key', () => ({
+        status: 400,
+        body: { error: 'invalid_key', message: 'The key must be 1 to 200 printable characters.' }
+      }))
+      const box = await keyBox()
+
+      fireEvent.change(box, { target: { value: 'bad key' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The key must be 1 to 200 printable characters.'
+      )
+      expect(box).toHaveValue('bad key')
+    })
+
+    it('shows the input on Replace and goes back to Key saved on Cancel without a request', async () => {
+      const { coreHttp } = show(brave)
+      coreHttp.searchKeySet = true
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Replace' }))
+      expect(await keyBox()).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      expect(await screen.findByText('Key saved')).toBeInTheDocument()
+      expect(keyWrites(coreHttp)).toEqual([])
+    })
+
+    it('removes the key and shows the input again', async () => {
+      const { coreHttp } = show(brave)
+      coreHttp.searchKeySet = true
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+
+      expect(await keyBox()).toBeInTheDocument()
+      expect(keyWrites(coreHttp)).toEqual([{ method: 'DELETE', path: '/api/search/key', body: undefined }])
+    })
+
+    it('shows the answer of Test, as an error when it is not ok', async () => {
+      const { coreHttp } = show(brave)
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Test' }))
+      const status = await screen.findByRole('status')
+      expect(status).toHaveTextContent('Search works.')
+      expect(status).not.toHaveClass('text-destructive')
+
+      coreHttp.respond('POST', '/api/search/test', () => ({
+        body: { ok: false, message: 'Brave refused the key.' }
+      }))
+      fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Brave refused the key.'))
+      expect(screen.getByRole('status')).toHaveClass('text-destructive')
+    })
+
+    it('does not offer Test with None', async () => {
+      show()
+
+      await screen.findByRole('radio', { name: 'None' })
+
+      expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
+    })
+  })
 })
