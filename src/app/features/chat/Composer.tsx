@@ -59,6 +59,8 @@ export interface ComposerHandle {
 }
 
 interface ComposerProps {
+  /** Buttons after the paperclip. */
+  tools?: React.ReactNode
   /** Set when the chat's model can't see images: image chips show it and Send waits while one is attached. */
   imageWarning?: ChipWarning | null
   ref?: React.Ref<ComposerHandle>
@@ -81,6 +83,7 @@ export function Composer({
   imageWarning,
   onSend,
   onStop,
+  tools,
   footer,
   commands = []
 }: ComposerProps): React.JSX.Element {
@@ -337,6 +340,7 @@ export function Composer({
               <Paperclip aria-hidden className="size-[18px]" />
             </button>
           </Hint>
+          {tools}
           <label htmlFor="chat-message" className="sr-only">
             Message
           </label>
