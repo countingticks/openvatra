@@ -107,8 +107,8 @@ func TestExtractRoot(t *testing.T) {
 			page: `<div hidden><main><p>` + long("secret") + `</p></main></div><p>shown</p>`,
 			want: "shown",
 		},
-		"main inside nav has size 0": {
-			page: `<nav><main><p>` + long("menu") + `</p></main></nav><p>` + long("body") + `</p><p>` + long("more") + `</p>`,
+		"main with only nav text has size 0": {
+			page: `<main><nav><p>` + long("menu") + `</p></nav></main><p>` + long("body") + `</p><p>` + long("more") + `</p>`,
 			want: long("body") + "\n" + long("more"),
 		},
 	}
@@ -170,6 +170,10 @@ func TestExtractLinkDensity(t *testing.T) {
 		"exactly half link text is read": {
 			page: `<main><p>` + body + `</p><div>abcd<a href="/x">efgh</a></div></main>`,
 			want: body + "\nabcdefgh",
+		},
+		"adjacent links at exactly half are read": {
+			page: `<main><p>` + body + `</p><div><a href="/1">ab</a><a href="/2">cd</a>wxyz</div></main>`,
+			want: body + "\nabcdwxyz",
 		},
 		"table of links": {
 			page: `<main><p>` + body + `</p><table><tr><td><a href="/1">one</a></td><td><a href="/2">two</a></td></tr></table></main>`,

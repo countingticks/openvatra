@@ -255,7 +255,7 @@ func boilerplate(n *html.Node) bool {
 	return false
 }
 
-// linkDensityTags lists the elements are skipped when more than half of their visible text is link text: menus, related lists.
+// linkDensityTags lists the elements that are skipped when more than half of their visible text is link text: menus, related lists.
 var linkDensityTags = map[string]bool{"div": true, "section": true, "ul": true, "ol": true, "dl": true, "table": true, "p": true}
 
 func linkDense(n *html.Node) bool {
@@ -268,7 +268,7 @@ func linkDense(n *html.Node) bool {
 		if n.Type == html.TextNode {
 			all.WriteString(n.Data)
 			if link {
-				inLinks.WriteString(n.Data + " ")
+				inLinks.WriteString(n.Data)
 			}
 			return
 		}
