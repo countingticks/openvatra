@@ -6,7 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -22,7 +22,11 @@ type Source interface {
 var _ Source = (*Service)(nil)
 
 // fetchPages is how many of the first sources are read in full.
-const fetchPages = 3
+const fetchPages = 6
+
+// readDeadline is how long reading may take in all; pages not in by then are left to their snippets. A var so
+// tests can shorten it.
+var readDeadline = 5 * time.Second
 
 // Collected is what a search step gathered: the numbered sources, the block the model reads, or the error that
 // ended it (then Block is empty).
@@ -112,15 +116,33 @@ func Collect(ctx context.Context, src Source, queries []string, question string,
 		if onReading != nil {
 			onReading(len(texts))
 		}
-		var wg sync.WaitGroup
-		for i := range texts {
-			wg.Go(func() { // each writes only its own slot
-				if page, err := src.Fetch(ctx, sources[i].URL); err == nil {
-					texts[i] = strings.TrimSpace(page.Text)
-				}
-			})
+		type answer struct {
+			i    int
+			text string
 		}
-		wg.Wait()
+		// buffered for every fetch, so one that answers after the deadline never blocks
+		answers := make(chan answer, len(texts))
+		readCtx, stop := context.WithTimeout(ctx, readDeadline)
+		defer stop()
+		for i := range texts {
+			go func() {
+				a := answer{i: i}
+				if page, err := src.Fetch(readCtx, sources[i].URL); err == nil {
+					a.text = strings.TrimSpace(page.Text)
+				}
+				answers <- a
+			}()
+		}
+		for range texts {
+			select {
+			case a := <-answers:
+				texts[a.i] = a.text
+			case <-readCtx.Done():
+			}
+			if readCtx.Err() != nil {
+				break
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return Collected{Err: err}
 		}

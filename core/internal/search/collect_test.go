@@ -3,10 +3,12 @@ package search_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -19,6 +21,8 @@ type fakeSource struct {
 	errs    map[string]error
 	pages   map[string]web.Page
 	onFetch func()
+	hold    map[string]chan struct{} // Fetch waits for the channel to close and ignores its context
+	waitCtx map[string]bool          // Fetch blocks until its context ends
 
 	mu      sync.Mutex
 	fetched []string
@@ -31,9 +35,16 @@ func (f *fakeSource) Search(_ context.Context, q string, _ int) ([]web.Result, e
 	return f.results[q], nil
 }
 
-func (f *fakeSource) Fetch(_ context.Context, url string) (web.Page, error) {
+func (f *fakeSource) Fetch(ctx context.Context, url string) (web.Page, error) {
 	if f.onFetch != nil {
 		f.onFetch()
+	}
+	if ch, ok := f.hold[url]; ok {
+		<-ch
+	}
+	if f.waitCtx[url] {
+		<-ctx.Done()
+		return web.Page{}, ctx.Err()
 	}
 	f.mu.Lock()
 	f.fetched = append(f.fetched, url)
@@ -164,7 +175,37 @@ func TestCollectAllQueriesFail(t *testing.T) {
 	}
 }
 
-func TestCollectReadsFirstThreePages(t *testing.T) {
+func TestCollectReadsFirstSixPages(t *testing.T) {
+	var urls []string
+	pages := map[string]web.Page{}
+	for i := 1; i <= 8; i++ {
+		u := fmt.Sprintf("https://x/%d", i)
+		urls = append(urls, u)
+		pages[u] = web.Page{Text: "page " + u}
+	}
+	src := &fakeSource{results: map[string][]web.Result{"a": results(urls...)}, pages: pages}
+	var reading []int
+	c := search.Collect(context.Background(), src, []string{"a"}, "q", 4000, func(n int) { reading = append(reading, n) })
+	if c.Err != nil {
+		t.Fatal(c.Err)
+	}
+	slices.Sort(src.fetched)
+	if !slices.Equal(src.fetched, urls[:6]) {
+		t.Errorf("fetched %v", src.fetched)
+	}
+	if !slices.Equal(reading, []int{6}) {
+		t.Errorf("onReading = %v", reading)
+	}
+	var got []bool
+	for _, s := range c.Sources {
+		got = append(got, s.Fetched)
+	}
+	if want := []bool{true, true, true, true, true, true, false, false}; !slices.Equal(got, want) {
+		t.Errorf("fetched flags = %v", got)
+	}
+}
+
+func TestCollectBlankPageIsNotFetched(t *testing.T) {
 	src := &fakeSource{
 		results: map[string][]web.Result{"a": results("https://x/1", "https://x/2", "https://x/3", "https://x/4")},
 		pages: map[string]web.Page{
@@ -179,17 +220,55 @@ func TestCollectReadsFirstThreePages(t *testing.T) {
 	if c.Err != nil {
 		t.Fatal(c.Err)
 	}
-	slices.Sort(src.fetched)
-	if want := []string{"https://x/1", "https://x/2", "https://x/3"}; !slices.Equal(src.fetched, want) {
-		t.Errorf("fetched %v", src.fetched)
-	}
-	if !slices.Equal(reading, []int{3}) {
+	if !slices.Equal(reading, []int{4}) {
 		t.Errorf("onReading = %v", reading)
 	}
-	got := []bool{c.Sources[0].Fetched, c.Sources[1].Fetched, c.Sources[2].Fetched, c.Sources[3].Fetched}
-	if !slices.Equal(got, []bool{true, false, true, false}) {
+	var got []bool
+	for _, s := range c.Sources {
+		got = append(got, s.Fetched)
+	}
+	if !slices.Equal(got, []bool{true, false, true, true}) {
 		t.Errorf("fetched flags = %v", got)
 	}
+}
+
+func TestCollectReadingDeadline(t *testing.T) {
+	t.Run("a page that is not in by the deadline keeps its snippet", func(t *testing.T) {
+		search.SetReadDeadline(t, 50*time.Millisecond)
+		hold := make(chan struct{})
+		t.Cleanup(func() { close(hold) })
+		src := &fakeSource{
+			results: map[string][]web.Result{"a": results("https://x/1", "https://x/2", "https://x/3")},
+			pages: map[string]web.Page{
+				"https://x/1": {Text: "page one"}, "https://x/2": {Text: "page two"}, "https://x/3": {Text: "page three"},
+			},
+			hold: map[string]chan struct{}{"https://x/2": hold},
+		}
+		c := search.Collect(context.Background(), src, []string{"a"}, "q", 4000, nil)
+		if c.Err != nil {
+			t.Fatal(c.Err)
+		}
+		got := []bool{c.Sources[0].Fetched, c.Sources[1].Fetched, c.Sources[2].Fetched}
+		if !slices.Equal(got, []bool{true, false, true}) {
+			t.Errorf("fetched flags = %v", got)
+		}
+		if !strings.Contains(c.Block, "S https://x/2") || strings.Contains(c.Block, "page two") {
+			t.Errorf("block = %q", c.Block)
+		}
+	})
+
+	t.Run("a fetch that waits on its context is ended by the deadline", func(t *testing.T) {
+		search.SetReadDeadline(t, 50*time.Millisecond)
+		src := &fakeSource{
+			results: map[string][]web.Result{"a": results("https://x/1")},
+			pages:   map[string]web.Page{"https://x/1": {Text: "page one"}},
+			waitCtx: map[string]bool{"https://x/1": true},
+		}
+		c := search.Collect(context.Background(), src, []string{"a"}, "q", 4000, nil)
+		if c.Err != nil || len(c.Sources) != 1 || c.Sources[0].Fetched {
+			t.Errorf("%+v", c)
+		}
+	})
 }
 
 func TestCollectCancelled(t *testing.T) {
