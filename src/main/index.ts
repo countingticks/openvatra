@@ -79,6 +79,11 @@ function coreArgs(): string[] {
   // The same for Hugging Face: a local server plays huggingface.co (the e2e search and download of a quant).
   const hfBase = process.env['OPENVATRA_TEST_HF']
   if (!app.isPackaged && process.env['OPENVATRA_E2E'] === '1' && hfBase) args.push('--hf-base', hfBase)
+  // And for web search: a local server plays Brave and serves the pages it lists.
+  const searchBase = process.env['OPENVATRA_TEST_SEARCH']
+  if (!app.isPackaged && process.env['OPENVATRA_E2E'] === '1' && searchBase) {
+    args.push('--search-base', searchBase)
+  }
   // A file:// page sends no Origin, so only the dev server's origin needs allowing.
   const origin = devServerOrigin(appUrl)
   if (origin) args.push('--origin', origin)
