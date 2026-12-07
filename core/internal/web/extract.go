@@ -183,7 +183,7 @@ func (e *extractor) skips(n *html.Node) bool {
 	if (skipped[n.Data] && !chrome) || hidden(n) || n.Data == "title" {
 		return true
 	}
-	return e.rules && (roleSkipped(n) || (n != e.root && boilerplate(n)))
+	return e.rules && (roleSkipped(n) || (n != e.root && (boilerplate(n) || linkDense(n))))
 }
 
 func (e *extractor) children(n *html.Node) {
@@ -253,6 +253,38 @@ func boilerplate(n *html.Node) bool {
 		}
 	}
 	return false
+}
+
+// linkDensityTags lists the elements are skipped when more than half of their visible text is link text: menus, related lists.
+var linkDensityTags = map[string]bool{"div": true, "section": true, "ul": true, "ol": true, "dl": true, "table": true, "p": true}
+
+func linkDense(n *html.Node) bool {
+	if !linkDensityTags[n.Data] {
+		return false
+	}
+	var all, inLinks strings.Builder
+	var visit func(n *html.Node, link bool)
+	visit = func(n *html.Node, link bool) {
+		if n.Type == html.TextNode {
+			all.WriteString(n.Data)
+			if link {
+				inLinks.WriteString(n.Data + " ")
+			}
+			return
+		}
+		if n.Type == html.ElementNode {
+			if skipped[n.Data] || hidden(n) || roleSkipped(n) {
+				return
+			}
+			link = link || n.Data == "a"
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			visit(c, link)
+		}
+	}
+	visit(n, false)
+	total := utf8.RuneCountInString(collapse(all.String()))
+	return total > 0 && 2*utf8.RuneCountInString(collapse(inLinks.String())) > total
 }
 
 func textOf(n *html.Node) string {

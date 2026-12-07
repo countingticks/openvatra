@@ -155,3 +155,60 @@ func TestExtractSkips(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractLinkDensity(t *testing.T) {
+	body := long("body")
+	cases := map[string]struct{ page, want string }{
+		"list of links after the text": {
+			page: `<main><p>` + body + `</p><ul><li><a href="/1">one</a></li><li><a href="/2">two</a></li><li><a href="/3">three</a></li><li><a href="/4">four</a></li><li><a href="/5">five</a></li></ul></main>`,
+			want: body,
+		},
+		"short link in a long sentence": {
+			page: `<main><p>` + body + ` and <a href="/x">a link</a> in line</p></main>`,
+			want: body + " and a link in line",
+		},
+		"exactly half link text is read": {
+			page: `<main><p>` + body + `</p><div>abcd<a href="/x">efgh</a></div></main>`,
+			want: body + "\nabcdefgh",
+		},
+		"table of links": {
+			page: `<main><p>` + body + `</p><table><tr><td><a href="/1">one</a></td><td><a href="/2">two</a></td></tr></table></main>`,
+			want: body,
+		},
+		"table of plain cells": {
+			page: `<main><p>` + body + `</p><table><tr><th>Item</th><th>Price</th></tr><tr><td>Apple</td><td>1.20</td></tr></table></main>`,
+			want: body + "\nItem\tPrice\nApple\t1.20",
+		},
+		"a main made of links is still read": {
+			page: `<main><p><a href="/x">` + body + `</a></p><p>` + body + `</p></main>`,
+			want: body,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, text := Extract(tc.page); text != tc.want {
+				t.Errorf("text = %q, want %q", text, tc.want)
+			}
+		})
+	}
+}
+
+func TestExtractNewsPage(t *testing.T) {
+	title, text := Extract(readTestdata(t, "news.html"))
+	if title != "Harbour opens a new ferry line" {
+		t.Errorf("title = %q", title)
+	}
+	want := strings.Join([]string{
+		"# Harbour opens a new ferry line",
+		"1 December 2026",
+		"The city opened a ferry line between the old harbour and the north shore on Monday morning.",
+		"The crossing takes twelve minutes and runs every half hour from early morning until late evening.",
+		"Tickets cost the same as a bus ride, and monthly passes are valid on both services.",
+		"- Twelve minute crossing",
+		"- Service every half hour",
+		"- Bus passes accepted",
+	}, "\n")
+	if text != want {
+		t.Errorf("text =\n%s\nwant\n%s", text, want)
+	}
+}
