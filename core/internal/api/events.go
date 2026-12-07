@@ -60,6 +60,9 @@ var eventDocs = []eventDoc{
 	{event.CompactRequested{}.EventType(), reflect.TypeFor[event.CompactRequested]()},
 	{event.CompactionFailed{}.EventType(), reflect.TypeFor[event.CompactionFailed]()},
 	{event.CompactionSkipped{}.EventType(), reflect.TypeFor[event.CompactionSkipped]()},
+	{event.SearchCompleted{}.EventType(), reflect.TypeFor[event.SearchCompleted]()},
+	{event.SearchFailed{}.EventType(), reflect.TypeFor[event.SearchFailed]()},
+	{event.SearchProgress{}.EventType(), reflect.TypeFor[event.SearchProgress]()},
 	{event.SchedState{}.EventType(), reflect.TypeFor[event.SchedState]()},
 }
 

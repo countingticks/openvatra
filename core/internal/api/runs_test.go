@@ -231,6 +231,41 @@ func TestTranscriptListsAnInputsAttachmentsAndNoneOnAnswers(t *testing.T) {
 	}
 }
 
+func TestTranscriptMovesAnAnswersSearchPartToSearch(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	f.waitFor("run.finished", ref.RunID)
+	ws := event.WebSearch{Queries: []string{"q"}, Sources: []event.SearchSource{{N: 1, Title: "T", URL: "https://t.example/", Snippet: "s", Fetched: true}}}
+	if _, err := f.store.Log().Append(context.Background(), "run:"+ref.RunID,
+		event.InputReceived{ChatID: ref.ChatID, Text: "search it", RequestID: "r2"},
+		event.MessageCompleted{ChatID: ref.ChatID, Model: "m1", Parts: []event.MessagePart{
+			{Kind: "search", Search: &ws}, {Kind: "text", Text: "found [1]"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var tr Transcript
+	f.get("/api/chats/"+ref.ChatID+"/messages", &tr)
+	var answers []TranscriptItem
+	for _, it := range tr.Items {
+		if it.Kind == "answer" {
+			answers = append(answers, it)
+		}
+	}
+	if len(answers) != 2 {
+		t.Fatalf("answers = %+v", answers)
+	}
+	if answers[0].Search != nil {
+		t.Errorf("an answer without a search part has search %+v", answers[0].Search)
+	}
+	got := answers[1]
+	if got.Search == nil || !slices.Equal(got.Search.Queries, ws.Queries) || !slices.Equal(got.Search.Sources, ws.Sources) {
+		t.Errorf("search = %+v, want %+v", got.Search, ws)
+	}
+	if want := []event.MessagePart{{Kind: "text", Text: "found [1]"}}; !slices.Equal(got.Parts, want) {
+		t.Errorf("parts = %+v, want %+v", got.Parts, want)
+	}
+}
+
 func TestStartRunWithABlankTextAndAReplyListsTheQuoteWithItsReply(t *testing.T) {
 	f := newRunsFixture(t, chatModels, hiTurn)
 	rec := f.call(http.MethodPost, "/api/runs", `{"requestId":"r1","text":"","quotes":[{"text":"one","reply":"why?"}]}`)

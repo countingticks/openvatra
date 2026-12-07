@@ -581,6 +581,8 @@ export type ChatOptions = {
   /** this chat's instructions, at most 4,000 characters once trimmed */
   instructions: string
   preset: 'default' | 'precise' | 'creative'
+  /** search the web before each answer */
+  search?: boolean
   thinking: boolean
 }
 export type SnippetPart = {
@@ -651,12 +653,28 @@ export type ContextUse = {
   size: number
   used: number
 }
+export type SearchSource = {
+  /** the page's text was read, not only its snippet */
+  fetched: boolean
+  n: number
+  snippet: string
+  title: string
+  url: string
+}
+export type WebSearch = {
+  /** why the search failed, one sentence; the answer went ahead without it */
+  failed?: string
+  queries: string[]
+  sources: SearchSource[]
+}
 export type MessagePart = {
   /** an attachment part's file */
   attachment?: Attachment | null
-  kind: 'text' | 'reasoning' | 'quote' | 'attachment'
+  kind: 'text' | 'reasoning' | 'quote' | 'attachment' | 'search'
   /** a quote part's reply */
   reply?: string
+  /** a search part's outcome */
+  search?: WebSearch | null
   text: string
 }
 export type Quote = {
@@ -673,6 +691,8 @@ export type MessageStats = {
   firstTokenMs: number
   promptTokens: number
   reasoningMs: number
+  /** estimated tokens of the web results in this answer's prompt */
+  searchTokens?: number
   tokensPerSecond: number
 }
 export type TranscriptItem = {
@@ -695,6 +715,8 @@ export type TranscriptItem = {
   /** input: its quotes, each with an optional reply */
   quotes?: Quote[]
   runId: string
+  /** answer: the web search it was given */
+  search?: WebSearch | null
   seq: number
   /** answer */
   stats?: MessageStats | null
@@ -737,6 +759,8 @@ export type ConfigAll = {
 export type LastOptions = {
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   preset: 'default' | 'precise' | 'creative'
+  /** search the web before each answer */
+  search?: boolean
   thinking: boolean
 }
 export type Settings = {
@@ -1203,6 +1227,51 @@ export type CompactionSkippedEvent = {
   type: 'compaction.skipped'
   v: number
 }
+export type SearchCompleted = {
+  chatId: string
+  inputSeq: number
+  queries: string[]
+  sources: SearchSource[]
+}
+export type SearchCompletedEvent = {
+  data: SearchCompleted
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'search.completed'
+  v: number
+}
+export type SearchFailed = {
+  chatId: string
+  inputSeq: number
+  queries?: string[]
+  reason: string
+}
+export type SearchFailedEvent = {
+  data: SearchFailed
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'search.failed'
+  v: number
+}
+export type SearchProgress = {
+  chatId: string
+  /** reading: how many pages */
+  pages?: number
+  stage: 'queries' | 'searching' | 'reading'
+}
+export type SearchProgressEvent = {
+  data: SearchProgress
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'search.progress'
+  v: number
+}
 export type SchedWaiting = {
   runId: string
   why: string
@@ -1246,6 +1315,9 @@ export type Event =
   | CompactRequestedEvent
   | CompactionFailedEvent
   | CompactionSkippedEvent
+  | SearchCompletedEvent
+  | SearchFailedEvent
+  | SearchProgressEvent
   | SchedStateEvent
 export type Gpu = {
   freeBytes: number

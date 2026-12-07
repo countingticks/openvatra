@@ -57,9 +57,9 @@ func TestNewWindow(t *testing.T) {
 		ctx  int
 		want Window
 	}{
-		{8192, Window{8192, 2048, 6144, 4916, 3072, 819}},
-		{16384, Window{16384, 4096, 12288, 9831, 6144, 1638}},
-		{131072, Window{131072, 4096, 126976, 118784, 63488, 13107}},
+		{8192, Window{8192, 2048, 6144, 4916, 3072, 819, 1638}},
+		{16384, Window{16384, 4096, 12288, 9831, 6144, 1638, 3276}},
+		{131072, Window{131072, 4096, 126976, 118784, 63488, 13107, 26214}},
 	} {
 		if got := NewWindow(c.ctx); got != c.want {
 			t.Errorf("NewWindow(%d) = %+v, want %+v", c.ctx, got, c.want)
@@ -505,6 +505,44 @@ func TestAssembleImages(t *testing.T) {
 		p := plan(true, msg(1, "user", "hi"))
 		if parts := p.Request.Messages[1].Parts; len(parts) != 1 || parts[0].Kind != provider.PartText || parts[0].Text != "hi" {
 			t.Fatalf("parts = %+v", parts)
+		}
+	})
+}
+
+func TestAssembleSearch(t *testing.T) {
+	w := NewWindow(8192)
+	block := SearchBlock([]WebSource{{N: 1, Title: "Go", URL: "https://go.dev/", Snippet: "The Go language."}}, w.SearchCap)
+	a := File{Name: "a.txt", Text: "alpha"}
+
+	t.Run("the last user message ends with the block after its files and text", func(t *testing.T) {
+		msgs := []Message{msg(1, "user", "first"), msg(2, "assistant", "ok"), withFiles(msg(3, "user", "why?"), a)}
+		p := Assemble(Input{Fixed: "S", Messages: msgs, Search: block}, w)
+		if p.Verdict != Send {
+			t.Fatalf("plan = %+v", p)
+		}
+		got := sentTexts(p)
+		want := []string{"system:S", "user:first", "assistant:ok", "user:" + FileBlock("a.txt", "alpha") + "\n\nwhy?\n\n" + block}
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("sent = %q, want %q", got, want)
+		}
+		if p.Parts.Search != EstimateTokens(block) || p.Parts.Search == 0 {
+			t.Errorf("Search = %d, want %d", p.Parts.Search, EstimateTokens(block))
+		}
+		if p.Parts.System+p.Parts.Messages+p.Parts.Search+p.Parts.Files != p.Tokens {
+			t.Errorf("parts = %+v, tokens %d", p.Parts, p.Tokens)
+		}
+	})
+	t.Run("with an assistant last message the block changes nothing", func(t *testing.T) {
+		msgs := []Message{msg(1, "user", "first"), msg(2, "assistant", "ok")}
+		with := Assemble(Input{Fixed: "S", Messages: msgs, Search: block}, w)
+		without := Assemble(Input{Fixed: "S", Messages: msgs}, w)
+		if strings.Join(sentTexts(with), "|") != strings.Join(sentTexts(without), "|") || with.Parts != without.Parts || with.Tokens != without.Tokens {
+			t.Errorf("with = %+v, without = %+v", with, without)
+		}
+	})
+	t.Run("the search cap is a fifth of the context", func(t *testing.T) {
+		if got := NewWindow(16384).SearchCap; got != 3276 {
+			t.Errorf("SearchCap = %d, want 3276", got)
 		}
 	})
 }

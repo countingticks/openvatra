@@ -425,6 +425,10 @@
             ],
             "type": "string"
           },
+          "search": {
+            "description": "search the web before each answer",
+            "type": "boolean"
+          },
           "thinking": {
             "type": "boolean"
           }
@@ -1162,6 +1166,15 @@
             "$ref": "#/components/schemas/CompactionSkippedEvent"
           },
           {
+            "$ref": "#/components/schemas/SearchCompletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SearchFailedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SearchProgressEvent"
+          },
+          {
             "$ref": "#/components/schemas/SchedStateEvent"
           }
         ]
@@ -1477,6 +1490,10 @@
             ],
             "type": "string"
           },
+          "search": {
+            "description": "search the web before each answer",
+            "type": "boolean"
+          },
           "thinking": {
             "type": "boolean"
           }
@@ -1750,13 +1767,25 @@
               "text",
               "reasoning",
               "quote",
-              "attachment"
+              "attachment",
+              "search"
             ],
             "type": "string"
           },
           "reply": {
             "description": "a quote part's reply",
             "type": "string"
+          },
+          "search": {
+            "description": "a search part's outcome",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebSearch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "text": {
             "type": "string"
@@ -1842,6 +1871,10 @@
             "type": "integer"
           },
           "reasoningMs": {
+            "type": "integer"
+          },
+          "searchTokens": {
+            "description": "estimated tokens of the web results in this answer's prompt",
             "type": "integer"
           },
           "tokensPerSecond": {
@@ -2683,6 +2716,128 @@
         ],
         "type": "object"
       },
+      "SearchCompleted": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "inputSeq": {
+            "type": "integer"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SearchSource"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chatId",
+          "inputSeq",
+          "queries",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "SearchCompletedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SearchCompleted"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "search.completed"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
+      "SearchFailed": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "inputSeq": {
+            "type": "integer"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId",
+          "inputSeq",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "SearchFailedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SearchFailed"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "search.failed"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
       "SearchKeyBody": {
         "properties": {
           "key": {
@@ -2692,6 +2847,64 @@
         },
         "required": [
           "key"
+        ],
+        "type": "object"
+      },
+      "SearchProgress": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "pages": {
+            "description": "reading: how many pages",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "queries",
+              "searching",
+              "reading"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "SearchProgressEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SearchProgress"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "search.progress"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
         ],
         "type": "object"
       },
@@ -2716,6 +2929,34 @@
         "required": [
           "provider",
           "searxngUrl"
+        ],
+        "type": "object"
+      },
+      "SearchSource": {
+        "properties": {
+          "fetched": {
+            "description": "the page's text was read, not only its snippet",
+            "type": "boolean"
+          },
+          "n": {
+            "type": "integer"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "title",
+          "url",
+          "snippet",
+          "fetched"
         ],
         "type": "object"
       },
@@ -3089,6 +3330,17 @@
           "runId": {
             "type": "string"
           },
+          "search": {
+            "description": "answer: the web search it was given",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebSearch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "seq": {
             "type": "integer"
           },
@@ -3237,6 +3489,31 @@
           "entries",
           "diskFreeBytes",
           "recommended"
+        ],
+        "type": "object"
+      },
+      "WebSearch": {
+        "properties": {
+          "failed": {
+            "description": "why the search failed, one sentence; the answer went ahead without it",
+            "type": "string"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SearchSource"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "queries",
+          "sources"
         ],
         "type": "object"
       }

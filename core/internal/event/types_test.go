@@ -72,6 +72,37 @@ func TestQuotesOf(t *testing.T) {
 	})
 }
 
+func TestSearchShapes(t *testing.T) {
+	t.Run("chat.options without search decodes to false", func(t *testing.T) {
+		var got ChatOptions
+		if err := json.Unmarshal([]byte(`{"thinking":true,"effort":"medium","preset":"default","instructions":""}`), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Search {
+			t.Errorf("Search = true, want false")
+		}
+	})
+	t.Run("a search part round-trips with its outcome", func(t *testing.T) {
+		want := MessagePart{Kind: "search", Search: &WebSearch{
+			Queries: []string{"go 1.26"},
+			Sources: []SearchSource{{N: 1, Title: "Go", URL: "https://go.dev/", Snippet: "s", Fetched: true}},
+			Failed:  "",
+		}}
+		b, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got MessagePart
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Kind != "search" || got.Search == nil || !slices.Equal(got.Search.Queries, want.Search.Queries) ||
+			!slices.Equal(got.Search.Sources, want.Search.Sources) || got.Search.Failed != "" {
+			t.Errorf("decoded %+v from %s", got, b)
+		}
+	})
+}
+
 func TestQuoteDecodes(t *testing.T) {
 	t.Run("a Quote decodes from a bare string, and from an object with a reply", func(t *testing.T) {
 		var got []Quote
