@@ -8,8 +8,10 @@ import type {
   RunError,
   RunSnapshot,
   SchedState,
+  SearchProgress,
   Transcript,
-  TranscriptItem
+  TranscriptItem,
+  WebSearch
 } from '@app/core/generated'
 
 export type TranscriptEntry =
@@ -31,6 +33,7 @@ export type TranscriptEntry =
       seq: number
       time: number
       parts: MessagePart[]
+      search: WebSearch | null
       stats: MessageStats | null
       partial: boolean
       failed: boolean
@@ -65,6 +68,10 @@ export interface LiveAnswer {
   reasoningAt: number | null
   /** Prompt reading, from prompt.progress; `since` is Date.now() at the run's first one. */
   progress?: { processed: number; total: number; since: number }
+  /** The search stage in progress, from search.progress. */
+  search?: { stage: SearchProgress['stage']; pages: number }
+  /** The search's outcome, from search.completed or search.failed. */
+  searched?: WebSearch
 }
 
 export type AnswerState = 'idle' | 'thinking' | 'streaming'
@@ -95,6 +102,7 @@ const answerEntry = (item: TranscriptItem): TranscriptEntry => ({
   seq: item.seq,
   time: item.time,
   parts: item.parts ?? [],
+  search: item.search ?? null,
   stats: item.stats ?? null,
   partial: item.partial ?? false,
   failed: item.failed ?? false
@@ -310,8 +318,20 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
     case 'run.paused':
       return withRunState(next, runId, 'interrupted')
     case 'message.completed': {
-      const { parts, stats, partial } = event.data
-      const answer: TranscriptItem = { kind: 'answer', seq, runId, time: event.time, parts, stats, partial }
+      const { stats, partial } = event.data
+      // Core's transcript carries the search beside the parts, not among them.
+      const found = event.data.parts.find((part) => part.kind === 'search')
+      const parts = event.data.parts.filter((part) => part !== found)
+      const answer: TranscriptItem = {
+        kind: 'answer',
+        seq,
+        runId,
+        time: event.time,
+        parts,
+        stats,
+        partial,
+        ...(found?.search ? { search: found.search } : {})
+      }
       return {
         ...next,
         items: [...next.items, answer],

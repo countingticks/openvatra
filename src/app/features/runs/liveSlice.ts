@@ -44,13 +44,39 @@ export const liveSlice = createSlice({
           state.runs[runId] = entry
           return
         }
+        case 'search.progress': {
+          if (runId === null) return
+          const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }
+          entry.search = { stage: event.data.stage, pages: event.data.pages ?? 0 }
+          state.runs[runId] = entry
+          return
+        }
+        case 'search.completed':
+        case 'search.failed': {
+          if (runId === null) return
+          const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }
+          entry.searched =
+            event.type === 'search.completed'
+              ? { queries: event.data.queries, sources: event.data.sources }
+              : { queries: event.data.queries ?? [], sources: [], failed: event.data.reason }
+          delete entry.search
+          state.runs[runId] = entry
+          return
+        }
         case 'message.partial': {
           if (runId === null) return
           const entry = state.runs[runId]
           if (entry !== undefined && event.data.n < entry.n) return
           const { text, reasoning, n } = event.data
           const reasoningAt = entry?.reasoningAt ?? (reasoning !== '' ? Date.now() : null)
-          state.runs[runId] = { text, reasoning, n, reasoningAt }
+          state.runs[runId] = {
+            text,
+            reasoning,
+            n,
+            reasoningAt,
+            ...(entry?.search ? { search: entry.search } : {}),
+            ...(entry?.searched ? { searched: entry.searched } : {})
+          }
           return
         }
         case 'message.completed':

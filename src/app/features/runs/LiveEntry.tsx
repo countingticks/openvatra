@@ -3,7 +3,8 @@ import type { RunSnapshot } from '@app/core/generated'
 import { useAppSelector } from '@app/store/hooks'
 import { AnswerBlock } from './AnswerBlock'
 import { PromptProgress } from './PromptProgress'
-import { thoughtLabel } from './answerText'
+import { SourceList } from './SourceList'
+import { searchProgressLine, thoughtLabel, sourceUrls } from './answerText'
 import { selectSched } from './liveSlice'
 import { waitingLine } from './runView'
 import { useLiveAnswer } from './useLiveAnswer'
@@ -31,15 +32,24 @@ export function LiveEntry({
 
   if (live === undefined || (live.text === '' && live.reasoning === '')) {
     const line = waitingLine({ activeRun, live, sched, model, modelLoading })
-    if (line !== null) return <p className="text-sm text-muted-foreground">{line}</p>
-    return live?.progress ? <PromptProgress progress={live.progress} /> : null
+    const searching = live?.search && !live.searched ? searchProgressLine(live.search) : null
+    const status =
+      line !== null || searching !== null ? (
+        <p className="text-sm text-muted-foreground">{line ?? searching}</p>
+      ) : live?.progress ? (
+        <PromptProgress progress={live.progress} />
+      ) : null
+    return status
   }
   return (
     <AnswerBlock
+      links={live.searched ? sourceUrls(live.searched) : undefined}
       text={live.text}
       live
       reasoning={live.reasoning}
       thinkingLabel={live.text === '' ? 'Thinking…' : thoughtLabel(Math.max(1, thoughtMs ?? 0))}
-    />
+    >
+      {live.searched && live.text !== '' && <SourceList search={live.searched} />}
+    </AnswerBlock>
   )
 }

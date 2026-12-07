@@ -1,4 +1,6 @@
 import { execFile } from 'child_process'
+import { createServer, type Server } from 'http'
+import type { AddressInfo } from 'net'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -27,6 +29,10 @@ let app: ElectronApplication
 let mainWindow: Page
 let userDataDir: string
 let workDir: string
+let searchServer: Server
+let searchOrigin: string
+/** What the fake Brave saw: each search's key header and query. */
+const searches: { token: string; q: string }[] = []
 
 type PageWithApi = { api: { core: { getState(): Promise<{ status: string }> } } }
 
@@ -48,6 +54,35 @@ test.beforeAll(async () => {
   // A projector next to it makes core list tiny with vision (the fake server ignores --mmproj).
   await writeFile(join(modelsDir, 'mmproj-tiny.gguf'), 'projector')
 
+  // A fake Brave Search (and the pages it lists), so the search test needs no internet.
+  searchServer = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (url.pathname === '/res/v1/web/search') {
+      searches.push({
+        token: String(request.headers['x-subscription-token'] ?? ''),
+        q: url.searchParams.get('q') ?? ''
+      })
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          web: {
+            results: [
+              { title: 'Alpha page', url: `${searchOrigin}/alpha`, description: 'alpha snippet' },
+              { title: 'Beta page', url: `${searchOrigin}/beta`, description: 'beta snippet' }
+            ]
+          }
+        })
+      )
+    } else if (url.pathname === '/alpha') {
+      response.writeHead(200, { 'Content-Type': 'text/html' })
+      response.end('<html><body><p>alpha page body</p></body></html>')
+    } else {
+      response.writeHead(404).end()
+    }
+  })
+  await new Promise<void>((resolve) => searchServer.listen(0, '127.0.0.1', resolve))
+  searchOrigin = `http://127.0.0.1:${(searchServer.address() as AddressInfo).port}`
+
   userDataDir = await createUserDataDir()
 
   await launch(() => seedCoreModels(userDataDir, { llamaServerPath: fakeServer, modelsDir }))
@@ -59,6 +94,8 @@ async function launch(beforeReady: () => Promise<void> = async () => {}): Promis
     args: appArgs(userDataDir),
     env: {
       ...process.env,
+      OPENVATRA_E2E: '1',
+      OPENVATRA_TEST_SEARCH: searchOrigin,
       FAKE_SERVER_REPLY: answer,
       FAKE_SERVER_TOKEN_DELAY: '100ms',
       FAKE_SERVER_REQUEST_LOG: join(workDir, 'requests.jsonl')
@@ -80,6 +117,7 @@ async function launch(beforeReady: () => Promise<void> = async () => {}): Promis
 
 test.afterAll(async () => {
   await app.close().catch(() => undefined)
+  await new Promise((resolve) => searchServer.close(resolve))
   await removeUserDataDir(userDataDir)
   await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
@@ -413,4 +451,45 @@ test('Branch from the sidebar opens a branch of the whole chat, nested under its
   await expect(
     mainWindow.getByRole('list', { name: `Branches of ${title}` }).locator('[aria-current="page"]')
   ).toHaveCount(1)
+})
+
+// Last in the file: it leaves web search on in lastOptions, which would make later new chats search.
+test('a search set up in Settings reaches the provider with its key, the page text reaches the model, and the answer lists its sources', async () => {
+  const box = mainWindow.getByRole('textbox', { name: 'Message' })
+  const conversation = mainWindow.getByRole('log', { name: 'Conversation' })
+
+  await mainWindow.keyboard.press('Control+,')
+  const settings = mainWindow.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByText('Chat').click()
+  await settings.getByRole('radio', { name: 'Brave' }).click()
+  await settings.getByLabel('Brave Search key').fill('test-key')
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByText('Key saved')).toBeVisible()
+  await mainWindow.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+
+  await mainWindow.getByRole('button', { name: 'New chat' }).click()
+  await mainWindow.getByRole('button', { name: 'Search the web' }).click()
+  await mainWindow.getByRole('dialog', { name: 'Web search' }).getByRole('button', { name: 'OK' }).click()
+  await box.fill('llama news')
+  await box.press('Enter')
+  // The queries step and the answer each stream the fake reply.
+  await expect(conversation.getByRole('button', { name: 'Copy answer' })).toHaveCount(1, { timeout: 60_000 })
+
+  expect(searches.length).toBeGreaterThan(0)
+  expect(searches[0].token).toBe('test-key')
+  expect(searches[0].q).not.toBe('')
+  // The queries request has max_tokens and is filtered out by sent().
+  const request = JSON.stringify((await sent()).at(-1))
+  expect(request).toContain(
+    "Web results for this message (the app lists them under your answer; don't cite them inline or list them):"
+  )
+  expect(request).toContain(`[1] Alpha page — ${searchOrigin}/alpha`)
+  expect(request).toContain('alpha page body')
+
+  const sources = conversation.getByRole('list', { name: 'Sources' })
+  await expect(sources.getByRole('link', { name: 'Alpha page' })).toHaveAttribute(
+    'href',
+    `${searchOrigin}/alpha`
+  )
 })

@@ -9,6 +9,7 @@ export function AnswerBlock({
   thinkingLabel,
   quotable = false,
   live = false,
+  links,
   children
 }: {
   text: string
@@ -18,6 +19,8 @@ export function AnswerBlock({
   quotable?: boolean
   /** The text is still growing: render it in memoized chunks. Never set together with `quotable`. */
   live?: boolean
+  /** The answer searched: only these addresses are links in its text, so a made-up one can't be clicked. */
+  links?: readonly string[]
   children?: ReactNode
 }): React.JSX.Element {
   return (
@@ -26,10 +29,10 @@ export function AnswerBlock({
       {text !== '' &&
         (quotable ? (
           <div data-quote data-find>
-            <Markdown text={text} />
+            <Markdown text={text} links={links} />
           </div>
         ) : (
-          <Markdown text={text} live={live} />
+          <Markdown text={text} live={live} links={links} />
         ))}
       {children}
     </div>

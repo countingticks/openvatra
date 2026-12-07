@@ -2,6 +2,7 @@ import {
   createContext,
   memo,
   useContext,
+  useMemo,
   useRef,
   type ComponentProps,
   type ReactElement,
@@ -16,10 +17,8 @@ import 'katex/dist/katex.min.css'
 import { CopyButton } from '@app/ui/CopyButton'
 import { Expandable } from '@app/ui/Expandable'
 import { normalizeMath } from '@app/ui/normalizeMath'
+import { isWebUrl } from '@app/ui/webUrl'
 import { endsInOpenFence, splitLive } from '@app/ui/splitLive'
-
-// Only http(s) leaves the app (main enforces the same); anything else is shown as plain text.
-const isWebUrl = (url: string | undefined): url is string => !!url && /^https?:\/\//i.test(url)
 
 /** Language name from the `language-xyz` class that react-markdown puts on a fenced block's <code>. */
 function languageOf(children: ReactNode): string {
@@ -29,6 +28,33 @@ function languageOf(children: ReactNode): string {
 
 // False while an answer streams: a growing block is shown whole and collapses once the answer is finished.
 const CollapsibleBlocks = createContext(true)
+
+// The pages an answer's search found, or null when it didn't search. Read at render time, so an answer parsed once
+// (cached by its text) still follows the sources it has now.
+const AllowedLinks = createContext<ReadonlySet<string> | null>(null)
+
+/** An address as compared against the sources: the fragment and a trailing slash don't make it another page. */
+function pageKey(url: string): string {
+  try {
+    const page = new URL(url)
+    page.hash = ''
+    return page.href.replace(/\/$/, '')
+  } catch {
+    return url
+  }
+}
+
+/** A link the model wrote: only http(s) opens, and in an answer that searched only the pages the search found. */
+function ModelLink({ href, children }: { href: string | undefined; children: ReactNode }): React.JSX.Element {
+  const allowed = useContext(AllowedLinks)
+  if (!isWebUrl(href) || (allowed !== null && !allowed.has(pageKey(href)))) return <span>{children}</span>
+  return (
+    // target=_blank is what makes main's window-open handler send it to the default browser.
+    <a href={href} target="_blank" rel="noreferrer" className={linkClass}>
+      {children}
+    </a>
+  )
+}
 
 function CodeBlock({ children }: ComponentProps<'pre'>): React.JSX.Element {
   const pre = useRef<HTMLPreElement>(null)
@@ -76,25 +102,11 @@ const components: Components = {
     ) : (
       <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]">{children}</code>
     ),
-  a: ({ href, children }) =>
-    isWebUrl(href) ? (
-      // target=_blank is what makes main's window-open handler send it to the default browser.
-      <a href={href} target="_blank" rel="noreferrer" className={linkClass}>
-        {children}
-      </a>
-    ) : (
-      <span>{children}</span>
-    ),
+  a: ({ href, children }) => <ModelLink href={href}>{children}</ModelLink>,
   // Remote images are never loaded (CSP, and a tracking-pixel risk): show a link to them instead.
   img: ({ src, alt }) => {
     const url = typeof src === 'string' ? src : undefined
-    return isWebUrl(url) ? (
-      <a href={url} target="_blank" rel="noreferrer" className={linkClass}>
-        {alt || url}
-      </a>
-    ) : (
-      <span>{alt || url}</span>
-    )
+    return isWebUrl(url) ? <ModelLink href={url}>{alt || url}</ModelLink> : <span>{alt || url}</span>
   },
   p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
   h1: ({ children }) => <h1 className="mt-5 mb-2 text-xl font-semibold">{children}</h1>,
@@ -182,23 +194,35 @@ const Chunk = memo(function Chunk({
 // Memoized: a finished answer re-parses only when its text changes, not when the chat around it re-renders.
 export const Markdown = memo(function Markdown({
   text,
-  live = false
+  live = false,
+  links
 }: {
   text: string
   live?: boolean
+  /** Set for an answer that searched: only these addresses stay links, so a made-up one can't be clicked. */
+  links?: readonly string[]
 }): React.JSX.Element {
+  const key = links?.join(' ')
+  // Keyed on the joined addresses, not the array, which callers build anew on each render; a URL has no spaces.
+  const allowed = useMemo(() => (key === undefined ? null : new Set(key.split(' ').map(pageKey))), [key])
   if (!live) {
-    return <div className="break-words">{parsedAnswer(text)}</div>
+    return (
+      <AllowedLinks.Provider value={allowed}>
+        <div className="break-words">{parsedAnswer(text)}</div>
+      </AllowedLinks.Provider>
+    )
   }
   const chunks = splitLive(text)
   const last = chunks.length - 1
   return (
     <div className="break-words">
-      <CollapsibleBlocks.Provider value={false}>
-        {chunks.map((chunk, i) => (
-          <Chunk key={i} text={chunk} highlight={!(i === last && endsInOpenFence(chunk))} />
-        ))}
-      </CollapsibleBlocks.Provider>
+      <AllowedLinks.Provider value={allowed}>
+        <CollapsibleBlocks.Provider value={false}>
+          {chunks.map((chunk, i) => (
+            <Chunk key={i} text={chunk} highlight={!(i === last && endsInOpenFence(chunk))} />
+          ))}
+        </CollapsibleBlocks.Provider>
+      </AllowedLinks.Provider>
     </div>
   )
 })

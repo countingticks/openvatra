@@ -269,6 +269,135 @@ describe('Transcript', () => {
     expect(screen.queryByText(/Reading context/)).toBeNull()
   })
 
+  describe('search', () => {
+    const source = (n: number, title: string, url: string): object => ({
+      n,
+      title,
+      url,
+      snippet: '',
+      fetched: true
+    })
+    const searched = (search: object): Wire =>
+      transcript([input(1, 'Hi'), answer(2, { search: search as TranscriptItem['search'] })])
+
+    it('a finished answer lists its sources under the text, and not what it searched for', () => {
+      show(
+        searched({
+          queries: ['llama news', 'llama release'],
+          sources: [
+            source(1, 'Alpha', 'https://www.alpha.example/a'),
+            source(2, 'Beta', 'https://beta.example')
+          ]
+        })
+      )
+
+      expect(screen.queryByText(/Searched/)).toBeNull()
+      expect(screen.queryByText(/llama news/)).toBeNull()
+      expect(screen.getByText('Sources:')).toBeInTheDocument()
+      const list = screen.getByRole('list', { name: 'Sources' })
+      const items = within(list).getAllByRole('listitem')
+      expect(items.map((item) => item.textContent)).toEqual(['Alpha — alpha.example', 'Beta — beta.example'])
+      expect(within(list).getByRole('link', { name: 'Alpha' })).toHaveAttribute(
+        'href',
+        'https://www.alpha.example/a'
+      )
+      expect(within(list).getByRole('link', { name: 'Beta' })).toHaveAttribute('href', 'https://beta.example')
+      const text = screen.getByText('An answer')
+      expect(text.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('a source with no title shows its site instead', () => {
+      show(searched({ queries: ['q'], sources: [source(1, '', 'https://www.alpha.example/a')] }))
+
+      expect(screen.getByRole('link', { name: 'alpha.example' })).toHaveAttribute(
+        'href',
+        'https://www.alpha.example/a'
+      )
+    })
+
+    it('a failed search says so under the answer and shows no list', () => {
+      show(searched({ queries: [], sources: [], failed: 'Brave Search refused the key.' }))
+
+      const note = screen.getByText('Search failed: Brave Search refused the key. Answered without it.')
+      expect(
+        screen.getByText('An answer').compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
+    })
+
+    it('no sources shows no list', () => {
+      show(searched({ queries: ['q'], sources: [] }))
+
+      expect(screen.queryByText('Sources:')).toBeNull()
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
+    })
+
+    it('links in the text only the pages the search found', () => {
+      show(
+        transcript([
+          input(1, 'Hi'),
+          answer(2, {
+            parts: [
+              { kind: 'text', text: 'See [real](https://alpha.example/a) and [fake](https://fake.example).' }
+            ],
+            search: {
+              queries: ['q'],
+              sources: [source(1, 'Alpha', 'https://alpha.example/a')]
+            } as TranscriptItem['search']
+          })
+        ])
+      )
+
+      expect(screen.getByRole('link', { name: 'real' })).toHaveAttribute('href', 'https://alpha.example/a')
+      expect(screen.queryByRole('link', { name: 'fake' })).toBeNull()
+    })
+
+    it('a javascript: source is not a link', () => {
+      show(searched({ queries: ['q'], sources: [source(1, 'Bad', 'javascript:alert(1)')] }))
+
+      expect(screen.queryByRole('link', { name: 'Bad' })).toBeNull()
+      expect(within(screen.getByRole('list', { name: 'Sources' })).getByText('Bad')).toBeInTheDocument()
+    })
+
+    it('live: shows each stage, then the text with the sources under it', () => {
+      const running = run({ state: 'running' })
+      const { push } = show(transcript([input(1, 'Hi')], [running], running))
+
+      push(frame('search.progress', { chatId: 'c1', stage: 'queries' }))
+      expect(screen.getByText('Writing searches…')).toBeInTheDocument()
+      push(frame('search.progress', { chatId: 'c1', stage: 'searching' }))
+      expect(screen.getByText('Searching…')).toBeInTheDocument()
+      push(frame('search.progress', { chatId: 'c1', stage: 'reading', pages: 3 }))
+      expect(screen.getByText('Reading 3 pages…')).toBeInTheDocument()
+
+      push(
+        frame('search.completed', {
+          chatId: 'c1',
+          inputSeq: 1,
+          queries: ['q'],
+          sources: [source(1, 'Alpha', 'https://alpha.example')]
+        })
+      )
+      expect(screen.queryByText('Reading 3 pages…')).toBeNull()
+      expect(screen.queryByText(/Searched/)).toBeNull()
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
+
+      push(frame('message.delta', { text: 'Hello', n: 1 }))
+      expect(screen.getByText('Hello')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', 'https://alpha.example')
+    })
+
+    it('live: the model loading line wins over the search line', () => {
+      const running = run({ state: 'running' })
+      const { push } = show(transcript([input(1, 'Hi')], [running], running), { modelLoading: true })
+
+      push(frame('search.progress', { chatId: 'c1', stage: 'searching' }))
+
+      expect(screen.getByText('Loading tiny…')).toBeInTheDocument()
+      expect(screen.queryByText('Searching…')).toBeNull()
+    })
+  })
+
   it('copies only the text of an answer', async () => {
     show(
       transcript([

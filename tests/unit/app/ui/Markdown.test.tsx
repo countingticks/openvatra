@@ -94,6 +94,49 @@ describe('Markdown', () => {
     expect(screen.getByText('x')).toBeInTheDocument()
   })
 
+  describe('in an answer that searched', () => {
+    const links = ['https://alpha.example/a', 'https://beta.example/']
+
+    it('keeps a link to a page the search found, ignoring a fragment or trailing slash', () => {
+      render(
+        <Markdown text={'[A](https://alpha.example/a#top) and [B](https://beta.example)'} links={links} />
+      )
+
+      expect(screen.getByRole('link', { name: 'A' })).toHaveAttribute('href', 'https://alpha.example/a#top')
+      expect(screen.getByRole('link', { name: 'B' })).toHaveAttribute('href', 'https://beta.example')
+    })
+
+    it('shows a link to any other page as plain text, bare addresses included', () => {
+      render(
+        <Markdown text={'[made up](https://made-up.example/x) and https://other.example/y'} links={links} />
+      )
+
+      expect(screen.queryByRole('link')).toBeNull()
+      expect(screen.getByText('made up')).toBeInTheDocument()
+    })
+
+    it('links nothing when the search found nothing', () => {
+      render(<Markdown text="[A](https://alpha.example/a)" links={[]} />)
+
+      expect(screen.queryByRole('link')).toBeNull()
+    })
+
+    it('follows new sources for the same text', () => {
+      const text = '[A](https://alpha.example/a)'
+      render(<Markdown text={text} links={[]} />).unmount()
+
+      render(<Markdown text={text} links={links} />)
+
+      expect(screen.getByRole('link', { name: 'A' })).toBeInTheDocument()
+    })
+
+    it('applies to a live answer too', () => {
+      render(<Markdown text={'[A](https://alpha.example/a) [X](https://x.example)'} live links={links} />)
+
+      expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['A'])
+    })
+  })
+
   it('renders inline math with its TeX annotation', () => {
     render(<Markdown text="Energy: $E = mc^2$" />)
 
