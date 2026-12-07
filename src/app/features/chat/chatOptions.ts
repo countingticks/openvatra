@@ -16,7 +16,7 @@ export const effortLevels: readonly ChatOptions['effort'][] = ['low', 'medium', 
 const efforts: readonly string[] = effortLevels
 const presets: readonly string[] = ['default', 'precise', 'creative']
 
-/** The four keys, or null for anything else: storage can hold what an older or hand-edited build wrote. */
+/** The four keys and an optional search flag, or null for anything else: storage can hold what an older or hand-edited build wrote. */
 export function parseChatOptions(raw: string | null): ChatOptions | null {
   if (raw === null) return null
   let value: unknown
@@ -26,18 +26,25 @@ export function parseChatOptions(raw: string | null): ChatOptions | null {
     return null
   }
   if (typeof value !== 'object' || value === null) return null
-  const { thinking, effort, preset, instructions } = value as Record<string, unknown>
+  const { thinking, effort, preset, instructions, search } = value as Record<string, unknown>
   if (
     typeof thinking !== 'boolean' ||
     typeof effort !== 'string' ||
     !efforts.includes(effort) ||
     typeof preset !== 'string' ||
     !presets.includes(preset) ||
-    typeof instructions !== 'string'
+    typeof instructions !== 'string' ||
+    (search !== undefined && typeof search !== 'boolean')
   ) {
     return null
   }
-  return { thinking, effort, preset, instructions } as ChatOptions
+  return {
+    thinking,
+    effort,
+    preset,
+    instructions,
+    ...(search === undefined ? {} : { search })
+  } as ChatOptions
 }
 
 /**
@@ -64,12 +71,19 @@ export function sameOptions(a: ChatOptions, b: ChatOptions): boolean {
     a.thinking === b.thinking &&
     a.effort === b.effort &&
     a.preset === b.preset &&
-    a.instructions === b.instructions
+    a.instructions === b.instructions &&
+    (a.search ?? false) === (b.search ?? false)
   )
 }
 
 /** A new chat starts from what the last chat used, without its instructions. */
 export function fromLastOptions(last: LastOptions | null | undefined): ChatOptions {
   if (!last) return { ...defaultChatOptions }
-  return { thinking: last.thinking, effort: last.effort, preset: last.preset, instructions: '' }
+  return {
+    thinking: last.thinking,
+    effort: last.effort,
+    preset: last.preset,
+    instructions: '',
+    ...(last.search === true ? { search: true } : {})
+  }
 }
