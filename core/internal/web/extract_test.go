@@ -120,3 +120,38 @@ func TestExtractRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractSkips(t *testing.T) {
+	body := long("main")
+	cases := map[string]struct{ page, want string }{
+		"roles and modal": {
+			page: `<main><p>` + body + `</p><div role="dialog">d</div><div role="navigation">n</div><div role="banner">b</div>` +
+				`<div aria-modal="true">m</div><div role="note">kept</div></main>`,
+			want: body + "\nkept",
+		},
+		"boilerplate names": {
+			page: `<main><p>` + body + `</p><div class="Cookie-Banner">c</div><div id="newsletter-signup">n</div>` +
+				`<div class="share-bar">s</div><div class="related-posts">r</div></main>`,
+			want: body,
+		},
+		"root with a boilerplate name is read": {
+			page: `<main class="has-sidebar"><p>` + body + `</p></main>`,
+			want: body,
+		},
+		"a wrapper with a boilerplate name is read through": {
+			page: `<div class="sidebar-layout"><main><p>` + body + `</p></main></div>`,
+			want: body,
+		},
+		"rules that leave nothing keep the old text": {
+			page: `<div id="comments">` + long("comment") + long("again") + `</div>`,
+			want: long("comment") + long("again"),
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, text := Extract(tc.page); text != tc.want {
+				t.Errorf("text = %q, want %q", text, tc.want)
+			}
+		})
+	}
+}
