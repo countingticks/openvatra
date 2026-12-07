@@ -53,9 +53,9 @@ func resultKey(u string) string {
 }
 
 // Collect searches each query in order, merges the results by reciprocal rank fusion (one per URL, ties in
-// first-appearance order, the first web.MaxResults kept; a failing query is skipped), reads the first pages in parallel and writes the block
-// within maxTokens. onReading, when not nil, gets the number of pages about to be read. It publishes and logs
-// nothing. question is not used yet.
+// first-appearance order, the first web.MaxResults kept; a failing query is skipped), reads the first pages in
+// parallel for at most readDeadline and writes the block within maxTokens. onReading, when not nil, gets the
+// number of pages about to be read. It publishes and logs nothing. question is not used yet.
 func Collect(ctx context.Context, src Source, queries []string, question string, maxTokens int, onReading func(pages int)) Collected {
 	_ = question
 	var (
