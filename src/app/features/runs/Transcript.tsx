@@ -181,6 +181,7 @@ export function Transcript({
             thinkingLabel={thoughtLabel(entry.stats?.reasoningMs)}
             quotable
             header={entry.search && <SearchSources search={entry.search} />}
+            citations={entry.search?.sources}
           >
             {entry.partial && !entry.failed && (
               <p className="mt-2 font-sans text-sm text-muted-foreground">Stopped</p>

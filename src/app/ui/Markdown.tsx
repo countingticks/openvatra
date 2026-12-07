@@ -16,6 +16,7 @@ import 'katex/dist/katex.min.css'
 import { CopyButton } from '@app/ui/CopyButton'
 import { Expandable } from '@app/ui/Expandable'
 import { normalizeMath } from '@app/ui/normalizeMath'
+import { remarkCitations, type Citation } from '@app/ui/remarkCitations'
 import { isWebUrl } from '@app/ui/webUrl'
 import { endsInOpenFence, splitLive } from '@app/ui/splitLive'
 
@@ -65,8 +66,30 @@ function CodeBlock({ children }: ComponentProps<'pre'>): React.JSX.Element {
 
 const linkClass = 'text-primary underline underline-offset-2'
 
+// Read at render time, so a parsed answer (cached by its text) links to whatever sources it has now.
+const CitationsContext = createContext<readonly Citation[]>([])
+
+function CiteLink({ n, children }: { n: number; children: ReactNode }): React.JSX.Element {
+  const source = useContext(CitationsContext).find((citation) => citation.n === n)
+  if (!source || !isWebUrl(source.url)) return <>{children}</>
+  return (
+    <a
+      href={source.url}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`Source ${n}: ${source.title}`}
+      className={linkClass}
+    >
+      {children}
+    </a>
+  )
+}
+
 const components: Components = {
   pre: CodeBlock,
+  cite: ({ children, ...props }) => (
+    <CiteLink n={Number((props as { 'data-n'?: string | number })['data-n'])}>{children}</CiteLink>
+  ),
   // Inline code only: fenced blocks get their <code> styling from CodeBlock's <pre>.
   code: ({ className, children }) =>
     className ? (
@@ -119,7 +142,8 @@ const components: Components = {
 // normalizeMath leaves only `$$…$$` as math, so remark-math's single-dollar form stays off (prices are text).
 const remarkPlugins: NonNullable<Options['remarkPlugins']> = [
   remarkGfm,
-  [remarkMath, { singleDollarTextMath: false }]
+  [remarkMath, { singleDollarTextMath: false }],
+  remarkCitations
 ]
 // rehype-katex never throws on bad TeX (its own default). trust: false keeps \href, \url and \includegraphics from making links or images out of model text.
 const katexOptions: RehypeKatexOptions = {
@@ -153,6 +177,8 @@ function parsedAnswer(text: string): ReactElement {
   return element
 }
 
+const noCitations: readonly Citation[] = []
+
 /** One live chunk: finished chunks keep their props, so memo skips them. */
 const Chunk = memo(function Chunk({
   text,
@@ -180,23 +206,32 @@ const Chunk = memo(function Chunk({
 // Memoized: a finished answer re-parses only when its text changes, not when the chat around it re-renders.
 export const Markdown = memo(function Markdown({
   text,
-  live = false
+  live = false,
+  citations = noCitations
 }: {
   text: string
   live?: boolean
+  /** The answer's numbered sources: each `[n]` in the text links to source n. */
+  citations?: readonly Citation[]
 }): React.JSX.Element {
   if (!live) {
-    return <div className="break-words">{parsedAnswer(text)}</div>
+    return (
+      <CitationsContext.Provider value={citations}>
+        <div className="break-words">{parsedAnswer(text)}</div>
+      </CitationsContext.Provider>
+    )
   }
   const chunks = splitLive(text)
   const last = chunks.length - 1
   return (
     <div className="break-words">
-      <CollapsibleBlocks.Provider value={false}>
-        {chunks.map((chunk, i) => (
-          <Chunk key={i} text={chunk} highlight={!(i === last && endsInOpenFence(chunk))} />
-        ))}
-      </CollapsibleBlocks.Provider>
+      <CitationsContext.Provider value={citations}>
+        <CollapsibleBlocks.Provider value={false}>
+          {chunks.map((chunk, i) => (
+            <Chunk key={i} text={chunk} highlight={!(i === last && endsInOpenFence(chunk))} />
+          ))}
+        </CollapsibleBlocks.Provider>
+      </CitationsContext.Provider>
     </div>
   )
 })

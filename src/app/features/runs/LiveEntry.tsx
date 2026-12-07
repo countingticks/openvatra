@@ -50,6 +50,7 @@ export function LiveEntry({
   return (
     <AnswerBlock
       header={live.searched && <SearchSources search={live.searched} />}
+      citations={live.searched?.sources}
       text={live.text}
       live
       reasoning={live.reasoning}

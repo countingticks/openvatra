@@ -72,6 +72,65 @@ describe('Markdown', () => {
     expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull()
   })
 
+  describe('citations', () => {
+    const citations = [
+      { n: 1, url: 'https://one.example/a', title: 'One' },
+      { n: 2, url: 'https://two.example/b', title: 'Two' }
+    ]
+
+    it('links [2] to source 2 and keeps the text', () => {
+      const { container } = render(<Markdown text="see [2]." citations={citations} />)
+
+      const link = screen.getByRole('link', { name: 'Source 2: Two' })
+      expect(link).toHaveAttribute('href', 'https://two.example/b')
+      expect(link).toHaveTextContent('2')
+      expect(container).toHaveTextContent('see [2].')
+    })
+
+    it.each(['[1][2]', '[1, 2]'])('links each number of %s', (text) => {
+      render(<Markdown text={text} citations={citations} />)
+
+      expect(screen.getAllByRole('link')).toHaveLength(2)
+    })
+
+    it.each(['[3]', '[1-2]', '`[1]`', '[0]', '[1a]'])('leaves %s as plain text', (text) => {
+      render(<Markdown text={text} citations={citations} />)
+
+      expect(screen.queryByRole('link')).toBeNull()
+    })
+
+    it('leaves a real link to its own address', () => {
+      render(<Markdown text="[1](https://x.org)" citations={citations} />)
+
+      expect(screen.getAllByRole('link')).toHaveLength(1)
+      expect(screen.getByRole('link')).toHaveAttribute('href', 'https://x.org')
+    })
+
+    it('without citations [1] is plain text', () => {
+      const { container } = render(<Markdown text="see [1]" />)
+
+      expect(screen.queryByRole('link')).toBeNull()
+      expect(container).toHaveTextContent('see [1]')
+    })
+
+    it('a source that is not a web address is plain text', () => {
+      render(<Markdown text="[1]" citations={[{ n: 1, url: 'javascript:alert(1)', title: 'Bad' }]} />)
+
+      expect(screen.queryByRole('link')).toBeNull()
+    })
+
+    it('the same text with other citations links to the new address', () => {
+      const text = 'cached [1] text'
+      render(<Markdown text={text} citations={citations} />).unmount()
+      render(<Markdown text={text} citations={[{ n: 1, url: 'https://new.example', title: 'New' }]} />)
+
+      expect(screen.getByRole('link', { name: 'Source 1: New' })).toHaveAttribute(
+        'href',
+        'https://new.example'
+      )
+    })
+  })
+
   it('shows a script tag as text and never makes it an element', () => {
     const { container } = render(<Markdown text="<script>alert(1)</script>" />)
 
