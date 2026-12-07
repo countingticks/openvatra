@@ -1,10 +1,12 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -20,7 +22,11 @@ type Source interface {
 var _ Source = (*Service)(nil)
 
 // fetchPages is how many of the first sources are read in full.
-const fetchPages = 3
+const fetchPages = 6
+
+// readDeadline is how long reading may take in all; pages not in by then are left to their snippets. A var so
+// tests can shorten it.
+var readDeadline = 5 * time.Second
 
 // Collected is what a search step gathered: the numbered sources, the block the model reads, or the error that
 // ended it (then Block is empty).
@@ -30,18 +36,34 @@ type Collected struct {
 	Err     error
 }
 
-// Collect searches each query in order, merges the results in that order (one per URL, its #fragment ignored, the
-// first web.MaxResults kept; a failing query is skipped), reads the first pages in parallel and writes the block
-// within maxTokens. onReading, when not nil, gets the number of pages about to be read. It publishes and logs
-// nothing. question is not used yet.
+// fusionK is the constant of reciprocal rank fusion: a result at rank r scores 1/(fusionK+r) per query.
+const fusionK = 60
+
+// hit is one URL across the queries: the best-ranked appearance and the summed score.
+type hit struct {
+	result web.Result
+	rank   int
+	score  float64
+}
+
+// resultKey makes URLs that differ only by #fragment or a trailing slash one source.
+func resultKey(u string) string {
+	u, _, _ = strings.Cut(u, "#")
+	return strings.TrimSuffix(u, "/")
+}
+
+// Collect searches each query in order, merges the results by reciprocal rank fusion (one per URL, ties in
+// first-appearance order, the first web.MaxResults kept; a failing query is skipped), reads the first pages in
+// parallel for at most readDeadline and writes the block within maxTokens. onReading, when not nil, gets the
+// number of pages about to be read. It publishes and logs nothing. question is not used yet.
 func Collect(ctx context.Context, src Source, queries []string, question string, maxTokens int, onReading func(pages int)) Collected {
 	_ = question
 	var (
-		results  []web.Result
 		firstErr error
 		answered bool
+		merged   = map[string]*hit{}
+		order    []string
 	)
-	seen := map[string]bool{}
 	for _, q := range queries {
 		found, err := src.Search(ctx, q, web.MaxResults)
 		if err != nil {
@@ -51,14 +73,29 @@ func Collect(ctx context.Context, src Source, queries []string, question string,
 			continue
 		}
 		answered = true
-		for _, r := range found {
-			key, _, _ := strings.Cut(r.URL, "#")
-			if seen[key] || len(results) == web.MaxResults {
+		seenHere := map[string]bool{}
+		for i, r := range found {
+			key := resultKey(r.URL)
+			if seenHere[key] {
 				continue
 			}
-			seen[key] = true
-			results = append(results, r)
+			seenHere[key] = true
+			rank := i + 1
+			h := merged[key]
+			if h == nil {
+				h = &hit{result: r, rank: rank}
+				merged[key] = h
+				order = append(order, key)
+			} else if rank < h.rank {
+				h.result, h.rank = r, rank
+			}
+			h.score += 1 / float64(fusionK+rank)
 		}
+	}
+	slices.SortStableFunc(order, func(a, b string) int { return cmp.Compare(merged[b].score, merged[a].score) })
+	results := make([]web.Result, 0, web.MaxResults)
+	for _, key := range order[:min(len(order), web.MaxResults)] {
+		results = append(results, merged[key].result)
 	}
 	if err := ctx.Err(); err != nil {
 		return Collected{Err: err}
@@ -79,15 +116,33 @@ func Collect(ctx context.Context, src Source, queries []string, question string,
 		if onReading != nil {
 			onReading(len(texts))
 		}
-		var wg sync.WaitGroup
-		for i := range texts {
-			wg.Go(func() { // each writes only its own slot
-				if page, err := src.Fetch(ctx, sources[i].URL); err == nil {
-					texts[i] = strings.TrimSpace(page.Text)
-				}
-			})
+		type answer struct {
+			i    int
+			text string
 		}
-		wg.Wait()
+		// buffered for every fetch, so one that answers after the deadline never blocks
+		answers := make(chan answer, len(texts))
+		readCtx, stop := context.WithTimeout(ctx, readDeadline)
+		defer stop()
+		for i := range texts {
+			go func() {
+				a := answer{i: i}
+				if page, err := src.Fetch(readCtx, sources[i].URL); err == nil {
+					a.text = strings.TrimSpace(page.Text)
+				}
+				answers <- a
+			}()
+		}
+		for range texts {
+			select {
+			case a := <-answers:
+				texts[a.i] = a.text
+			case <-readCtx.Done():
+			}
+			if readCtx.Err() != nil {
+				break
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return Collected{Err: err}
 		}

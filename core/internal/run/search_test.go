@@ -102,7 +102,7 @@ func TestSearchStep(t *testing.T) {
 		if fin.State != "done" {
 			t.Fatalf("finished %+v", fin)
 		}
-		if got, want := f.lastSent(1), "user:hello\n\n"+wantBlock(res, pages, 3); got != want {
+		if got, want := f.lastSent(1), "user:hello\n\n"+wantBlock(res, pages, 6); got != want {
 			t.Errorf("sent\n%s\nwant\n%s", got, want)
 		}
 		done := f.searchesCompleted()
@@ -110,7 +110,7 @@ func TestSearchStep(t *testing.T) {
 			t.Fatalf("search.completed = %+v", done)
 		}
 		for i, s := range done[0].Sources {
-			if s.N != i+1 || s.URL != res[i].URL || s.Title != res[i].Title || s.Snippet != res[i].Snippet || s.Fetched != (i < 3) {
+			if s.N != i+1 || s.URL != res[i].URL || s.Title != res[i].Title || s.Snippet != res[i].Snippet || s.Fetched != (i < 4) {
 				t.Errorf("source %d = %+v", i+1, s)
 			}
 		}
@@ -328,7 +328,7 @@ func TestSearchStep(t *testing.T) {
 			p := decodeAs[event.SearchProgress](t, e)
 			got = append(got, fmt.Sprintf("%s:%d", p.Stage, p.Pages))
 		}
-		if !slices.Equal(got, []string{"queries:0", "searching:0", "reading:3"}) {
+		if !slices.Equal(got, []string{"queries:0", "searching:0", "reading:5"}) {
 			t.Errorf("progress = %q", got)
 		}
 	})
