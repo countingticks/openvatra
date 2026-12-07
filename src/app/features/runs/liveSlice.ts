@@ -54,6 +54,12 @@ export const liveSlice = createSlice({
         case 'search.completed':
         case 'search.failed': {
           if (runId === null) return
+          if (event.type === 'search.completed' && event.data.skipped) {
+            // nothing was searched: drop the progress line and leave no outcome behind
+            const skipped = state.runs[runId]
+            if (skipped !== undefined) delete skipped.search
+            return
+          }
           const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }
           entry.searched =
             event.type === 'search.completed'

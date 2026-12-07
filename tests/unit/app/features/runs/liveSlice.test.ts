@@ -66,6 +66,24 @@ describe('liveSlice', () => {
     expect(done.runs.r1.searched).toEqual({ queries: ['q'], sources })
   })
 
+  it('a skipped search.completed clears the progress and leaves no outcome', () => {
+    const state = fold([
+      event('search.progress', { chatId: 'c1', stage: 'queries' }),
+      event('search.completed', { chatId: 'c1', inputSeq: 1, queries: [], sources: [], skipped: true })
+    ])
+
+    expect(state.runs.r1.search).toBeUndefined()
+    expect(state.runs.r1.searched).toBeUndefined()
+  })
+
+  it('a skipped search.completed for a run with no entry creates none', () => {
+    const state = fold([
+      event('search.completed', { chatId: 'c1', inputSeq: 1, queries: [], sources: [], skipped: true })
+    ])
+
+    expect(state.runs.r1).toBeUndefined()
+  })
+
   it('search.failed stores the reason with no sources', () => {
     const state = fold([
       event('search.progress', { chatId: 'c1', stage: 'searching' }),
