@@ -15,21 +15,21 @@ import (
 type stubSearch struct {
 	status  search.SearchStatus
 	result  search.SearchTestResult
-	err     error // from SetKey and DeleteKey
-	keys    []string
-	deletes int
+	err     error    // from SetKey and DeleteKey
+	keys    []string // provider=key
+	deletes []string
 	tests   int
 }
 
 func (s *stubSearch) Status() search.SearchStatus { return s.status }
 
-func (s *stubSearch) SetKey(key string) error {
-	s.keys = append(s.keys, key)
+func (s *stubSearch) SetKey(provider, key string) error {
+	s.keys = append(s.keys, provider+"="+key)
 	return s.err
 }
 
-func (s *stubSearch) DeleteKey() error {
-	s.deletes++
+func (s *stubSearch) DeleteKey(provider string) error {
+	s.deletes = append(s.deletes, provider)
 	return s.err
 }
 
@@ -71,8 +71,8 @@ func TestGetSearchNeverHasAKey(t *testing.T) {
 
 func TestSetSearchKey(t *testing.T) {
 	stub := &stubSearch{}
-	rec := searchCall(t, stub, http.MethodPut, "/api/search/key", `{"key":"abc"}`, testToken)
-	if rec.Code != http.StatusNoContent || len(stub.keys) != 1 || stub.keys[0] != "abc" {
+	rec := searchCall(t, stub, http.MethodPut, "/api/search/keys/tavily", `{"key":"abc"}`, testToken)
+	if rec.Code != http.StatusNoContent || len(stub.keys) != 1 || stub.keys[0] != "tavily=abc" {
 		t.Fatalf("status %d, keys %q, body %s", rec.Code, stub.keys, rec.Body)
 	}
 	if rec.Body.Len() != 0 {
@@ -80,20 +80,26 @@ func TestSetSearchKey(t *testing.T) {
 	}
 
 	stub = &stubSearch{err: search.ErrBadKey}
-	rec = searchCall(t, stub, http.MethodPut, "/api/search/key", `{"key":"a b"}`, testToken)
+	rec = searchCall(t, stub, http.MethodPut, "/api/search/keys/brave", `{"key":"a b"}`, testToken)
 	if rec.Code != http.StatusBadRequest || errorBody(t, rec)["error"] != "invalid_key" {
 		t.Fatalf("bad key: status %d, body %s", rec.Code, rec.Body)
 	}
 	if strings.Contains(rec.Body.String(), "a b") {
 		t.Errorf("the error echoes the key: %s", rec.Body)
 	}
+
+	stub = &stubSearch{err: search.ErrKeyProvider}
+	rec = searchCall(t, stub, http.MethodPut, "/api/search/keys/duckduckgo", `{"key":"abc"}`, testToken)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("keyless provider: status %d, body %s", rec.Code, rec.Body)
+	}
 }
 
 func TestDeleteSearchKey(t *testing.T) {
 	stub := &stubSearch{}
-	rec := searchCall(t, stub, http.MethodDelete, "/api/search/key", "", testToken)
-	if rec.Code != http.StatusNoContent || stub.deletes != 1 {
-		t.Fatalf("status %d, deletes %d, body %s", rec.Code, stub.deletes, rec.Body)
+	rec := searchCall(t, stub, http.MethodDelete, "/api/search/keys/google", "", testToken)
+	if rec.Code != http.StatusNoContent || len(stub.deletes) != 1 || stub.deletes[0] != "google" {
+		t.Fatalf("status %d, deletes %q, body %s", rec.Code, stub.deletes, rec.Body)
 	}
 }
 
@@ -112,8 +118,8 @@ func TestTestSearchPassesTheResultThrough(t *testing.T) {
 func TestSearchRoutesNeedTheToken(t *testing.T) {
 	for _, r := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/search", ""},
-		{http.MethodPut, "/api/search/key", `{"key":"abc"}`},
-		{http.MethodDelete, "/api/search/key", ""},
+		{http.MethodPut, "/api/search/keys/brave", `{"key":"abc"}`},
+		{http.MethodDelete, "/api/search/keys/brave", ""},
 		{http.MethodPost, "/api/search/test", ""},
 	} {
 		stub := &stubSearch{}
@@ -121,7 +127,7 @@ func TestSearchRoutesNeedTheToken(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a token = %d, want 401", r.method, r.path, rec.Code)
 		}
-		if len(stub.keys)+stub.deletes+stub.tests != 0 {
+		if len(stub.keys)+len(stub.deletes)+stub.tests != 0 {
 			t.Errorf("%s %s without a token reached the service", r.method, r.path)
 		}
 	}

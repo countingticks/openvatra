@@ -7,7 +7,10 @@ import { exampleConnection, renderWithStore } from '../../../renderWithStore'
 const ready = { status: 'ready', port: 53121, version: '1', connection: exampleConnection } as const
 const path = '/api/config/search'
 
-type Value = { provider: 'none' | 'brave' | 'searxng'; searxngUrl: string | null }
+type Value = {
+  provider: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
+  searxngUrl: string | null
+}
 
 function show(value: Value = { provider: 'none', searxngUrl: null }): ReturnType<typeof renderWithStore> {
   const rendered = renderWithStore(<WebSearchSettings />, {}, { coreState: ready })
@@ -20,7 +23,18 @@ const puts = (http: ReturnType<typeof renderWithStore>['coreHttp']): unknown[] =
     .filter((write) => write.method === 'PUT' && write.path === path)
     .map((write) => write.body)
 
-const radio = (name: string): Promise<HTMLElement> => screen.findByRole('radio', { name })
+const picker = (): Promise<HTMLElement> => screen.findByRole('combobox', { name: 'Provider' })
+
+async function choose(name: string): Promise<void> {
+  fireEvent.click(await picker())
+  // Base UI's Select picks on the whole pointer sequence, not on click alone.
+  const option = await screen.findByRole('option', { name })
+  fireEvent.pointerDown(option)
+  fireEvent.mouseDown(option)
+  fireEvent.pointerUp(option)
+  fireEvent.mouseUp(option)
+  fireEvent.click(option)
+}
 const address = (): HTMLElement => screen.getByRole('textbox', { name: 'SearXNG address' })
 
 describe('WebSearchSettings', () => {
@@ -28,34 +42,61 @@ describe('WebSearchSettings', () => {
     show()
 
     expect(await screen.findByRole('heading', { name: 'Web search' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'None' })).toBeChecked())
+    await waitFor(async () => expect(await picker()).toHaveTextContent('None'))
     expect(screen.queryByRole('textbox', { name: 'SearXNG address' })).not.toBeInTheDocument()
+  })
+
+  it('lists every provider with what it needs', async () => {
+    show()
+
+    fireEvent.click(await picker())
+
+    const names = (await screen.findAllByRole('option')).map((option) =>
+      option.getAttribute('aria-labelledby')
+    )
+    expect(names).toHaveLength(6)
+    for (const [name, hint] of [
+      ['DuckDuckGo', 'No key needed; it may turn searches away at times'],
+      ['Brave Search', 'Needs a key from brave.com/search/api'],
+      ['Google (Serper)', "Google's results; needs a key from serper.dev"],
+      ['Tavily', 'Search made for AI; needs a key from tavily.com'],
+      ['SearXNG', 'Your own SearXNG server']
+    ]) {
+      expect(screen.getByRole('option', { name })).toHaveAccessibleDescription(hint)
+    }
   })
 
   it('saves Brave at once with the last rev', async () => {
     const { coreHttp } = show()
 
-    fireEvent.click(await radio('Brave'))
+    await choose('Brave Search')
 
     await waitFor(() =>
       expect(puts(coreHttp)).toEqual([{ rev: 4, value: { provider: 'brave', searxngUrl: null } }])
     )
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Brave' })).toBeChecked())
+    await waitFor(async () => expect(await picker()).toHaveTextContent('Brave Search'))
+  })
+
+  it('needs no key and offers Test with DuckDuckGo', async () => {
+    show({ provider: 'duckduckgo', searxngUrl: null })
+
+    expect(await screen.findByRole('button', { name: 'Test' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   })
 
   it('writes nothing for SearXNG with no address and says what is missing', async () => {
     const { coreHttp } = show()
 
-    fireEvent.click(await radio('SearXNG'))
+    await choose('SearXNG')
 
     expect(await screen.findByText('Enter your SearXNG address to turn it on.')).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: 'SearXNG' })).toBeChecked()
+    expect(await picker()).toHaveTextContent('SearXNG')
     expect(puts(coreHttp)).toEqual([])
   })
 
   it('saves provider and address in one PUT when a valid address is left', async () => {
     const { coreHttp } = show()
-    fireEvent.click(await radio('SearXNG'))
+    await choose('SearXNG')
 
     fireEvent.change(await screen.findByRole('textbox', { name: 'SearXNG address' }), {
       target: { value: ' http://localhost:8888 ' }
@@ -71,7 +112,7 @@ describe('WebSearchSettings', () => {
 
   it.each(['ftp://x', 'not a url'])('shows an alert and writes nothing for %s', async (text) => {
     const { coreHttp } = show()
-    fireEvent.click(await radio('SearXNG'))
+    await choose('SearXNG')
 
     fireEvent.change(await screen.findByRole('textbox', { name: 'SearXNG address' }), {
       target: { value: text }
@@ -85,7 +126,7 @@ describe('WebSearchSettings', () => {
   it('saves SearXNG at once when an address is saved, and shows it', async () => {
     const { coreHttp } = show({ provider: 'none', searxngUrl: 'http://localhost:8888' })
 
-    fireEvent.click(await radio('SearXNG'))
+    await choose('SearXNG')
 
     await waitFor(() =>
       expect(puts(coreHttp)).toEqual([
@@ -101,17 +142,17 @@ describe('WebSearchSettings', () => {
     const { coreHttp } = show()
     coreHttp.respond('PUT', path, () => ({ status: 500, body: { error: 'internal', message: 'boom' } }))
 
-    fireEvent.click(await radio('Brave'))
+    await choose('Brave Search')
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
-    expect(screen.getByRole('radio', { name: 'None' })).toBeChecked()
+    expect(await picker()).toHaveTextContent('None')
   })
 
   describe('Brave key and test', () => {
     const brave: Value = { provider: 'brave', searxngUrl: null }
     const keyBox = (): Promise<HTMLElement> => screen.findByLabelText('Brave Search key')
     const keyWrites = (http: ReturnType<typeof renderWithStore>['coreHttp']): unknown[] =>
-      coreWrites(http).filter((write) => write.path === '/api/search/key')
+      coreWrites(http).filter((write) => write.path.startsWith('/api/search/keys/'))
 
     it('saves a key once something is typed and then shows Key saved', async () => {
       const { coreHttp } = show(brave)
@@ -124,14 +165,14 @@ describe('WebSearchSettings', () => {
 
       expect(await screen.findByText('Key saved')).toBeInTheDocument()
       expect(keyWrites(coreHttp)).toEqual([
-        { method: 'PUT', path: '/api/search/key', body: { key: 'BSA-secret' } }
+        { method: 'PUT', path: '/api/search/keys/brave', body: { key: 'BSA-secret' } }
       ])
       expect(screen.queryByLabelText('Brave Search key')).not.toBeInTheDocument()
     })
 
     it("shows core's message for a refused key and keeps what was typed", async () => {
       const { coreHttp } = show(brave)
-      coreHttp.respond('PUT', '/api/search/key', () => ({
+      coreHttp.respond('PUT', '/api/search/keys/brave', () => ({
         status: 400,
         body: { error: 'invalid_key', message: 'The key must be 1 to 200 printable characters.' }
       }))
@@ -165,7 +206,9 @@ describe('WebSearchSettings', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
 
       expect(await keyBox()).toBeInTheDocument()
-      expect(keyWrites(coreHttp)).toEqual([{ method: 'DELETE', path: '/api/search/key', body: undefined }])
+      expect(keyWrites(coreHttp)).toEqual([
+        { method: 'DELETE', path: '/api/search/keys/brave', body: undefined }
+      ])
     })
 
     it('shows the answer of Test, as an error when it is not ok', async () => {
@@ -188,9 +231,33 @@ describe('WebSearchSettings', () => {
     it('does not offer Test with None', async () => {
       show()
 
-      await screen.findByRole('radio', { name: 'None' })
+      await picker()
 
       expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['google', 'Serper key'],
+      ['tavily', 'Tavily key']
+    ] as const)('saves the %s key under its own provider', async (provider, label) => {
+      const { coreHttp } = show({ provider, searxngUrl: null })
+
+      fireEvent.change(await screen.findByLabelText(label), { target: { value: 'k-1' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(await screen.findByText('Key saved')).toBeInTheDocument()
+      expect(keyWrites(coreHttp)).toEqual([
+        { method: 'PUT', path: `/api/search/keys/${provider}`, body: { key: 'k-1' } }
+      ])
+    })
+
+    it('drops a half-typed key when the provider changes', async () => {
+      show(brave)
+      fireEvent.change(await keyBox(), { target: { value: 'typed-for-brave' } })
+
+      await choose('Tavily')
+
+      expect(await screen.findByLabelText('Tavily key')).toHaveValue('')
     })
   })
 })

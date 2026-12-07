@@ -461,7 +461,9 @@ test('a search set up in Settings reaches the provider with its key, the page te
   await mainWindow.keyboard.press('Control+,')
   const settings = mainWindow.getByRole('dialog', { name: 'Settings' })
   await settings.getByRole('navigation', { name: 'Settings sections' }).getByText('Chat').click()
-  await settings.getByRole('radio', { name: 'Brave' }).click()
+  await settings.getByRole('combobox', { name: 'Provider' }).click()
+  // The list opens in a portal, outside the dialog.
+  await mainWindow.getByRole('option', { name: 'Brave Search' }).click()
   await settings.getByLabel('Brave Search key').fill('test-key')
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(settings.getByText('Key saved')).toBeVisible()

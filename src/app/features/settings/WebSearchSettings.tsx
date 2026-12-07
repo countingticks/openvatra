@@ -9,17 +9,30 @@ import {
 } from '@app/core/generated'
 import { useAppDispatch } from '@app/store/hooks'
 import { Button } from '@app/ui/button'
-import { SegmentedControl } from '@app/ui/SegmentedControl'
+import { Dropdown, type DropdownOption } from '@app/ui/Dropdown'
 import { SettingRow } from './SettingRow'
 import { updateSearchSettings } from './searchSettings'
 
 type Provider = SearchSettings['provider']
+type KeyedProvider = Extract<Provider, 'brave' | 'google' | 'tavily'>
 
-const providers: readonly { value: Provider; label: string }[] = [
-  { value: 'none', label: 'None' },
-  { value: 'brave', label: 'Brave' },
-  { value: 'searxng', label: 'SearXNG' }
+const providers: readonly DropdownOption<Provider>[] = [
+  { value: 'none', label: 'None', hint: 'Web search is off' },
+  { value: 'duckduckgo', label: 'DuckDuckGo', hint: 'No key needed; it may turn searches away at times' },
+  { value: 'brave', label: 'Brave Search', hint: 'Needs a key from brave.com/search/api' },
+  { value: 'google', label: 'Google (Serper)', hint: "Google's results; needs a key from serper.dev" },
+  { value: 'tavily', label: 'Tavily', hint: 'Search made for AI; needs a key from tavily.com' },
+  { value: 'searxng', label: 'SearXNG', hint: 'Your own SearXNG server' }
 ]
+
+/** The key field's label for each provider that needs one. */
+const keyLabels: Record<KeyedProvider, string> = {
+  brave: 'Brave Search key',
+  google: 'Serper key',
+  tavily: 'Tavily key'
+}
+
+const isKeyed = (provider: Provider): provider is KeyedProvider => provider in keyLabels
 
 const addressError = 'Enter an http:// or https:// address.'
 
@@ -63,13 +76,14 @@ export function WebSearchSettings(): React.JSX.Element {
   const ids = { provider: useId(), address: useId(), key: useId() }
 
   const provider: Provider = waiting ? 'searxng' : (saved?.provider ?? 'none')
+  const keyed = isKeyed(provider) ? provider : null
 
   const setup = `${saved?.provider}|${saved?.searxngUrl}|${keySet}|${keyChanges}`
 
   function saveKey(): void {
-    if (keyDraft.trim() === '') return
+    if (keyed === null || keyDraft.trim() === '') return
     setKeyError(null)
-    setKey({ searchKeyBody: { key: keyDraft } })
+    setKey({ provider: keyed, body: { key: keyDraft } })
       .unwrap()
       .then(
         () => {
@@ -82,8 +96,9 @@ export function WebSearchSettings(): React.JSX.Element {
   }
 
   function deleteKey(): void {
+    if (keyed === null) return
     setKeyError(null)
-    removeKey()
+    removeKey({ provider: keyed })
       .unwrap()
       .then(
         () => {
@@ -117,6 +132,10 @@ export function WebSearchSettings(): React.JSX.Element {
 
   function choose(next: Provider): void {
     setInvalid(false)
+    // A key typed for one provider never goes to another.
+    setKeyDraft('')
+    setReplacing(false)
+    setKeyError(null)
     if (next === 'searxng' && !saved?.searxngUrl) {
       setWaiting(true)
       return
@@ -153,11 +172,12 @@ export function WebSearchSettings(): React.JSX.Element {
       {saved && (
         <>
           <SettingRow label="Provider" labelId={ids.provider} hint="Where the searches go">
-            <SegmentedControl
+            <Dropdown
               labelledBy={ids.provider}
               value={provider}
               options={providers}
               onChange={choose}
+              className="w-48"
             />
           </SettingRow>
           {provider === 'searxng' && (
@@ -183,9 +203,9 @@ export function WebSearchSettings(): React.JSX.Element {
               />
             </SettingRow>
           )}
-          {provider === 'brave' && (
+          {keyed !== null && (
             <SettingRow
-              label="Brave Search key"
+              label={keyLabels[keyed]}
               controlId={keySet && !replacing ? undefined : ids.key}
               hint={keySet && !replacing ? 'Key saved' : 'Stored encrypted on this PC'}
             >

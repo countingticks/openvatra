@@ -12,15 +12,24 @@ import (
 
 const (
 	secretsDir  = "secrets"
-	keyFile     = "search.key"
 	maxKeyChars = 200
 )
 
-func (s *Service) keyPath() string { return filepath.Join(s.cfg.Dir, secretsDir, keyFile) }
+// keyPath is where a provider's key lives; Brave's keeps the name it had before there were others.
+func (s *Service) keyPath(provider string) string {
+	name := "search-" + provider + ".key"
+	if provider == "brave" {
+		name = "search.key"
+	}
+	return filepath.Join(s.cfg.Dir, secretsDir, name)
+}
 
-// SetKey saves the Brave key, DPAPI-encrypted and owner-only; a key that isn't 1–200 printable ASCII characters
-// once trimmed is ErrBadKey.
-func (s *Service) SetKey(key string) error {
+// SetKey saves a provider's key, DPAPI-encrypted and owner-only; a key that isn't 1–200 printable ASCII
+// characters once trimmed is ErrBadKey, a provider that takes no key ErrKeyProvider.
+func (s *Service) SetKey(provider, key string) error {
+	if !NeedsKey(provider) {
+		return ErrKeyProvider
+	}
 	key = strings.TrimSpace(key)
 	if !validKey(key) {
 		return ErrBadKey
@@ -34,10 +43,10 @@ func (s *Service) SetKey(key string) error {
 	if err := os.MkdirAll(filepath.Join(s.cfg.Dir, secretsDir), 0o700); err != nil {
 		return err
 	}
-	if err := host.WritePrivate(s.keyPath(), blob); err != nil {
+	if err := host.WritePrivate(s.keyPath(provider), blob); err != nil {
 		return err
 	}
-	s.key, s.loaded = key, true
+	s.keys[provider] = key
 	return nil
 }
 
@@ -53,27 +62,33 @@ func validKey(key string) bool {
 	return true
 }
 
-// DeleteKey removes the saved key; none saved is not an error.
-func (s *Service) DeleteKey() error {
+// DeleteKey removes a provider's saved key; none saved is not an error.
+func (s *Service) DeleteKey(provider string) error {
+	if !NeedsKey(provider) {
+		return ErrKeyProvider
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.Remove(s.keyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(s.keyPath(provider)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	s.key, s.loaded = "", true
+	s.keys[provider] = ""
 	return nil
 }
 
-// currentKey is the saved key, read and decrypted once; a file that doesn't decrypt (another user or PC) reads as
-// no key.
-func (s *Service) currentKey() string {
+// currentKey is a provider's saved key, read and decrypted once; a file that doesn't decrypt (another user or PC)
+// reads as no key, and so does a provider that takes none.
+func (s *Service) currentKey(provider string) string {
+	if !NeedsKey(provider) {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.loaded {
-		return s.key
+	if key, ok := s.keys[provider]; ok {
+		return key
 	}
-	s.loaded = true
-	blob, err := os.ReadFile(s.keyPath())
+	s.keys[provider] = ""
+	blob, err := os.ReadFile(s.keyPath(provider))
 	if errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
@@ -85,6 +100,6 @@ func (s *Service) currentKey() string {
 		s.log.Warn("search key unreadable; save it again")
 		return ""
 	}
-	s.key = string(plain)
-	return s.key
+	s.keys[provider] = string(plain)
+	return s.keys[provider]
 }
