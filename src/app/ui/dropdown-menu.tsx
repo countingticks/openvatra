@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { cn } from 'cn'
 import { ChevronRightIcon, CheckIcon } from 'lucide-react'
+import { Switch } from './switch'
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props): React.JSX.Element {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
@@ -175,6 +176,34 @@ function DropdownMenuCheckboxItem({
   )
 }
 
+/** A checkbox item with the settings switch at the row's end; like every checkbox item, choosing it keeps the menu open. */
+function DropdownMenuSwitchItem({
+  className,
+  children,
+  checked,
+  disabled,
+  ...props
+}: MenuPrimitive.CheckboxItem.Props): React.JSX.Element {
+  return (
+    <MenuPrimitive.CheckboxItem
+      data-slot="dropdown-menu-switch-item"
+      checked={checked}
+      disabled={disabled}
+      className={cn(
+        "relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        className
+      )}
+      {...props}
+    >
+      {children}
+      {/* The same switch as in Settings, for looks only: the item itself is the checkbox. */}
+      <span aria-hidden className="pointer-events-none ml-auto flex">
+        <Switch checked={checked} tabIndex={-1} />
+      </span>
+    </MenuPrimitive.CheckboxItem>
+  )
+}
+
 function DropdownMenuRadioGroup({ ...props }: MenuPrimitive.RadioGroup.Props): React.JSX.Element {
   return <MenuPrimitive.RadioGroup data-slot="dropdown-menu-radio-group" {...props} />
 }
@@ -242,6 +271,7 @@ export {
   DropdownMenuLabel,
   DropdownMenuItem,
   DropdownMenuCheckboxItem,
+  DropdownMenuSwitchItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,

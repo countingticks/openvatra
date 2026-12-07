@@ -146,20 +146,19 @@ func TestValidate(t *testing.T) {
 		want string // "" = valid
 	}{
 		{"defaults", search.DefaultSettings(), ""},
-		{"none", search.SearchSettings{Provider: "none"}, ""},
 		{"brave", search.SearchSettings{Provider: "brave"}, ""},
 		{"google", search.SearchSettings{Provider: "google"}, ""},
 		{"tavily", search.SearchSettings{Provider: "tavily"}, ""},
 		{"searxng", search.SearchSettings{Provider: "searxng", SearxngURL: ptr("http://localhost:8888")}, ""},
-		{"https with path", search.SearchSettings{Provider: "none", SearxngURL: ptr("https://searx.example.org/sx/")}, ""},
-		{"unknown provider", search.SearchSettings{Provider: "bing"}, "provider must be none, duckduckgo, brave, google, tavily or searxng"},
-		{"empty provider", search.SearchSettings{}, "provider must be none, duckduckgo, brave, google, tavily or searxng"},
-		{"not http", search.SearchSettings{Provider: "none", SearxngURL: ptr("ftp://localhost")}, "searxngUrl must be an http or https address"},
-		{"relative", search.SearchSettings{Provider: "none", SearxngURL: ptr("localhost:8888")}, "searxngUrl must be an http or https address"},
-		{"no host", search.SearchSettings{Provider: "none", SearxngURL: ptr("http:///search")}, "searxngUrl must be an http or https address"},
-		{"query", search.SearchSettings{Provider: "none", SearxngURL: ptr("http://localhost:8888/?q=x")}, "searxngUrl must be an http or https address"},
-		{"fragment", search.SearchSettings{Provider: "none", SearxngURL: ptr("http://localhost:8888/#top")}, "searxngUrl must be an http or https address"},
-		{"too long", search.SearchSettings{Provider: "none", SearxngURL: ptr("http://localhost/" + strings.Repeat("a", 2000))}, "searxngUrl must be an http or https address"},
+		{"https with path", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("https://searx.example.org/sx/")}, ""},
+		{"unknown provider", search.SearchSettings{Provider: "bing"}, "provider must be duckduckgo, brave, google, tavily or searxng"},
+		{"empty provider", search.SearchSettings{}, "provider must be duckduckgo, brave, google, tavily or searxng"},
+		{"not http", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("ftp://localhost")}, "searxngUrl must be an http or https address"},
+		{"relative", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("localhost:8888")}, "searxngUrl must be an http or https address"},
+		{"no host", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("http:///search")}, "searxngUrl must be an http or https address"},
+		{"query", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("http://localhost:8888/?q=x")}, "searxngUrl must be an http or https address"},
+		{"fragment", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("http://localhost:8888/#top")}, "searxngUrl must be an http or https address"},
+		{"too long", search.SearchSettings{Provider: "duckduckgo", SearxngURL: ptr("http://localhost/" + strings.Repeat("a", 2000))}, "searxngUrl must be an http or https address"},
 		{"searxng without url", search.SearchSettings{Provider: "searxng"}, "searxngUrl is required for SearXNG"},
 	}
 	for _, c := range cases {
@@ -173,19 +172,6 @@ func TestValidate(t *testing.T) {
 				t.Errorf("Validate() = %q, want %q", got, c.want)
 			}
 		})
-	}
-}
-
-func TestSearchOffCallsNothing(t *testing.T) {
-	f := newFixture(t, "none")
-	if _, err := f.svc.Search(context.Background(), "q", 3); !errors.Is(err, search.ErrOff) {
-		t.Errorf("Search = %v, want ErrOff", err)
-	}
-	if n := len(f.brave.calls()) + len(f.searxng.calls()); n != 0 {
-		t.Errorf("%d provider calls, want 0", n)
-	}
-	if f.svc.Status().Ready {
-		t.Error("Ready with web search off")
 	}
 }
 
@@ -337,7 +323,6 @@ func TestTest(t *testing.T) {
 	}{
 		{"brave works", "brave", "k", http.StatusOK, search.SearchTestResult{OK: true, Message: "Search works."}},
 		{"searxng works", "searxng", "", http.StatusOK, search.SearchTestResult{OK: true, Message: "Search works."}},
-		{"off", "none", "", http.StatusOK, search.SearchTestResult{Message: "Web search is off in Settings."}},
 		{"no key", "brave", "", http.StatusOK, search.SearchTestResult{Message: "No Brave Search key is saved."}},
 		{"key refused", "brave", "k", http.StatusUnauthorized, search.SearchTestResult{Message: "Brave Search refused the key."}},
 		{"duckduckgo works", "duckduckgo", "", http.StatusOK, search.SearchTestResult{OK: true, Message: "Search works."}},
@@ -366,7 +351,6 @@ func TestReason(t *testing.T) {
 		err  error
 		want string
 	}{
-		{search.ErrOff, "Web search is off in Settings."},
 		{web.ErrNoKey, "No key is saved."},
 		{web.ErrKeyRefused, "The search provider refused the key."},
 		{web.ErrTurnedAway, "The search provider turned the search away for now; try again later or choose another provider in Settings › Chat."},

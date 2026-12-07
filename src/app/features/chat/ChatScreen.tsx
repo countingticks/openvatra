@@ -37,7 +37,7 @@ import { AnswerOptions } from './AnswerOptions'
 import { BranchedFrom } from './BranchedFrom'
 import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { Composer, type ComposerHandle } from './Composer'
-import { SearchToggle } from './SearchToggle'
+import { WebSearchItem } from './WebSearchItem'
 import { QuoteButton } from './QuoteButton'
 import { compactDescription, compactReason, compactState } from './compactState'
 import { ContextPopover } from './ContextPopover'
@@ -439,7 +439,7 @@ function ChatView(): React.JSX.Element {
               imageWarning={imageWarning}
               onSend={send}
               onStop={stop}
-              tools={<SearchToggle chatId={chatId} />}
+              menuItems={<WebSearchItem chatId={chatId} />}
               commands={
                 chatId !== undefined && view !== null
                   ? [

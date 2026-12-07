@@ -93,7 +93,7 @@ export function Dropdown<T extends string>({
             onKeyDown={(event) => {
               if (event.key === 'Escape') event.stopPropagation()
             }}
-            className="w-[260px] min-w-(--anchor-width) rounded-[10px] bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+            className="w-[260px] min-w-(--anchor-width) rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none"
           >
             {options.map((option) => (
               <DropdownItem key={option.value} option={option} selected={option.value === value} />

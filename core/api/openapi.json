@@ -2900,7 +2900,6 @@
         "properties": {
           "provider": {
             "enum": [
-              "none",
               "duckduckgo",
               "brave",
               "google",
@@ -2959,7 +2958,6 @@
           },
           "provider": {
             "enum": [
-              "none",
               "duckduckgo",
               "brave",
               "google",
@@ -2969,7 +2967,7 @@
             "type": "string"
           },
           "ready": {
-            "description": "a search can run: a provider is chosen and has the key it needs",
+            "description": "a search can run: the provider has the key it needs",
             "type": "boolean"
           },
           "searxngUrl": {

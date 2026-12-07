@@ -34,8 +34,8 @@ describe('parseChatOptions', () => {
 })
 
 describe('fromLastOptions', () => {
-  it('is the defaults when nothing was used last', () => {
-    expect(fromLastOptions(null)).toEqual(defaultChatOptions)
+  it('is the defaults with web search on when nothing was used last', () => {
+    expect(fromLastOptions(null)).toEqual({ ...defaultChatOptions, search: true })
   })
 
   it('keeps the last choices without instructions', () => {
