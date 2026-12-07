@@ -47,6 +47,44 @@ describe('liveSlice', () => {
     expect(state.runs.r1).toMatchObject({ n: 0, progress: { processed: 900, total: 2000, since: 1000 } })
   })
 
+  it('search.progress sets the stage and pages; search.completed replaces it with the outcome', () => {
+    const progress = (stage: string, pages?: number): Event =>
+      event('search.progress', { chatId: 'c1', stage, ...(pages ? { pages } : {}) })
+    expect(fold([progress('queries')]).runs.r1.search).toEqual({ stage: 'queries', pages: 0 })
+    expect(fold([progress('queries'), progress('reading', 3)]).runs.r1.search).toEqual({
+      stage: 'reading',
+      pages: 3
+    })
+
+    const sources = [{ n: 1, title: 'A', url: 'https://a.org', snippet: '', fetched: true }]
+    const done = fold([
+      progress('reading', 3),
+      event('search.completed', { chatId: 'c1', inputSeq: 1, queries: ['q'], sources })
+    ])
+
+    expect(done.runs.r1.search).toBeUndefined()
+    expect(done.runs.r1.searched).toEqual({ queries: ['q'], sources })
+  })
+
+  it('search.failed stores the reason with no sources', () => {
+    const state = fold([
+      event('search.progress', { chatId: 'c1', stage: 'searching' }),
+      event('search.failed', { chatId: 'c1', inputSeq: 1, reason: 'Nope.' })
+    ])
+
+    expect(state.runs.r1.search).toBeUndefined()
+    expect(state.runs.r1.searched).toEqual({ queries: [], sources: [], failed: 'Nope.' })
+  })
+
+  it('a message.partial after search.completed keeps searched', () => {
+    const state = fold([
+      event('search.completed', { chatId: 'c1', inputSeq: 1, queries: ['q'], sources: [] }),
+      event('message.partial', { text: 'Hi', reasoning: '', n: 2 })
+    ])
+
+    expect(state.runs.r1).toMatchObject({ text: 'Hi', searched: { queries: ['q'] } })
+  })
+
   it('a delta after progress still appends at n 1', () => {
     const state = fold([
       event('prompt.progress', { chatId: 'c1', processed: 1, total: 2000 }),

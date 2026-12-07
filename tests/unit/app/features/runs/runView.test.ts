@@ -415,6 +415,46 @@ describe('applyRunEvent', () => {
       expect(count(apply(base(2), 'input.received', 4, { chatId: 'c1', requestId: 'x', text: 'B' }))).toBe(3)
     })
 
+    describe('search', () => {
+      const search = { queries: ['q'], sources: [] }
+      const done = (partial: boolean): Transcript =>
+        apply(base(1), 'message.completed', 4, {
+          chatId: 'c1',
+          parts: [
+            { kind: 'search', text: '', search },
+            { kind: 'text', text: 'Hi' }
+          ],
+          stats,
+          partial
+        })
+
+      it('message.completed moves its search part onto the item, leaving the text part', () => {
+        const item = done(false).items.at(-1)
+
+        expect(item?.search).toEqual(search)
+        expect(item?.parts).toEqual([{ kind: 'text', text: 'Hi' }])
+      })
+
+      it('a stopped answer keeps its search the same way', () => {
+        const item = done(true).items.at(-1)
+
+        expect(item).toMatchObject({ partial: true, search, parts: [{ kind: 'text' }] })
+      })
+
+      it('an answer item with a search gives an entry with it; one without gives null', () => {
+        const items: TranscriptItem[] = [
+          { kind: 'answer', seq: 1, runId: 'r1', time: 0, parts: [], search },
+          { kind: 'answer', seq: 2, runId: 'r2', time: 0, parts: [] }
+        ]
+        const entries = runView({ ...emptyTranscript, items }).entries
+
+        expect(entries).toMatchObject([
+          { kind: 'answer', search },
+          { kind: 'answer', search: null }
+        ])
+      })
+    })
+
     it('message.completed adds one with text, and none with only reasoning', () => {
       const completed = (parts: object[]): Transcript =>
         apply(base(1), 'message.completed', 4, { chatId: 'c1', parts, stats, partial: false })

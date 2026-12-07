@@ -11,6 +11,7 @@ const entry = (key: string, text: string): TranscriptEntry => ({
   seq: 1,
   time: 0,
   parts: [{ kind: 'text', text }],
+  search: null,
   stats: null,
   partial: false,
   failed: false

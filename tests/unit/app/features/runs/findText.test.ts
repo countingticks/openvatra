@@ -33,6 +33,7 @@ const answer = (key: string, parts: { kind: 'text' | 'reasoning'; text: string }
   seq: 2,
   time: 0,
   parts: parts as never,
+  search: null,
   stats: null,
   partial: false,
   failed: false
