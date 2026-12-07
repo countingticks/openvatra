@@ -1,8 +1,10 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -30,18 +32,34 @@ type Collected struct {
 	Err     error
 }
 
-// Collect searches each query in order, merges the results in that order (one per URL, its #fragment ignored, the
-// first web.MaxResults kept; a failing query is skipped), reads the first pages in parallel and writes the block
+// fusionK is the constant of reciprocal rank fusion: a result at rank r scores 1/(fusionK+r) per query.
+const fusionK = 60
+
+// hit is one URL across the queries: the best-ranked appearance and the summed score.
+type hit struct {
+	result web.Result
+	rank   int
+	score  float64
+}
+
+// resultKey makes URLs that differ only by #fragment or a trailing slash one source.
+func resultKey(u string) string {
+	u, _, _ = strings.Cut(u, "#")
+	return strings.TrimSuffix(u, "/")
+}
+
+// Collect searches each query in order, merges the results by reciprocal rank fusion (one per URL, ties in
+// first-appearance order, the first web.MaxResults kept; a failing query is skipped), reads the first pages in parallel and writes the block
 // within maxTokens. onReading, when not nil, gets the number of pages about to be read. It publishes and logs
 // nothing. question is not used yet.
 func Collect(ctx context.Context, src Source, queries []string, question string, maxTokens int, onReading func(pages int)) Collected {
 	_ = question
 	var (
-		results  []web.Result
 		firstErr error
 		answered bool
+		merged   = map[string]*hit{}
+		order    []string
 	)
-	seen := map[string]bool{}
 	for _, q := range queries {
 		found, err := src.Search(ctx, q, web.MaxResults)
 		if err != nil {
@@ -51,14 +69,29 @@ func Collect(ctx context.Context, src Source, queries []string, question string,
 			continue
 		}
 		answered = true
-		for _, r := range found {
-			key, _, _ := strings.Cut(r.URL, "#")
-			if seen[key] || len(results) == web.MaxResults {
+		seenHere := map[string]bool{}
+		for i, r := range found {
+			key := resultKey(r.URL)
+			if seenHere[key] {
 				continue
 			}
-			seen[key] = true
-			results = append(results, r)
+			seenHere[key] = true
+			rank := i + 1
+			h := merged[key]
+			if h == nil {
+				h = &hit{result: r, rank: rank}
+				merged[key] = h
+				order = append(order, key)
+			} else if rank < h.rank {
+				h.result, h.rank = r, rank
+			}
+			h.score += 1 / float64(fusionK+rank)
 		}
+	}
+	slices.SortStableFunc(order, func(a, b string) int { return cmp.Compare(merged[b].score, merged[a].score) })
+	results := make([]web.Result, 0, web.MaxResults)
+	for _, key := range order[:min(len(order), web.MaxResults)] {
+		results = append(results, merged[key].result)
 	}
 	if err := ctx.Err(); err != nil {
 		return Collected{Err: err}

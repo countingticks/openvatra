@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/countingticks/openvatra/core/internal/budget"
+	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/search"
 	"github.com/countingticks/openvatra/core/internal/web"
 )
@@ -52,27 +53,95 @@ func results(urls ...string) []web.Result {
 	return out
 }
 
-func TestCollectMergesInQueryOrder(t *testing.T) {
-	src := &fakeSource{results: map[string][]web.Result{
-		"a": results("https://x/1", "https://x/2#x", "https://x/3", "https://x/4", "https://x/5"),
-		"b": results("https://x/2", "https://x/6", "https://x/7", "https://x/8", "https://x/9", "https://x/10"),
-	}}
-	c := search.Collect(context.Background(), src, []string{"a", "b"}, "q", 4000, nil)
+func collectURLs(t *testing.T, src *fakeSource, queries ...string) []event.SearchSource {
+	t.Helper()
+	c := search.Collect(context.Background(), src, queries, "q", 4000, nil)
 	if c.Err != nil {
 		t.Fatal(c.Err)
 	}
-	var urls []string
 	for i, s := range c.Sources {
 		if s.N != i+1 {
 			t.Errorf("source %d numbered %d", i, s.N)
 		}
-		urls = append(urls, s.URL)
 	}
-	want := []string{"https://x/1", "https://x/2#x", "https://x/3", "https://x/4", "https://x/5", "https://x/6",
-		"https://x/7", "https://x/8"}
-	if !slices.Equal(urls, want) {
-		t.Errorf("urls = %v, want %v", urls, want)
+	return c.Sources
+}
+
+func urlsOf(sources []event.SearchSource) []string {
+	var out []string
+	for _, s := range sources {
+		out = append(out, s.URL)
 	}
+	return out
+}
+
+func TestCollectMerge(t *testing.T) {
+	t.Run("a URL both queries agree on outranks the first query's top hit", func(t *testing.T) {
+		src := &fakeSource{results: map[string][]web.Result{
+			"a": results("https://x/a1", "https://x/a2", "https://x/shared"),
+			"b": results("https://x/b1", "https://x/b2", "https://x/shared"),
+		}}
+		got := urlsOf(collectURLs(t, src, "a", "b"))
+		if got[0] != "https://x/shared" {
+			t.Errorf("urls = %v", got)
+		}
+	})
+
+	t.Run("equal scores keep query order, then rank", func(t *testing.T) {
+		src := &fakeSource{results: map[string][]web.Result{
+			"a": results("https://x/a1", "https://x/a2", "https://x/a3"),
+			"b": results("https://x/b1", "https://x/b2", "https://x/b3"),
+		}}
+		want := []string{"https://x/a1", "https://x/b1", "https://x/a2", "https://x/b2", "https://x/a3", "https://x/b3"}
+		if got := urlsOf(collectURLs(t, src, "a", "b")); !slices.Equal(got, want) {
+			t.Errorf("urls = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("fragment and trailing slash do not make a new source; the best-ranked URL is kept", func(t *testing.T) {
+		src := &fakeSource{results: map[string][]web.Result{
+			"a": results("https://x/o1", "https://x/o2", "https://x/p/", "https://x/p"),
+			"b": results("https://x/p#s"),
+		}}
+		got := urlsOf(collectURLs(t, src, "a", "b"))
+		if want := []string{"https://x/p#s", "https://x/o1", "https://x/o2"}; !slices.Equal(got, want) {
+			t.Errorf("urls = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("a URL repeated inside one list counts once", func(t *testing.T) {
+		src := &fakeSource{results: map[string][]web.Result{
+			"a": results("https://x/rep", "https://x/rep", "https://x/rep", "https://x/two"),
+			"b": results("https://x/b1", "https://x/two"),
+		}}
+		got := urlsOf(collectURLs(t, src, "a", "b"))
+		if got[0] != "https://x/two" {
+			t.Errorf("repeat outranked a URL found by two queries: %v", got)
+		}
+	})
+
+	t.Run("title and snippet come from the best-ranked appearance", func(t *testing.T) {
+		src := &fakeSource{results: map[string][]web.Result{
+			"a": append(results("https://x/1", "https://x/2", "https://x/3"),
+				web.Result{Title: "first copy", URL: "https://x/p", Snippet: "first snippet"}),
+			"b": {{Title: "second copy", URL: "https://x/p", Snippet: "second snippet"}},
+		}}
+		s := collectURLs(t, src, "a", "b")[0]
+		if s.Title != "second copy" || s.Snippet != "second snippet" {
+			t.Errorf("source = %+v", s)
+		}
+	})
+
+	t.Run("ten distinct results keep eight", func(t *testing.T) {
+		var urls []string
+		for i := 1; i <= 10; i++ {
+			urls = append(urls, "https://x/"+strings.Repeat("n", i))
+		}
+		src := &fakeSource{results: map[string][]web.Result{"a": results(urls...)}}
+		if got := urlsOf(collectURLs(t, src, "a")); !slices.Equal(got, urls[:8]) {
+			t.Errorf("urls = %v", got)
+		}
+	})
 }
 
 func TestCollectSkipsFailingQuery(t *testing.T) {
