@@ -3,7 +3,8 @@ import {
   defaultChatOptions,
   effortFor,
   fromLastOptions,
-  parseChatOptions
+  parseChatOptions,
+  sameOptions
 } from '@app/features/chat/chatOptions'
 
 const valid = { thinking: false, effort: 'high', preset: 'creative', instructions: 'Be brief' }
@@ -11,6 +12,14 @@ const valid = { thinking: false, effort: 'high', preset: 'creative', instruction
 describe('parseChatOptions', () => {
   it('reads valid options and keeps only the four keys', () => {
     expect(parseChatOptions(JSON.stringify({ ...valid, extra: 1 }))).toEqual(valid)
+  })
+
+  it.each([true, false])('keeps search: %s', (search) => {
+    expect(parseChatOptions(JSON.stringify({ ...valid, search }))).toEqual({ ...valid, search })
+  })
+
+  it('rejects search: "yes"', () => {
+    expect(parseChatOptions(JSON.stringify({ ...valid, search: 'yes' }))).toBeNull()
   })
 
   it.each([
@@ -36,6 +45,25 @@ describe('fromLastOptions', () => {
       preset: 'creative',
       instructions: ''
     })
+  })
+})
+
+describe('fromLastOptions search', () => {
+  const last = { thinking: true, effort: 'low', preset: 'default' } as const
+
+  it('carries search: true', () => {
+    expect(fromLastOptions({ ...last, search: true }).search).toBe(true)
+  })
+
+  it.each([{ search: false }, {}])('leaves search out for %j', (extra) => {
+    expect(fromLastOptions({ ...last, ...extra })).not.toHaveProperty('search')
+  })
+})
+
+describe('sameOptions', () => {
+  it('treats a missing search and false as the same, and true as different', () => {
+    expect(sameOptions(valid as never, { ...valid, search: false } as never)).toBe(true)
+    expect(sameOptions(valid as never, { ...valid, search: true } as never)).toBe(false)
   })
 })
 
