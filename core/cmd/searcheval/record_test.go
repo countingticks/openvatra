@@ -281,3 +281,39 @@ func TestLiveSendsTheQuestionsHistory(t *testing.T) {
 		t.Errorf("request: %s", llm.last)
 	}
 }
+
+func TestQueriesLiveCountsSkips(t *testing.T) {
+	llm := newFakeLLM(t, "[]")
+	skip := question{ID: "chat", Category: "talk", Text: "hello", Search: false}
+	dir := writeFixture(t, fixture{questions: []question{recordQuestion("a"), skip}})
+	var out bytes.Buffer
+	if code := runWith(recordArgs(dir, llm, "--queries", "live"), &out, io.Discard, fakeGet{}.env(&fakeSearcher{})); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	for _, want := range []string{"skip", "searched 0/1 of the search questions, skipped 1/1 of the no-search ones"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestRecordOfASkippedQuestion(t *testing.T) {
+	llm := newFakeLLM(t, "[]")
+	dir := writeFixture(t, fixture{questions: []question{recordQuestion("a")}})
+	s := &fakeSearcher{}
+	var errOut bytes.Buffer
+	if code := runWith(append([]string{"--record"}, recordArgs(dir, llm)...), io.Discard, &errOut, fakeGet{}.env(s)); code != 0 {
+		t.Fatalf("code %d: %s", code, errOut.String())
+	}
+	fx, err := loadFixtures(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.questions[0].Queries; got == nil || len(got) != 0 {
+		t.Errorf("queries = %#v, want an empty list", got)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "serp", "a.json"))
+	if err != nil || strings.TrimSpace(string(b)) != "{}" || len(s.calls) != 0 {
+		t.Errorf("serp %q (%v), searches %v", b, err, s.calls)
+	}
+}

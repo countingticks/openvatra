@@ -68,6 +68,14 @@ func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, in budget.Inp
 	if err := w.ctx.Err(); err != nil {
 		return searched{}, err
 	}
+	if len(queries) == 0 { // the model judged that nothing is needed from the web
+		if _, err := e.c.Log.Append(w.ctx, stream, event.SearchCompleted{ChatID: st.ChatID, InputSeq: inputSeq,
+			Queries: []string{}, Sources: []event.SearchSource{}, Skipped: true}); err != nil {
+			return searched{}, err
+		}
+		e.log.Info("run search skipped", "run", st.ID, "chat", st.ChatID)
+		return searched{}, nil
+	}
 
 	e.c.Log.Publish(stream, event.SearchProgress{ChatID: st.ChatID, Stage: "searching"})
 	c := search.Collect(lease.Context(), e.c.Search, queries, text, win.SearchCap, func(pages int) {
@@ -193,17 +201,19 @@ func QueriesRequest(model string, now time.Time, history []QueryTurn, text strin
 	}
 }
 
-// QueriesFrom reads the model's answer as the queries; when it gives none, the text as the one query.
+// QueriesFrom reads the model's answer as the queries: an empty, non-nil slice when it judged that nothing needs
+// searching (an empty array); when it gives no usable query, the text as the one query.
 func QueriesFrom(answer, text string) []string {
-	if queries := parseQueries(answer); len(queries) > 0 {
+	if queries, ok := parseQueries(answer); ok && (queries != nil) {
 		return queries
 	}
 	return []string{firstRunes(strings.Join(strings.Fields(text), " "), queryRunes)}
 }
 
 // parseQueries reads the model's answer as a JSON array of strings, a ``` fence around it allowed: blank ones
-// dropped, each trimmed and cut to queryRunes, the first maxQueries kept. nil when it isn't one.
-func parseQueries(answer string) []string {
+// dropped, each trimmed and cut to queryRunes, the first maxQueries kept. ok is false when it isn't one. An empty
+// array gives an empty non-nil slice; an array of only blank strings gives nil.
+func parseQueries(answer string) (queries []string, ok bool) {
 	answer = strings.TrimSpace(answer)
 	if rest, ok := strings.CutPrefix(answer, "```"); ok {
 		if _, body, found := strings.Cut(rest, "\n"); found {
@@ -212,14 +222,16 @@ func parseQueries(answer string) []string {
 		answer = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "```"))
 	}
 	var raw []string
-	if json.Unmarshal([]byte(answer), &raw) != nil {
-		return nil
+	if json.Unmarshal([]byte(answer), &raw) != nil || raw == nil {
+		return nil, false
 	}
-	var out []string
+	if len(raw) == 0 {
+		return []string{}, true
+	}
 	for _, q := range raw {
-		if q = strings.TrimSpace(q); q != "" && len(out) < maxQueries {
-			out = append(out, firstRunes(q, queryRunes))
+		if q = strings.TrimSpace(q); q != "" && len(queries) < maxQueries {
+			queries = append(queries, firstRunes(q, queryRunes))
 		}
 	}
-	return out
+	return queries, true
 }

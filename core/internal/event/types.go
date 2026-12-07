@@ -359,6 +359,7 @@ type SearchCompleted struct {
 	InputSeq int64          `json:"inputSeq"`
 	Queries  []string       `json:"queries"`
 	Sources  []SearchSource `json:"sources"`
+	Skipped  bool           `json:"skipped,omitempty" doc:"the model judged the message needs nothing from the web; nothing was searched"`
 }
 
 func (SearchCompleted) EventType() Type { return Type{Name: "search.completed", V: 1, Class: Durable} }

@@ -359,6 +359,60 @@ func TestSearchStep(t *testing.T) {
 		}
 	})
 
+	t.Run("an answer of [] searches nothing and stores a skipped search.completed", func(t *testing.T) {
+		for _, reply := range []string{"[]", "```json\n[]\n```"} {
+			f := newFixture(t)
+			fs := f.useSearch(&fakeSearch{}, answer(reply), answer("ok"))
+			ref, fin := f.searchSend("hello")
+			done := f.searchesCompleted()
+			if fin.State != "done" || len(done) != 1 || !done[0].Skipped || len(done[0].Queries) != 0 ||
+				len(done[0].Sources) != 0 || len(fs.asked()) != 0 {
+				t.Fatalf("reply %q: finished %+v, search.completed %+v, searched %q", reply, fin, done, fs.asked())
+			}
+			answers := f.storedAnswers()
+			if len(answers) != 1 || answers[0].Stats.SearchTokens != 0 {
+				t.Fatalf("answers = %+v", answers)
+			}
+			for _, p := range answers[0].Parts {
+				if p.Kind == "search" {
+					t.Errorf("the answer has a search part: %+v", p)
+				}
+			}
+			if got := f.lastSent(1); got != "user:hello" {
+				t.Errorf("sent %q", got)
+			}
+			var stages []string
+			for _, e := range f.seenOf("search.progress", ref.RunID) {
+				stages = append(stages, decodeAs[event.SearchProgress](t, e).Stage)
+			}
+			if !slices.Equal(stages, []string{"queries"}) {
+				t.Errorf("progress = %v", stages)
+			}
+		}
+	})
+
+	t.Run("an answer of only blank queries falls back to the text", func(t *testing.T) {
+		f := newFixture(t)
+		fs := f.useSearch(&fakeSearch{results: map[string][]web.Result{"hello": hits("q", 1)}}, answer(`["", " "]`), answer("ok"))
+		f.searchSend("hello")
+		if got := fs.asked(); !slices.Equal(got, []string{"hello"}) {
+			t.Errorf("searched %q", got)
+		}
+	})
+
+	t.Run("the skip is logged without a query", func(t *testing.T) {
+		f := newFixture(t)
+		var buf lockedBuffer
+		f.logger = slog.New(slog.NewTextHandler(&buf, nil))
+		f.useSearch(&fakeSearch{}, answer("[]"), answer("ok"))
+		f.searchSend("secret hello")
+		waitUntil(t, func() bool { return strings.Contains(buf.String(), "run finished") })
+		logged := buf.String()
+		if !strings.Contains(logged, "run search skipped") || strings.Contains(logged, "secret") {
+			t.Errorf("log:\n%s", logged)
+		}
+	})
+
 	t.Run("the log names no query and no URL", func(t *testing.T) {
 		f := newFixture(t)
 		var buf lockedBuffer
