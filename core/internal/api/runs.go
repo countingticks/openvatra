@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/countingticks/openvatra/core/internal/chats"
@@ -125,6 +126,7 @@ type TranscriptItem struct {
 	Attachments []event.Attachment  `json:"attachments,omitempty" doc:"input: its files"`
 	Parts       []event.MessagePart `json:"parts,omitempty" doc:"answer"`
 	Stats       *event.MessageStats `json:"stats,omitempty" doc:"answer"`
+	Search      *event.WebSearch    `json:"search,omitempty" doc:"answer: the web search it was given"`
 	Partial     bool                `json:"partial,omitempty" doc:"the answer was cut off by a stop or a failure"`
 	Failed      bool                `json:"failed,omitempty"`
 
@@ -444,7 +446,8 @@ func transcript(msgs []store.MessageRow, runs []store.RunRow, seq int64) (Transc
 			if err := json.Unmarshal(m.Stats, &stats); err != nil {
 				return Transcript{}, fmt.Errorf("message %d stats: %w", m.Seq, err)
 			}
-			item.Kind, item.Parts, item.Stats, item.Partial, item.Failed = "answer", parts, &stats, m.Partial, m.Failed
+			item.Kind, item.Stats, item.Partial, item.Failed = "answer", &stats, m.Partial, m.Failed
+			item.Search, item.Parts = splitSearch(parts)
 		default:
 			continue
 		}
@@ -458,6 +461,16 @@ func transcript(msgs []store.MessageRow, runs []store.RunRow, seq int64) (Transc
 		}
 	}
 	return out, nil
+}
+
+// splitSearch takes an answer's first search part out of its parts: its outcome, and the other parts in order.
+func splitSearch(parts []event.MessagePart) (*event.WebSearch, []event.MessagePart) {
+	for i, p := range parts {
+		if p.Kind == "search" {
+			return p.Search, append(slices.Clip(parts[:i]), parts[i+1:]...)
+		}
+	}
+	return nil, parts
 }
 
 func textOf(parts []event.MessagePart) string {

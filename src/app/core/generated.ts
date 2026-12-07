@@ -715,6 +715,8 @@ export type TranscriptItem = {
   /** input: its quotes, each with an optional reply */
   quotes?: Quote[]
   runId: string
+  /** answer: the web search it was given */
+  search?: WebSearch | null
   seq: number
   /** answer */
   stats?: MessageStats | null

@@ -3330,6 +3330,17 @@
           "runId": {
             "type": "string"
           },
+          "search": {
+            "description": "answer: the web search it was given",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebSearch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "seq": {
             "type": "integer"
           },

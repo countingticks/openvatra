@@ -1139,6 +1139,47 @@ func TestExportLeavesOutCompactRows(t *testing.T) {
 	}
 }
 
+// searchedAnswer is seedAnswer with a search part first, as a searched answer is stored.
+func searchedAnswer(chatID, text string) event.MessageCompleted {
+	a := seedAnswer(chatID, text, false)
+	ws := &event.WebSearch{Queries: []string{"q"}, Sources: []event.SearchSource{{N: 1, Title: "T", URL: "https://t.example/", Snippet: "s"}}}
+	a.Parts = append([]event.MessagePart{{Kind: "search", Search: ws}}, a.Parts...)
+	return a
+}
+
+func TestExportLeavesOutAnAnswersSearchPart(t *testing.T) {
+	f := newFixture(t, installed)
+	plain := f.seedChat("Trip")
+	f.seedRun(plain, "m1", runDone, seedInput(plain, "one"), seedAnswer(plain, "a1", false))
+	searched := f.seedChat("Trip")
+	f.seedRun(searched, "m1", runDone, seedInput(searched, "one"), searchedAnswer(searched, "a1"))
+
+	want, err := f.svc.Export(bg, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.svc.Export(bg, searched); err != nil || got != want {
+		t.Errorf("export =\n%s\nwant\n%s (err %v)", got, want, err)
+	}
+}
+
+func TestBranchCopiesAnAnswersSearchPart(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "one"), searchedAnswer(src, "a1"))
+	srcMsgs, srcRuns := f.transcript(src)
+
+	msgs, runs := f.transcript(f.branch(src, seqs[1]))
+	if got, want := messageViews(msgs, runs), messageViews(srcMsgs, srcRuns); !slices.Equal(got, want) {
+		t.Errorf("messages =\n%v\nwant\n%v", got, want)
+	}
+	var parts []event.MessagePart
+	if err := json.Unmarshal(msgs[1].Parts, &parts); err != nil || len(parts) != 2 || parts[0].Kind != "search" ||
+		parts[0].Search == nil || parts[0].Search.Sources[0].URL != "https://t.example/" {
+		t.Errorf("branch answer parts = %+v (err %v)", parts, err)
+	}
+}
+
 func TestBranchFromAStoppedAnswer(t *testing.T) {
 	f := newFixture(t, installed)
 	src := f.seedChat("Trip")
