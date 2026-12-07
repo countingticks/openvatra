@@ -269,6 +269,105 @@ describe('Transcript', () => {
     expect(screen.queryByText(/Reading context/)).toBeNull()
   })
 
+  describe('search', () => {
+    const source = (n: number, title: string, url: string): object => ({
+      n,
+      title,
+      url,
+      snippet: '',
+      fetched: true
+    })
+    const searched = (search: object): Wire =>
+      transcript([input(1, 'Hi'), answer(2, { search: search as TranscriptItem['search'] })])
+
+    it('a finished answer lists its queries and sources as links', () => {
+      show(
+        searched({
+          queries: ['llama news', 'llama release'],
+          sources: [
+            source(1, 'Alpha', 'https://www.alpha.example/a'),
+            source(2, 'Beta', 'https://beta.example')
+          ]
+        })
+      )
+
+      expect(screen.getByText(/Searched:/)).toHaveTextContent('Searched: llama news · llama release')
+      const list = screen.getByRole('list', { name: 'Sources' })
+      const link = within(list).getByRole('link', { name: 'Source 1: Alpha (alpha.example)' })
+      expect(link).toHaveAttribute('href', 'https://www.alpha.example/a')
+      expect(within(list).getByRole('link', { name: 'Source 2: Beta (beta.example)' })).toBeInTheDocument()
+    })
+
+    it("shows the host without www, and the full URL as the chip's hint", async () => {
+      show(searched({ queries: ['q'], sources: [source(1, 'Alpha', 'https://www.alpha.example/a')] }))
+
+      const link = screen.getByRole('link', { name: /Source 1/ })
+      expect(link).toHaveTextContent('alpha.example')
+      expect(link).not.toHaveTextContent('www.')
+      expect(await showHint(link)).toHaveTextContent('https://www.alpha.example/a')
+    })
+
+    it('a failed search says so and shows no list', () => {
+      show(searched({ queries: [], sources: [], failed: 'Brave Search refused the key.' }))
+
+      expect(
+        screen.getByText('Search failed: Brave Search refused the key. Answered without it.')
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
+    })
+
+    it('no sources says no results and shows no list', () => {
+      show(searched({ queries: ['q'], sources: [] }))
+
+      expect(screen.getByText(/Searched:/)).toHaveTextContent('Searched: q — no results')
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
+    })
+
+    it('a javascript: source is not a link', () => {
+      show(searched({ queries: ['q'], sources: [source(1, 'Bad', 'javascript:alert(1)')] }))
+
+      expect(screen.queryByRole('link', { name: /Source 1/ })).toBeNull()
+      expect(screen.getByLabelText(/Source 1: Bad/)).toBeInTheDocument()
+    })
+
+    it('live: shows each stage, then the sources, then the text under them', () => {
+      const running = run({ state: 'running' })
+      const { push } = show(transcript([input(1, 'Hi')], [running], running))
+
+      push(frame('search.progress', { chatId: 'c1', stage: 'queries' }))
+      expect(screen.getByText('Writing searches…')).toBeInTheDocument()
+      push(frame('search.progress', { chatId: 'c1', stage: 'searching' }))
+      expect(screen.getByText('Searching…')).toBeInTheDocument()
+      push(frame('search.progress', { chatId: 'c1', stage: 'reading', pages: 3 }))
+      expect(screen.getByText('Reading 3 pages…')).toBeInTheDocument()
+
+      push(
+        frame('search.completed', {
+          chatId: 'c1',
+          inputSeq: 1,
+          queries: ['q'],
+          sources: [source(1, 'Alpha', 'https://alpha.example')]
+        })
+      )
+      expect(screen.queryByText('Reading 3 pages…')).toBeNull()
+      expect(screen.getByRole('link', { name: 'Source 1: Alpha (alpha.example)' })).toBeInTheDocument()
+
+      push(frame('message.delta', { text: 'Hello', n: 1 }))
+      expect(screen.getByText('Hello')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /Source 1/ })).toBeInTheDocument()
+    })
+
+    it('live: the model loading line wins over the search line', () => {
+      const running = run({ state: 'running' })
+      const { push } = show(transcript([input(1, 'Hi')], [running], running), { modelLoading: true })
+
+      push(frame('search.progress', { chatId: 'c1', stage: 'searching' }))
+
+      expect(screen.getByText('Loading tiny…')).toBeInTheDocument()
+      expect(screen.queryByText('Searching…')).toBeNull()
+    })
+  })
+
   it('copies only the text of an answer', async () => {
     show(
       transcript([

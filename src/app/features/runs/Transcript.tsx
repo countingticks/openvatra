@@ -17,6 +17,7 @@ import { MessageTime } from './MessageTime'
 import { QuoteBlock } from './QuoteBlock'
 import { RewindButton } from './RewindButton'
 import { firstInputs, messagesAfter, type RunView, type TranscriptEntry } from './runView'
+import { SearchSources } from './SearchSources'
 import { SummaryLine } from './SummaryLine'
 import { batchStart } from './transcriptWindow'
 
@@ -179,6 +180,7 @@ export function Transcript({
             reasoning={joined(entry, 'reasoning')}
             thinkingLabel={thoughtLabel(entry.stats?.reasoningMs)}
             quotable
+            header={entry.search && <SearchSources search={entry.search} />}
           >
             {entry.partial && !entry.failed && (
               <p className="mt-2 font-sans text-sm text-muted-foreground">Stopped</p>

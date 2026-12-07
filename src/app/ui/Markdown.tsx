@@ -16,10 +16,8 @@ import 'katex/dist/katex.min.css'
 import { CopyButton } from '@app/ui/CopyButton'
 import { Expandable } from '@app/ui/Expandable'
 import { normalizeMath } from '@app/ui/normalizeMath'
+import { isWebUrl } from '@app/ui/webUrl'
 import { endsInOpenFence, splitLive } from '@app/ui/splitLive'
-
-// Only http(s) leaves the app (main enforces the same); anything else is shown as plain text.
-const isWebUrl = (url: string | undefined): url is string => !!url && /^https?:\/\//i.test(url)
 
 /** Language name from the `language-xyz` class that react-markdown puts on a fenced block's <code>. */
 function languageOf(children: ReactNode): string {

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageStats } from '@app/core/generated'
-import { answerCopyText, speedText, statsLine, thoughtLabel } from '@app/features/runs/answerText'
+import {
+  answerCopyText,
+  searchProgressLine,
+  siteOf,
+  speedText,
+  statsLine,
+  thoughtLabel
+} from '@app/features/runs/answerText'
 
 const stats: MessageStats = {
   promptTokens: 412,
@@ -40,5 +47,22 @@ describe('answerText', () => {
         { kind: 'text', text: 'Hi' }
       ])
     ).toBe('Hi')
+  })
+
+  it.each([
+    [{ stage: 'queries', pages: 0 }, 'Writing searches…'],
+    [{ stage: 'searching', pages: 0 }, 'Searching…'],
+    [{ stage: 'reading', pages: 3 }, 'Reading 3 pages…'],
+    [{ stage: 'reading', pages: 1 }, 'Reading 1 page…']
+  ] as const)('says %j as "%s"', (search, line) => {
+    expect(searchProgressLine(search)).toBe(line)
+  })
+
+  it.each([
+    ['https://www.a.org/x', 'a.org'],
+    ['http://b.com:8080/', 'b.com'],
+    ['not a url', 'not a url']
+  ])('names the site of %s as %s', (url, site) => {
+    expect(siteOf(url)).toBe(site)
   })
 })
