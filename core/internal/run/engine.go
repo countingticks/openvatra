@@ -1010,7 +1010,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	// The search runs once per input answered, before the plan; its block stays on in through a compaction.
 	var found searched
 	if input, ok := answering(st, in); ok && w.options.Search && e.c.Search != nil {
-		if found, err = e.webSearch(w, lease, st, input.Seq, textOf(input.Parts), win); err != nil {
+		if found, err = e.webSearch(w, lease, st, in, input.Seq, textOf(input.Parts), win); err != nil {
 			return st, stepOutcome{end: true, err: w.ctxErr(err)}
 		}
 		in.Search = found.block

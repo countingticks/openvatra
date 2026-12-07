@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -17,9 +18,14 @@ import (
 type Searcher = search.Source
 
 const (
-	queriesPrompt = "Write 1 to 3 short web search queries that would find what is needed to answer the user's " +
-		"message below. Use the language of the message. Reply with a JSON array of strings and nothing else."
+	queriesPromptFormat = "Today is %s. Write 0 to 3 short web search queries that would find what is needed to answer " +
+		"the user's last message; use the conversation to resolve what it refers to. Use the language of the message, " +
+		"and today's date for anything recent. If the message needs nothing from the web (a greeting, rewriting or " +
+		"translating text it gives, a question about this conversation), reply []. Reply with a JSON array of " +
+		"strings and nothing else."
 	queriesMaxOut     = 100
+	queriesTurns      = 4    // of the conversation the queries call sees
+	queriesTurnRunes  = 300  // of each of those turns
 	queriesInputRunes = 2000 // of the input's text: enough to say what it asks
 	maxQueries        = 3
 	queryRunes        = 200
@@ -39,7 +45,7 @@ type searched struct {
 // results are merged and the first pages read. Its outcome is appended as search.completed or search.failed; a
 // failure lets the answer go ahead without results. Page text is kept only in the returned block (decision 7). An
 // error ends the run: a stop, or an append that failed.
-func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, inputSeq int64, text string, win budget.Window) (searched, error) {
+func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, in budget.Input, inputSeq int64, text string, win budget.Window) (searched, error) {
 	stream := "run:" + st.ID
 	fail := func(queries []string, reason string) (searched, error) {
 		if _, err := e.c.Log.Append(w.ctx, stream, event.SearchFailed{ChatID: st.ChatID, InputSeq: inputSeq,
@@ -58,7 +64,7 @@ func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, inputSeq int6
 	}
 
 	e.c.Log.Publish(stream, event.SearchProgress{ChatID: st.ChatID, Stage: "queries"})
-	queries := e.searchQueries(lease, st, text)
+	queries := e.searchQueries(lease, st, historyOf(in), text)
 	if err := w.ctx.Err(); err != nil {
 		return searched{}, err
 	}
@@ -103,10 +109,10 @@ func answering(st State, in budget.Input) (budget.Message, bool) {
 
 // searchQueries asks the model for the queries. Nothing streams. Any failure, or an answer that isn't a JSON array
 // with a usable query, falls back to the input's text as the one query.
-func (e *Engine) searchQueries(lease sched.Lease, st State, text string) []string {
+func (e *Engine) searchQueries(lease sched.Lease, st State, history []QueryTurn, text string) []string {
 	ctx, cancel := context.WithTimeout(lease.Context(), queriesTimeout)
 	defer cancel()
-	res, err := e.c.Chat.Complete(ctx, QueriesRequest(st.Model, text), func(provider.Delta) {})
+	res, err := e.c.Chat.Complete(ctx, QueriesRequest(st.Model, e.now(), history, text), func(provider.Delta) {})
 	if err == nil {
 		err = ctx.Err() // a cancelled or timed-out call returns what it had without an error
 	}
@@ -117,13 +123,70 @@ func (e *Engine) searchQueries(lease sched.Lease, st State, text string) []strin
 	return QueriesFrom(answer, text)
 }
 
-// QueriesRequest is the call that asks the model for the search queries of text.
-func QueriesRequest(model, text string) provider.Request {
+// QueryTurn is one earlier turn of the conversation as the queries call reads it. Role is "user", "assistant" or
+// "summary".
+type QueryTurn struct{ Role, Text string }
+
+// historyOf is the turns before the input, oldest first: the summary, then the messages that were sent as text.
+func historyOf(in budget.Input) []QueryTurn {
+	var turns []QueryTurn
+	if in.Summary != nil && strings.TrimSpace(in.Summary.Text) != "" {
+		turns = append(turns, QueryTurn{Role: "summary", Text: in.Summary.Text})
+	}
+	for i := 0; i+1 < len(in.Messages); i++ {
+		m := in.Messages[i]
+		if m.Retracted || m.Failed || m.Role == "tool" {
+			continue
+		}
+		var text string
+		if m.Role == "user" {
+			var words []string
+			for _, q := range event.QuotesOf(m.Parts) {
+				words = append(words, q.Text)
+				if strings.TrimSpace(q.Reply) != "" {
+					words = append(words, q.Reply)
+				}
+			}
+			if t := textOf(m.Parts); t != "" {
+				words = append(words, t)
+			}
+			text = strings.Join(words, " ")
+		} else {
+			text = textOf(m.Parts)
+		}
+		if strings.TrimSpace(text) != "" {
+			turns = append(turns, QueryTurn{Role: m.Role, Text: text})
+		}
+	}
+	return turns
+}
+
+// QueriesRequest is the call that asks the model for the search queries of text, given the last turns before it.
+func QueriesRequest(model string, now time.Time, history []QueryTurn, text string) provider.Request {
+	if len(history) > queriesTurns {
+		history = history[len(history)-queriesTurns:]
+	}
+	var user strings.Builder
+	if len(history) > 0 {
+		user.WriteString("Conversation so far:\n")
+		for _, t := range history {
+			label := "User: "
+			switch t.Role {
+			case "assistant":
+				label = "Assistant: "
+			case "summary":
+				label = "Summary: "
+			}
+			user.WriteString(label + firstRunes(strings.Join(strings.Fields(t.Text), " "), queriesTurnRunes) + "\n")
+		}
+		user.WriteString("\n")
+	}
+	user.WriteString("Last message:\n" + firstRunes(text, queriesInputRunes))
 	return provider.Request{
 		Model: model,
 		Messages: []provider.Message{
-			provider.TextMessage("system", queriesPrompt),
-			provider.TextMessage("user", firstRunes(text, queriesInputRunes)),
+			provider.TextMessage("system", fmt.Sprintf(queriesPromptFormat, now.Format("Monday, 2 January 2006"))),
+			provider.TextMessage("user", user.String()),
 		},
 		MaxOut:     queriesMaxOut,
 		NoThinking: true,
