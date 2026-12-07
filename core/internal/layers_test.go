@@ -35,6 +35,7 @@ var layers = map[string]pkg{
 	"event":    {layer: foundation},
 	"host":     {layer: foundation},
 	"logs":     {layer: foundation},
+	"passages": {layer: foundation},
 	"seam":     {layer: foundation},
 	"store":    {layer: foundation},
 	"trash":    {layer: foundation},
