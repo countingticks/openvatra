@@ -1,11 +1,16 @@
 // The words under and above an answer: its stats line, its thinking label, and what Copy takes.
-import type { MessagePart, MessageStats, SearchProgress } from '@app/core/generated'
+import type { MessagePart, MessageStats, SearchProgress, WebSearch } from '@app/core/generated'
 
 /** What the live answer says while it searches. */
 export function searchProgressLine(search: { stage: SearchProgress['stage']; pages: number }): string {
   if (search.stage === 'queries') return 'Writing searches…'
   if (search.stage === 'searching') return 'Searching…'
   return `Reading ${search.pages} ${search.pages === 1 ? 'page' : 'pages'}…`
+}
+
+/** The addresses an answer that searched may link to: the pages its search found (none when it failed). */
+export function sourceUrls(search: WebSearch): string[] {
+  return search.sources.map((source) => source.url)
 }
 
 /** A source's site: its host without a leading "www."; a string that is not a URL comes back as given. */

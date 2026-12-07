@@ -3,9 +3,8 @@ import type { RunSnapshot } from '@app/core/generated'
 import { useAppSelector } from '@app/store/hooks'
 import { AnswerBlock } from './AnswerBlock'
 import { PromptProgress } from './PromptProgress'
-import { SearchLine } from './SearchLine'
 import { SourceList } from './SourceList'
-import { searchProgressLine, thoughtLabel } from './answerText'
+import { searchProgressLine, thoughtLabel, sourceUrls } from './answerText'
 import { selectSched } from './liveSlice'
 import { waitingLine } from './runView'
 import { useLiveAnswer } from './useLiveAnswer'
@@ -40,23 +39,17 @@ export function LiveEntry({
       ) : live?.progress ? (
         <PromptProgress progress={live.progress} />
       ) : null
-    if (live?.searched === undefined) return status
-    return (
-      <>
-        <SearchLine search={live.searched} />
-        {status}
-      </>
-    )
+    return status
   }
   return (
     <AnswerBlock
-      header={live.searched && <SearchLine search={live.searched} />}
+      links={live.searched ? sourceUrls(live.searched) : undefined}
       text={live.text}
       live
       reasoning={live.reasoning}
       thinkingLabel={live.text === '' ? 'Thinking…' : thoughtLabel(Math.max(1, thoughtMs ?? 0))}
     >
-      {live.searched && live.text !== '' && <SourceList sources={live.searched.sources} />}
+      {live.searched && live.text !== '' && <SourceList search={live.searched} />}
     </AnswerBlock>
   )
 }

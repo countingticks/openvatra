@@ -9,7 +9,7 @@ export function AnswerBlock({
   thinkingLabel,
   quotable = false,
   live = false,
-  header,
+  links,
   children
 }: {
   text: string
@@ -19,21 +19,20 @@ export function AnswerBlock({
   quotable?: boolean
   /** The text is still growing: render it in memoized chunks. Never set together with `quotable`. */
   live?: boolean
-  /** What sits above the thinking: the answer's search and sources. */
-  header?: ReactNode
+  /** The answer searched: only these addresses are links in its text, so a made-up one can't be clicked. */
+  links?: readonly string[]
   children?: ReactNode
 }): React.JSX.Element {
   return (
     <div className="group font-serif text-[17px] leading-[1.65]">
-      {header}
       {reasoning !== '' && <ThinkingDisclosure label={thinkingLabel} reasoning={reasoning} />}
       {text !== '' &&
         (quotable ? (
           <div data-quote data-find>
-            <Markdown text={text} />
+            <Markdown text={text} links={links} />
           </div>
         ) : (
-          <Markdown text={text} live={live} />
+          <Markdown text={text} live={live} links={links} />
         ))}
       {children}
     </div>

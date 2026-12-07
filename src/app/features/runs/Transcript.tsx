@@ -8,7 +8,7 @@ import { AnswerActions } from './AnswerActions'
 import { AnswerBlock } from './AnswerBlock'
 import { AttachmentPreview } from './AttachmentPreview'
 import { FileChip } from './FileChip'
-import { thoughtLabel } from './answerText'
+import { thoughtLabel, sourceUrls } from './answerText'
 import { InputEditor } from './InputEditor'
 import { LiveEntry } from './LiveEntry'
 import { CopyButton } from '@app/ui/CopyButton'
@@ -17,7 +17,6 @@ import { MessageTime } from './MessageTime'
 import { QuoteBlock } from './QuoteBlock'
 import { RewindButton } from './RewindButton'
 import { firstInputs, messagesAfter, type RunView, type TranscriptEntry } from './runView'
-import { SearchLine } from './SearchLine'
 import { SourceList } from './SourceList'
 import { SummaryLine } from './SummaryLine'
 import { batchStart } from './transcriptWindow'
@@ -181,9 +180,9 @@ export function Transcript({
             reasoning={joined(entry, 'reasoning')}
             thinkingLabel={thoughtLabel(entry.stats?.reasoningMs)}
             quotable
-            header={entry.search && <SearchLine search={entry.search} />}
+            links={entry.search ? sourceUrls(entry.search) : undefined}
           >
-            {entry.search && <SourceList sources={entry.search.sources} />}
+            {entry.search && <SourceList search={entry.search} />}
             {entry.partial && !entry.failed && (
               <p className="mt-2 font-sans text-sm text-muted-foreground">Stopped</p>
             )}

@@ -487,7 +487,6 @@ test('a search set up in Settings reaches the provider with its key, the page te
   expect(request).toContain(`[1] Alpha page — ${searchOrigin}/alpha`)
   expect(request).toContain('alpha page body')
 
-  await expect(conversation.getByText(/Searched:/)).toBeVisible()
   const sources = conversation.getByRole('list', { name: 'Sources' })
   await expect(sources.getByRole('link', { name: 'Alpha page' })).toHaveAttribute(
     'href',

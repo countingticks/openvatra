@@ -280,7 +280,7 @@ describe('Transcript', () => {
     const searched = (search: object): Wire =>
       transcript([input(1, 'Hi'), answer(2, { search: search as TranscriptItem['search'] })])
 
-    it('a finished answer says what it searched above the text and lists its sources under it', () => {
+    it('a finished answer lists its sources under the text, and not what it searched for', () => {
       show(
         searched({
           queries: ['llama news', 'llama release'],
@@ -291,8 +291,8 @@ describe('Transcript', () => {
         })
       )
 
-      const line = screen.getByText(/Searched:/)
-      expect(line).toHaveTextContent('Searched: llama news · llama release')
+      expect(screen.queryByText(/Searched/)).toBeNull()
+      expect(screen.queryByText(/llama news/)).toBeNull()
       expect(screen.getByText('Sources:')).toBeInTheDocument()
       const list = screen.getByRole('list', { name: 'Sources' })
       const items = within(list).getAllByRole('listitem')
@@ -303,7 +303,6 @@ describe('Transcript', () => {
       )
       expect(within(list).getByRole('link', { name: 'Beta' })).toHaveAttribute('href', 'https://beta.example')
       const text = screen.getByText('An answer')
-      expect(line.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(text.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 
@@ -316,20 +315,41 @@ describe('Transcript', () => {
       )
     })
 
-    it('a failed search says so and shows no list', () => {
+    it('a failed search says so under the answer and shows no list', () => {
       show(searched({ queries: [], sources: [], failed: 'Brave Search refused the key.' }))
 
+      const note = screen.getByText('Search failed: Brave Search refused the key. Answered without it.')
       expect(
-        screen.getByText('Search failed: Brave Search refused the key. Answered without it.')
-      ).toBeInTheDocument()
+        screen.getByText('An answer').compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
       expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
     })
 
-    it('no sources says no results and shows no list', () => {
+    it('no sources shows no list', () => {
       show(searched({ queries: ['q'], sources: [] }))
 
-      expect(screen.getByText(/Searched:/)).toHaveTextContent('Searched: q — no results')
+      expect(screen.queryByText('Sources:')).toBeNull()
       expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
+    })
+
+    it('links in the text only the pages the search found', () => {
+      show(
+        transcript([
+          input(1, 'Hi'),
+          answer(2, {
+            parts: [
+              { kind: 'text', text: 'See [real](https://alpha.example/a) and [fake](https://fake.example).' }
+            ],
+            search: {
+              queries: ['q'],
+              sources: [source(1, 'Alpha', 'https://alpha.example/a')]
+            } as TranscriptItem['search']
+          })
+        ])
+      )
+
+      expect(screen.getByRole('link', { name: 'real' })).toHaveAttribute('href', 'https://alpha.example/a')
+      expect(screen.queryByRole('link', { name: 'fake' })).toBeNull()
     })
 
     it('a javascript: source is not a link', () => {
@@ -339,7 +359,7 @@ describe('Transcript', () => {
       expect(within(screen.getByRole('list', { name: 'Sources' })).getByText('Bad')).toBeInTheDocument()
     })
 
-    it('live: shows each stage, then the Searched line, then the text with the sources under it', () => {
+    it('live: shows each stage, then the text with the sources under it', () => {
       const running = run({ state: 'running' })
       const { push } = show(transcript([input(1, 'Hi')], [running], running))
 
@@ -359,7 +379,7 @@ describe('Transcript', () => {
         })
       )
       expect(screen.queryByText('Reading 3 pages…')).toBeNull()
-      expect(screen.getByText(/Searched:/)).toHaveTextContent('Searched: q')
+      expect(screen.queryByText(/Searched/)).toBeNull()
       expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
 
       push(frame('message.delta', { text: 'Hello', n: 1 }))
