@@ -279,11 +279,18 @@ const injectedRtkApi = api
         providesTags: ['search']
       }),
       deleteSearchKey: build.mutation<DeleteSearchKeyApiResponse, DeleteSearchKeyApiArg>({
-        query: () => ({ url: `/api/search/key`, method: 'DELETE' }),
+        query: (queryArg) => ({
+          url: `/api/search/keys/${encodeURIComponent(String(queryArg.provider))}`,
+          method: 'DELETE'
+        }),
         invalidatesTags: ['search']
       }),
       setSearchKey: build.mutation<SetSearchKeyApiResponse, SetSearchKeyApiArg>({
-        query: (queryArg) => ({ url: `/api/search/key`, method: 'PUT', body: queryArg.searchKeyBody }),
+        query: (queryArg) => ({
+          url: `/api/search/keys/${encodeURIComponent(String(queryArg.provider))}`,
+          method: 'PUT',
+          body: queryArg.body
+        }),
         invalidatesTags: ['search']
       }),
       testSearch: build.mutation<TestSearchApiResponse, TestSearchApiArg>({
@@ -514,10 +521,16 @@ export type StopRunApiArg = {
 export type GetSearchApiResponse = /** status 200 OK */ SearchStatus
 export type GetSearchApiArg = void
 export type DeleteSearchKeyApiResponse = unknown
-export type DeleteSearchKeyApiArg = void
+export type DeleteSearchKeyApiArg = {
+  provider: 'brave' | 'google' | 'tavily'
+}
 export type SetSearchKeyApiResponse = unknown
 export type SetSearchKeyApiArg = {
-  searchKeyBody: SearchKeyBody
+  provider: 'brave' | 'google' | 'tavily'
+  body: {
+    /** the provider's API key; 1 to 200 printable characters once trimmed */
+    key: string
+  }
 }
 export type TestSearchApiResponse = /** status 200 OK */ SearchTestResult
 export type TestSearchApiArg = void
@@ -795,7 +808,7 @@ export type LlamaCppSettings = {
   }
 }
 export type SearchSettings = {
-  provider: 'none' | 'brave' | 'searxng'
+  provider: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
   /** your SearXNG's address, e.g. http://localhost:8888; null = none */
   searxngUrl: string | null
 }
@@ -1384,14 +1397,12 @@ export type StartRun = {
   text?: string
 }
 export type SearchStatus = {
-  /** a Brave key is saved; the key itself is never returned */
+  /** a key is saved for the current provider; the key itself is never returned */
   keySet: boolean
-  provider: 'none' | 'brave' | 'searxng'
+  provider: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
+  /** a search can run: a provider is chosen and has the key it needs */
+  ready: boolean
   searxngUrl: string | null
-}
-export type SearchKeyBody = {
-  /** the Brave Search API key; 1 to 200 printable characters once trimmed */
-  key: string
 }
 export type SearchTestResult = {
   /** one sentence for the user */

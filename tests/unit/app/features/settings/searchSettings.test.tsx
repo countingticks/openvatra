@@ -26,7 +26,7 @@ describe('updateSearchSettings', () => {
   it('PUTs the last rev with the cached value merged with the change', async () => {
     const { coreHttp } = renderWithStore(<Probe />, {}, { coreState: ready })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Save none' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save duckduckgo' }))
 
     await waitFor(() =>
       expect(coreWrites(coreHttp)).toEqual([
@@ -42,7 +42,7 @@ describe('updateSearchSettings', () => {
   it('asks GET /api/search again after the write', async () => {
     const { coreHttp } = renderWithStore(<Probe />, {}, { coreState: ready })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Save none' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save duckduckgo' }))
 
     expect(await screen.findByRole('button', { name: 'Save brave' })).toBeInTheDocument()
     expect(searchReads(coreHttp)).toBe(2)

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Globe } from 'lucide-react'
-import { useGetSearchQuery } from '@app/core/generated'
+import { useGetSearchQuery, type SearchStatus } from '@app/core/generated'
 import { usePlatform } from '@app/platform/usePlatform'
 import { Button } from '@app/ui/button'
 import { Hint } from '@app/ui/Hint'
@@ -11,17 +11,26 @@ import { useChatOptions } from './useChatOptions'
 /** Set once the note on what web search sends out was closed. */
 export const searchNoteSeenKey = 'search.noteSeen'
 
+/** Where the note says a search goes, for each provider. */
+const sentToNames: Record<SearchStatus['provider'], string> = {
+  none: '',
+  duckduckgo: 'DuckDuckGo',
+  brave: 'Brave',
+  google: 'Google through Serper',
+  tavily: 'Tavily',
+  searxng: 'your SearXNG'
+}
+
 /** The globe after the paperclip: turns web search on or off for the chat (decision 44). */
 export function SearchToggle({ chatId }: { chatId: string | undefined }): React.JSX.Element {
   const { data: search } = useGetSearchQuery()
   const { options, set } = useChatOptions(chatId)
-  const available =
-    search !== undefined && (search.provider === 'searxng' || (search.provider === 'brave' && search.keySet))
+  const available = search?.ready === true
   const on = options.search === true && available
   const { storage } = usePlatform()
   const [noteOpen, setNoteOpen] = useState(false)
   const ok = useRef<HTMLButtonElement>(null)
-  const sentTo = search?.provider === 'brave' ? 'Brave' : 'your SearXNG'
+  const sentTo = search ? sentToNames[search.provider] : ''
 
   function closeNote(): void {
     storage.set(searchNoteSeenKey, '1')

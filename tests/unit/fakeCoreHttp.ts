@@ -48,7 +48,7 @@ export interface FakeCoreHttp {
   /** Every request seen. */
   requests: CoreRequest[]
   openStreams(): number
-  /** Whether a Brave key is saved: what GET /api/search answers, set by PUT and DELETE /api/search/key. */
+  /** Whether the current provider's key is saved: what GET /api/search answers, set by PUT and DELETE /api/search/keys/{provider}. */
   searchKeySet: boolean
   /** The hello each new stream starts with; default { log: 'log-1', head: 0, reset: false }. */
   hello: { log: string; head: number; reset: boolean }
@@ -168,7 +168,7 @@ export function createFakeCoreHttp(): FakeCoreHttp {
   const config = new Map<string, ConfigEntry>([
     ['engine.llamaserver', { rev: 1, value: { ...defaultEngineSettings } }],
     ['provider.llamacpp', { rev: 1, value: { ...defaultLlamacppSettings } }],
-    ['search', { rev: 1, value: { provider: 'none', searxngUrl: null } }]
+    ['search', { rev: 1, value: { provider: 'duckduckgo', searxngUrl: null } }]
   ])
   const handlers = new Map<string, Handler>()
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>()
@@ -240,13 +240,20 @@ export function createFakeCoreHttp(): FakeCoreHttp {
       }
       if (call.method === 'GET' && path === '/api/search') {
         const { provider, searxngUrl } = config.get('search')?.value as SearchSettings
-        return reply(200, { provider, searxngUrl, keySet: fake.searchKeySet })
+        const needsKey = provider === 'brave' || provider === 'google' || provider === 'tavily'
+        const keySet = needsKey && fake.searchKeySet
+        return reply(200, {
+          provider,
+          searxngUrl,
+          keySet,
+          ready: provider !== 'none' && (keySet || !needsKey)
+        })
       }
-      if (call.method === 'PUT' && path === '/api/search/key') {
+      if (call.method === 'PUT' && path.startsWith('/api/search/keys/')) {
         fake.searchKeySet = true
         return reply(204, undefined)
       }
-      if (call.method === 'DELETE' && path === '/api/search/key') {
+      if (call.method === 'DELETE' && path.startsWith('/api/search/keys/')) {
         fake.searchKeySet = false
         return reply(204, undefined)
       }

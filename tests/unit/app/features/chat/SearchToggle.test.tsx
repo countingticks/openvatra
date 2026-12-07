@@ -9,7 +9,7 @@ import { hintShown, showHint } from '../../../showHint'
 const base: ChatOptions = { thinking: false, effort: 'high', preset: 'creative', instructions: 'Be brief' }
 
 interface Setup {
-  provider?: 'none' | 'brave' | 'searxng'
+  provider?: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
   keySet?: boolean
   chatId?: string | undefined
   options?: ChatOptions
@@ -68,6 +68,16 @@ describe('SearchToggle', () => {
 
     show({ provider: 'brave', keySet: true })
     await waitFor(async () => expect(await globe()).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('is available with DuckDuckGo, which needs no key', async () => {
+    show({ provider: 'duckduckgo' })
+    await waitFor(async () => expect(await globe()).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('is unavailable for Tavily without a key', async () => {
+    show({ provider: 'tavily', keySet: false })
+    expect(await globe()).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('is available with SearXNG', async () => {
