@@ -8,6 +8,7 @@ type Window struct {
 	Trigger    int // Room - min(Context*15/100, 8192)
 	Target     int // Room / 2
 	ToolCap    int // Context / 10
+	SearchCap  int // Context / 5: the most the web results block may cost
 }
 
 // maxBuffer caps the safety margin below Room, so a huge context doesn't waste a fifth of itself.
@@ -24,5 +25,6 @@ func NewWindow(contextSize int) Window {
 		Trigger:    room - min(contextSize*15/100, maxBuffer),
 		Target:     room / 2,
 		ToolCap:    contextSize / 10,
+		SearchCap:  contextSize / 5,
 	}
 }

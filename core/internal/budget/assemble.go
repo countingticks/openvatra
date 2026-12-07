@@ -54,9 +54,10 @@ type Input struct {
 	Summary         *Summary  // latest compaction, if any
 	Messages        []Message // from the summary's first kept message on; a last "user" message is the input being answered
 	Known           Known
-	PruneTo         int64 // tool messages with Seq <= PruneTo are sent as stubs
-	Force           bool  // plan as if over Trigger: the retry after the provider said the prompt is too long
-	Vision          bool  // the model sees images: the last imageTurns user messages send theirs as parts
+	PruneTo         int64  // tool messages with Seq <= PruneTo are sent as stubs
+	Force           bool   // plan as if over Trigger: the retry after the provider said the prompt is too long
+	Vision          bool   // the model sees images: the last imageTurns user messages send theirs as parts
+	Search          string // the web results block, appended to the last message when it is the user's input; "" = none
 }
 
 // Verdict is what the caller does next.
@@ -75,7 +76,7 @@ type Parts struct {
 	System        int // the fixed prompt: FixedTokens (or its estimate) plus perMessageTokens
 	Messages      int // Tokens - System - Search - Files, never below 0; the summary counts here
 	MessageCount  int // messages sent; the summary is not a message
-	Search, Files int // Search is 0 until Step 8; Files: the attachments' blocks in the messages sent
+	Search, Files int // Search: the web results block; Files: the attachments' blocks in the messages sent
 }
 
 // Plan is the outcome of Assemble.
@@ -246,11 +247,20 @@ func Assemble(in Input, w Window) Plan {
 	sent := make([]sentMsg, 0, len(in.Messages))
 	index := map[int64]int{} // seq → position in sent
 	costOf := map[int]int{}  // position in in.Messages → cost, 0 when not sent
-	filesCost := 0
+	filesCost, searchCost := 0, 0
 	for i, m := range in.Messages {
 		text, ok := sentText(m, window[i])
 		if !ok {
 			continue
+		}
+		// The block goes last, after the input's text, so the prompt's prefix stays the same as the last turn's.
+		if in.Search != "" && i == len(in.Messages)-1 && m.Role == "user" {
+			if text == "" {
+				text = in.Search
+			} else {
+				text += "\n\n" + in.Search
+			}
+			searchCost = EstimateTokens(in.Search)
 		}
 		var images []Image
 		if window[i] {
@@ -288,7 +298,7 @@ func Assemble(in Input, w Window) Plan {
 		}
 	}
 
-	plan := Plan{Tokens: tokens, Parts: Parts{System: fixedCost, MessageCount: len(sent), Files: filesCost}}
+	plan := Plan{Tokens: tokens, Parts: Parts{System: fixedCost, MessageCount: len(sent), Search: searchCost, Files: filesCost}}
 	plan.Parts.Messages = max(0, tokens-plan.Parts.System-plan.Parts.Search-plan.Parts.Files)
 	if fixedCost > w.Room/2 {
 		plan.Verdict, plan.Err = Refuse, ErrContextTooSmall

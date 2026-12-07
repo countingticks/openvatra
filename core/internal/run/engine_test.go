@@ -1018,6 +1018,35 @@ func TestContextUse(t *testing.T) {
 		}
 	})
 
+	t.Run("an answer's web results are not counted in the next prompt's known size", func(t *testing.T) {
+		f := newFixture(t)
+		chatID, runID, req := store.NewID(), store.NewID(), store.NewID()
+		stats := event.MessageStats{PromptTokens: 5000, SearchTokens: 1200, Exact: true}
+		for _, e := range []struct {
+			stream string
+			ps     []event.Payload
+		}{
+			{"chat:" + chatID, []event.Payload{event.ChatCreated{Model: "m1", Profile: "chat"}}},
+			{"run:" + runID, []event.Payload{
+				event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: req},
+				event.InputReceived{ChatID: chatID, Text: "hi", RequestID: req},
+				event.RunStarted{ChatID: chatID},
+				event.MessageCompleted{ChatID: chatID, Parts: []event.MessagePart{{Kind: "text", Text: "Hello there"}}, Model: "m1", Stats: stats},
+				event.RunFinished{ChatID: chatID, State: "done"}}},
+		} {
+			if _, err := f.store.Log().Append(bg, e.stream, e.ps...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		use, err := f.eng.ContextUse(bg, chatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := 3800 + budget.EstimateTokens("Hello there") + perMessageTokens; use.Used != want {
+			t.Fatalf("used %d, want %d", use.Used, want)
+		}
+	})
+
 	t.Run("a model no longer installed gives size 0", func(t *testing.T) {
 		f := newFixture(t, answer("a"))
 		ref, _ := f.say("", "hi")

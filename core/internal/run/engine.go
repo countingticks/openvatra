@@ -1574,13 +1574,14 @@ func (e *Engine) summary(ctx context.Context, row store.MessageRow) (budget.Summ
 	return budget.Summary{Text: p.Summary, FirstKeptSeq: p.FirstKeptSeq, Seq: row.Seq}, nil
 }
 
-// known is the exact prompt size an answer reports, if it does.
+// known is the exact prompt size an answer reports, if it does, less its web results block, which the next prompt
+// doesn't send.
 func known(m store.MessageRow) (budget.Known, bool) {
 	var s event.MessageStats
 	if len(m.Stats) == 0 || json.Unmarshal(m.Stats, &s) != nil || !s.Exact {
 		return budget.Known{}, false
 	}
-	return budget.Known{PromptTokens: s.PromptTokens, Seq: m.Seq}, true
+	return budget.Known{PromptTokens: max(s.PromptTokens-s.SearchTokens, 0), Seq: m.Seq}, true
 }
 
 // Conversation puts msgs (by seq) in the order the model reads them, ending with the input runID answers now (every
