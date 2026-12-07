@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ChatOptions } from '@app/core/generated'
-import { SearchToggle } from '@app/features/chat/SearchToggle'
+import { SearchToggle, searchNoteSeenKey } from '@app/features/chat/SearchToggle'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { renderWithStore } from '../../../renderWithStore'
 import { hintShown, showHint } from '../../../showHint'
@@ -13,11 +13,12 @@ interface Setup {
   keySet?: boolean
   chatId?: string | undefined
   options?: ChatOptions
+  storage?: Record<string, string>
 }
 
 function show(setup: Setup = {}): ReturnType<typeof renderWithStore> {
   const chatId = 'chatId' in setup ? setup.chatId : 'c1'
-  const rendered = renderWithStore(<SearchToggle chatId={chatId} />)
+  const rendered = renderWithStore(<SearchToggle chatId={chatId} />, {}, { storage: setup.storage })
   rendered.coreHttp.setConfig('search', {
     rev: 2,
     value: {
@@ -106,5 +107,81 @@ describe('SearchToggle', () => {
       })
     )
     expect(coreWrites(coreHttp)).toEqual([])
+  })
+})
+
+describe('SearchToggle note', () => {
+  const brave = 'Your search is sent to Brave, and the top pages are fetched from their sites.'
+  const searxng = 'Your search is sent to your SearXNG, and the top pages are fetched from their sites.'
+
+  /** A saved chat with search off, the globe ready to click. */
+  async function ready(setup: Setup): Promise<{ http: ReturnType<typeof show>; button: HTMLElement }> {
+    const http = show({ chatId: 'c1', ...setup })
+    const button = await screen.findByRole('button', { name: 'Search the web', pressed: false })
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    await waitFor(() =>
+      expect(http.coreHttp.requests.some((r) => r.url.endsWith('/api/chats/c1'))).toBe(true)
+    )
+    return { http, button }
+  }
+
+  it('shows the Brave sentence on the first turn-on and still writes search: true', async () => {
+    const { http, button } = await ready({ provider: 'brave', keySet: true })
+    fireEvent.click(button)
+
+    const note = await screen.findByRole('dialog', { name: 'Web search' })
+    expect(note).toHaveTextContent(brave)
+    await waitFor(() => expect(patches(http.coreHttp)).toEqual([{ options: { ...base, search: true } }]))
+  })
+
+  it('closes with OK and stores it, then shows no note when turned off and on again', async () => {
+    // A new chat: its options live in storage, so the pressed state follows each click.
+    const { platform } = show({ provider: 'brave', keySet: true, chatId: undefined })
+    const button = await globe()
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    fireEvent.click(button)
+    const note = await screen.findByRole('dialog', { name: 'Web search' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'OK' })).toHaveFocus())
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+
+    await waitFor(() => expect(note).not.toBeInTheDocument())
+    expect(platform.storage.values.get(searchNoteSeenKey)).toBe('1')
+    await waitFor(() => expect(button).toHaveFocus())
+
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'))
+    fireEvent.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('stores it on Escape too', async () => {
+    const { http, button } = await ready({ provider: 'brave', keySet: true })
+    fireEvent.click(button)
+    await screen.findByRole('dialog', { name: 'Web search' })
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+    await waitFor(() => expect(http.platform.storage.values.get(searchNoteSeenKey)).toBe('1'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows no note when it was seen before', async () => {
+    const { http, button } = await ready({
+      provider: 'brave',
+      keySet: true,
+      storage: { [searchNoteSeenKey]: '1' }
+    })
+    fireEvent.click(button)
+
+    await waitFor(() => expect(patches(http.coreHttp)).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('names SearXNG for SearXNG', async () => {
+    const { button } = await ready({ provider: 'searxng' })
+    fireEvent.click(button)
+
+    expect(await screen.findByRole('dialog', { name: 'Web search' })).toHaveTextContent(searxng)
   })
 })
