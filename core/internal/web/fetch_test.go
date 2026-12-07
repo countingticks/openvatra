@@ -197,3 +197,51 @@ func TestFetchContent(t *testing.T) {
 		t.Errorf("cancelled: err = %v", err)
 	}
 }
+
+func TestGet(t *testing.T) {
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/missing":
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, "<p>gone</p>")
+		case "/pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			fmt.Fprint(w, "%PDF-1.4")
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, "<p>hello</p>")
+		}
+	})
+	f := newTestFetcher(time.Second, "127.0.0.1")
+	ctx := context.Background()
+
+	raw, err := f.Get(ctx, srv.URL+"/missing")
+	if err != nil || raw.Status != 404 || raw.ContentType != "text/html" || raw.Body != nil {
+		t.Errorf("404: %+v, %v", raw, err)
+	}
+	raw, err = f.Get(ctx, srv.URL+"/pdf")
+	if err != nil || raw.Status != 200 || raw.Body != nil {
+		t.Errorf("pdf: %+v, %v", raw, err)
+	}
+	raw, err = f.Get(ctx, srv.URL+"/page")
+	if err != nil || raw.Status != 200 || raw.ContentType != "text/html; charset=utf-8" || string(raw.Body) != "<p>hello</p>" {
+		t.Errorf("html: %+v, %v", raw, err)
+	}
+}
+
+func TestPageFrom(t *testing.T) {
+	p, err := PageFrom("text/html; charset=utf-8", []byte("<html><head><title>Hi</title></head><body><p>text here</p></body></html>"))
+	if err != nil || p.Title != "Hi" || !strings.Contains(p.Text, "text here") {
+		t.Errorf("html: %+v, %v", p, err)
+	}
+	p, err = PageFrom("text/plain", []byte("  a\xffb \n"))
+	if err != nil || p.Text != "a�b" {
+		t.Errorf("plain: %q, %v", p.Text, err)
+	}
+	for _, ct := range []string{"application/json", ""} {
+		if _, err := PageFrom(ct, []byte("{}")); !errors.Is(err, ErrNotPage) {
+			t.Errorf("%q: err = %v", ct, err)
+		}
+	}
+}

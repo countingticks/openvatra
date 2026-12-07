@@ -43,6 +43,8 @@ npm test             # unit and component tests (Vitest)
 npm run check        # format check, typecheck, lint, unit tests, gofmt/go vet/go test; prints only failures
                      # (-- <paths> limits the JS tests; -- --e2e also builds and runs the e2e tests)
 npm run inspect      # print element boxes in the built app as text: npm run inspect -- "<selector>" [--shot]
+npm run eval:search  # replay recorded web searches (private/eval/search) and print how often the block holds
+                     # the answer (-- --record needs a local model and the network)
 npm run perf         # build unminified, run the perf scenarios (tests/perf), print frame times and load as a table
 npm run fetch:llama  # download the pinned llama.cpp build (resources/llama/llama.json) into resources/llama/bin
 npm run build:core   # stop a core running on the default data folder, then go build -C core → resources/core/core.exe
@@ -82,6 +84,7 @@ core/            Go module (`core.exe`): listens on 127.0.0.1 only, every reques
                  one core per data folder (`data/core.lock`)
 core/internal/   engine/ and provider/ are seams with one package per implementation below them;
                  layers_test.go fails when a package imports across its layer
+core/cmd/        searcheval: dev tool behind `npm run eval:search`; not bundled, not run by CI
 tests/unit/      Vitest + Testing Library in jsdom (config: vitest.config.mts, setup: tests/setup.ts);
                  query by role or label, the way a user finds things — not by class names;
                  tests/unit/app/ mirrors src/app

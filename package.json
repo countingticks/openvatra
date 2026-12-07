@@ -35,7 +35,8 @@
     "postinstall": "install-electron && electron-builder install-app-deps",
     "check": "node scripts/check.mjs",
     "inspect": "node scripts/inspect.mjs",
-    "perf": "node scripts/perf.mjs"
+    "perf": "node scripts/perf.mjs",
+    "eval:search": "go run -C core ./cmd/searcheval"
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",

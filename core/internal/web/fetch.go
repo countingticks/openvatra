@@ -73,20 +73,40 @@ func NewFetcher(c FetchConfig) *Fetcher {
 	return f
 }
 
+// Raw is a response as received. Body is read only for a 2xx HTML or text page, and is at most MaxPageBytes.
+type Raw struct {
+	Status      int
+	ContentType string // the header as sent
+	Body        []byte
+}
+
 // Fetch GETs rawURL and returns its readable text.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
+	raw, err := f.Get(ctx, rawURL)
+	if err != nil {
+		return Page{}, err
+	}
+	if raw.Status < 200 || raw.Status > 299 {
+		return Page{}, fmt.Errorf("%w: status %d", ErrNotPage, raw.Status)
+	}
+	return PageFrom(raw.ContentType, raw.Body)
+}
+
+// Get GETs rawURL under the same address rules as Fetch and returns the response whatever its status. The body is
+// read only for a 2xx HTML or text page: a PDF is not downloaded.
+func (f *Fetcher) Get(ctx context.Context, rawURL string) (Raw, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return Page{}, ErrBlocked
+		return Raw{}, ErrBlocked
 	}
 	if err := f.checkURL(u); err != nil {
-		return Page{}, err
+		return Raw{}, err
 	}
 	tctx, cancel := context.WithTimeout(ctx, f.cfg.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(tctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return Page{}, ErrBlocked
+		return Raw{}, ErrBlocked
 	}
 	req.Header.Set("User-Agent", f.cfg.UserAgent)
 	req.Header.Set("Accept", "text/html, text/plain;q=0.9")
@@ -94,30 +114,41 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	resp, err := f.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return Page{}, ctx.Err()
+			return Raw{}, ctx.Err()
 		}
-		return Page{}, err
+		return Raw{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Page{}, fmt.Errorf("%w: status %d", ErrNotPage, resp.StatusCode)
+	raw := Raw{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type")}
+	if raw.Status < 200 || raw.Status > 299 || !readable(raw.ContentType) {
+		return raw, nil
 	}
-	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if media != "text/html" && media != "application/xhtml+xml" && media != "text/plain" {
-		return Page{}, ErrNotPage
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxPageBytes))
+	raw.Body, err = io.ReadAll(io.LimitReader(resp.Body, MaxPageBytes))
 	if err != nil {
 		if ctx.Err() != nil {
-			return Page{}, ctx.Err()
+			return Raw{}, ctx.Err()
 		}
-		return Page{}, err
+		return Raw{}, err
 	}
-	if media == "text/plain" {
+	return raw, nil
+}
+
+func readable(contentType string) bool {
+	media, _, _ := mime.ParseMediaType(contentType)
+	return media == "text/html" || media == "application/xhtml+xml" || media == "text/plain"
+}
+
+// PageFrom turns a body of the given content type into the text the model reads. Empty text is not an error.
+func PageFrom(contentType string, body []byte) (Page, error) {
+	media, _, _ := mime.ParseMediaType(contentType)
+	switch media {
+	case "text/plain":
 		return Page{Text: strings.TrimSpace(strings.ToValidUTF8(string(body), string(utf8.RuneError)))}, nil
+	case "text/html", "application/xhtml+xml":
+		title, text := Extract(string(body))
+		return Page{Title: title, Text: text}, nil
 	}
-	title, text := Extract(string(body))
-	return Page{Title: title, Text: text}, nil
+	return Page{}, ErrNotPage
 }
 
 // checkURL applies the scheme and port rules to the first URL and every redirect target.
