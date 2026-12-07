@@ -32,6 +32,23 @@ type turn struct {
 // serp is a question's recorded search results by query.
 type serp map[string][]web.Result
 
+// MarshalJSON writes results with the lowercase names the fixtures use; web.Result has no tags.
+func (s serp) MarshalJSON() ([]byte, error) {
+	type result struct {
+		Title   string `json:"title"`
+		URL     string `json:"url"`
+		Snippet string `json:"snippet"`
+	}
+	out := make(map[string][]result, len(s))
+	for q, results := range s {
+		out[q] = make([]result, len(results))
+		for i, r := range results {
+			out[q][i] = result{r.Title, r.URL, r.Snippet}
+		}
+	}
+	return json.Marshal(out)
+}
+
 // pageEntry is one recorded page in pages/index.json, keyed by URL.
 type pageEntry struct {
 	File        string `json:"file"`
