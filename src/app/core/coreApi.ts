@@ -15,7 +15,9 @@ export const coreApi = generatedApi.enhanceEndpoints({
     // The answer already is the new entry, and the write queue puts it in the cache.
     putConfigEngineLlamaserver: { invalidatesTags: [] },
     putConfigProviderLlamacpp: { invalidatesTags: [] },
-    putConfigChat: { invalidatesTags: [] }
+    putConfigChat: { invalidatesTags: [] },
+    // The globe reads GET /api/search, which mirrors this section.
+    putConfigSearch: { invalidatesTags: ['search'] }
   }
 })
 
