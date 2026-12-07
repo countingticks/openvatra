@@ -33,8 +33,12 @@ type chatMessage struct {
 }
 
 // queries is the queries for text: the model's, or what a chat falls back to when it gives none or fails.
-func (c *llmClient) queries(ctx context.Context, text string) []string {
-	answer, err := c.complete(ctx, runpkg.QueriesRequest(c.model, text))
+func (c *llmClient) queries(ctx context.Context, history []turn, text string) []string {
+	turns := make([]runpkg.QueryTurn, len(history))
+	for i, t := range history {
+		turns[i] = runpkg.QueryTurn{Role: t.Role, Text: t.Text}
+	}
+	answer, err := c.complete(ctx, runpkg.QueriesRequest(c.model, time.Now(), turns, text))
 	if err != nil {
 		answer = ""
 	}

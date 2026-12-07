@@ -49,7 +49,7 @@ func (r *recorder) record(ctx context.Context, fx *fixtures, qs []question, stde
 	}
 	searched := 0
 	for k, q := range todo {
-		queries := r.llm.queries(ctx, q.Text)
+		queries := r.llm.queries(ctx, q.History, q.Text)
 		for i := range fx.questions {
 			if fx.questions[i].ID == q.ID {
 				fx.questions[i].Queries = queries
@@ -172,7 +172,7 @@ func (r *recorder) live(ctx context.Context, qs []question, stdout io.Writer) {
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	var searchN, searched, skipN, skipped int
 	for _, q := range qs {
-		queries := r.llm.queries(ctx, q.Text)
+		queries := r.llm.queries(ctx, q.History, q.Text)
 		got, want := "skip", "skip"
 		if len(queries) > 0 {
 			got = strings.Join(queries, " · ")

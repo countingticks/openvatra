@@ -1244,6 +1244,8 @@ export type SearchCompleted = {
   chatId: string
   inputSeq: number
   queries: string[]
+  /** the model judged the message needs nothing from the web; nothing was searched */
+  skipped?: boolean
   sources: SearchSource[]
 }
 export type SearchCompletedEvent = {

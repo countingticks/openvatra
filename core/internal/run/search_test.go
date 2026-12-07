@@ -125,7 +125,8 @@ func TestSearchStep(t *testing.T) {
 		ref, _ := f.searchSend("hello")
 		req := f.model.Requests()[0]
 		if !req.NoThinking || req.MaxOut != queriesMaxOut || len(req.Messages) != 2 ||
-			req.Messages[0].Role != "system" || req.Messages[0].Parts[0].Text != queriesPrompt || req.Messages[1].Parts[0].Text != "hello" {
+			req.Messages[0].Role != "system" || req.Messages[0].Parts[0].Text != fmt.Sprintf(queriesPromptFormat, "Saturday, 21 November 2026") ||
+			req.Messages[1].Parts[0].Text != "Last message:"+nl+"hello" {
 			t.Errorf("queries request = %+v", req)
 		}
 		var deltas []string
@@ -344,6 +345,74 @@ func TestSearchStep(t *testing.T) {
 		}
 	})
 
+	t.Run("a second message sends the conversation so far to the queries call", func(t *testing.T) {
+		f := newFixture(t)
+		f.useSearch(&fakeSearch{results: map[string][]web.Result{"q1": hits("q", 1)}},
+			answer(`["q1"]`), answer("an answer"), answer(`["q1"]`), answer("ok"))
+		ref, _ := f.searchSend("first")
+		second := f.start(Spec{ChatID: ref.ChatID, Text: "second", RequestID: store.NewID(), Options: searchOn()})
+		f.finished(second.RunID)
+		got := f.model.Requests()[2].Messages[1].Parts[0].Text
+		want := "Conversation so far:" + nl + "User: first" + nl + "Assistant: an answer" + nl + nl + "Last message:" + nl + "second"
+		if got != want {
+			t.Errorf("queries user message %q, want %q", got, want)
+		}
+	})
+
+	t.Run("an answer of [] searches nothing and stores a skipped search.completed", func(t *testing.T) {
+		for _, reply := range []string{"[]", "```json\n[]\n```"} {
+			f := newFixture(t)
+			fs := f.useSearch(&fakeSearch{}, answer(reply), answer("ok"))
+			ref, fin := f.searchSend("hello")
+			done := f.searchesCompleted()
+			if fin.State != "done" || len(done) != 1 || !done[0].Skipped || len(done[0].Queries) != 0 ||
+				len(done[0].Sources) != 0 || len(fs.asked()) != 0 {
+				t.Fatalf("reply %q: finished %+v, search.completed %+v, searched %q", reply, fin, done, fs.asked())
+			}
+			answers := f.storedAnswers()
+			if len(answers) != 1 || answers[0].Stats.SearchTokens != 0 {
+				t.Fatalf("answers = %+v", answers)
+			}
+			for _, p := range answers[0].Parts {
+				if p.Kind == "search" {
+					t.Errorf("the answer has a search part: %+v", p)
+				}
+			}
+			if got := f.lastSent(1); got != "user:hello" {
+				t.Errorf("sent %q", got)
+			}
+			var stages []string
+			for _, e := range f.seenOf("search.progress", ref.RunID) {
+				stages = append(stages, decodeAs[event.SearchProgress](t, e).Stage)
+			}
+			if !slices.Equal(stages, []string{"queries"}) {
+				t.Errorf("progress = %v", stages)
+			}
+		}
+	})
+
+	t.Run("an answer of only blank queries falls back to the text", func(t *testing.T) {
+		f := newFixture(t)
+		fs := f.useSearch(&fakeSearch{results: map[string][]web.Result{"hello": hits("q", 1)}}, answer(`["", " "]`), answer("ok"))
+		f.searchSend("hello")
+		if got := fs.asked(); !slices.Equal(got, []string{"hello"}) {
+			t.Errorf("searched %q", got)
+		}
+	})
+
+	t.Run("the skip is logged without a query", func(t *testing.T) {
+		f := newFixture(t)
+		var buf lockedBuffer
+		f.logger = slog.New(slog.NewTextHandler(&buf, nil))
+		f.useSearch(&fakeSearch{}, answer("[]"), answer("ok"))
+		f.searchSend("secret hello")
+		waitUntil(t, func() bool { return strings.Contains(buf.String(), "run finished") })
+		logged := buf.String()
+		if !strings.Contains(logged, "run search skipped") || strings.Contains(logged, "secret") {
+			t.Errorf("log:\n%s", logged)
+		}
+	})
+
 	t.Run("the log names no query and no URL", func(t *testing.T) {
 		f := newFixture(t)
 		var buf lockedBuffer
@@ -375,4 +444,44 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+const nl = "\n"
+
+func TestQueriesRequestKeepsTheLastFourTurns(t *testing.T) {
+	var turns []QueryTurn
+	for i := 1; i <= 6; i++ {
+		turns = append(turns, QueryTurn{Role: "user", Text: fmt.Sprintf("t%d", i)})
+	}
+	turns[5] = QueryTurn{Role: "assistant", Text: "line one" + nl + "line   two " + strings.Repeat("x", 400)}
+	got := QueriesRequest("m", clock, turns, "now").Messages[1].Parts[0].Text
+	lines := strings.Split(got, nl)
+	if lines[1] != "User: t3" || lines[2] != "User: t4" || lines[3] != "User: t5" || strings.Contains(got, "t2") {
+		t.Errorf("turns: %q", got)
+	}
+	last := strings.TrimPrefix(lines[4], "Assistant: ")
+	if !strings.HasPrefix(last, "line one line two xxx") || len([]rune(last)) != 300 {
+		t.Errorf("last turn (%d runes): %q", len([]rune(last)), last)
+	}
+}
+
+func TestHistoryOf(t *testing.T) {
+	text := func(s string) event.MessagePart { return event.MessagePart{Kind: "text", Text: s} }
+	in := budget.Input{
+		Summary: &budget.Summary{Text: "earlier"},
+		Messages: []budget.Message{
+			{Seq: 1, Role: "user", Parts: []event.MessagePart{text("u1")}},
+			{Seq: 2, Role: "assistant", Parts: []event.MessagePart{{Kind: "reasoning", Text: "think"}, text("a1")}},
+			{Seq: 3, Role: "user", Parts: []event.MessagePart{text("gone")}, Retracted: true},
+			{Seq: 4, Role: "assistant", Parts: []event.MessagePart{text("broken")}, Failed: true},
+			{Seq: 5, Role: "tool", Parts: []event.MessagePart{text("tool out")}},
+			{Seq: 6, Role: "user", Parts: []event.MessagePart{{Kind: "attachment", Attachment: &event.Attachment{}}}},
+			{Seq: 7, Role: "user", Parts: []event.MessagePart{{Kind: "quote", Text: "quoted", Reply: "why"}, text("body")}},
+			{Seq: 8, Role: "user", Parts: []event.MessagePart{text("the input")}},
+		},
+	}
+	want := []QueryTurn{{"summary", "earlier"}, {"user", "u1"}, {"assistant", "a1"}, {"user", "quoted why body"}}
+	if got := historyOf(in); !slices.Equal(got, want) {
+		t.Errorf("history = %+v, want %+v", got, want)
+	}
 }

@@ -2730,6 +2730,10 @@
             },
             "type": "array"
           },
+          "skipped": {
+            "description": "the model judged the message needs nothing from the web; nothing was searched",
+            "type": "boolean"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/SearchSource"
