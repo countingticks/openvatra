@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,6 +25,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/provider/providertest"
 	"github.com/countingticks/openvatra/core/internal/sched"
 	"github.com/countingticks/openvatra/core/internal/store"
+	"github.com/countingticks/openvatra/core/internal/web"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.jsonl")
@@ -113,6 +115,70 @@ type fixture struct {
 	instructions string            // the user's global instructions; read at each run's first answer
 	files        *fakeFiles        // the engine's Files; nil until a test sets one before newEngine
 	vision       bool              // whether the model reports it sees images, read at each call
+	search       *fakeSearch       // the engine's Searcher; nil until a test sets one before newEngine
+	logger       *slog.Logger      // the engine's logger; nil = discard
+}
+
+// fakeSearch is a Searcher over maps of query to results or error and of URL to page; a URL without a page fails.
+// With gate set, each Fetch waits for it to close (or its ctx). It records the queries and URLs it was asked for.
+type fakeSearch struct {
+	mu      sync.Mutex
+	results map[string][]web.Result
+	errs    map[string]error
+	pages   map[string]web.Page
+	gate    chan struct{}
+	queries []string
+	fetches []string
+}
+
+func (fs *fakeSearch) Search(_ context.Context, query string, n int) ([]web.Result, error) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.queries = append(fs.queries, query)
+	if err := fs.errs[query]; err != nil {
+		return nil, err
+	}
+	return fs.results[query][:min(n, len(fs.results[query]))], nil
+}
+
+func (fs *fakeSearch) Fetch(ctx context.Context, url string) (web.Page, error) {
+	fs.mu.Lock()
+	fs.fetches = append(fs.fetches, url)
+	gate := fs.gate
+	page, ok := fs.pages[url]
+	fs.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return web.Page{}, ctx.Err()
+		}
+	}
+	if !ok {
+		return web.Page{}, errors.New("fetch failed")
+	}
+	return page, nil
+}
+
+func (fs *fakeSearch) asked() []string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return slices.Clone(fs.queries)
+}
+
+// searchOrNil is the fixture's fake search as a Searcher, or a nil interface when there is none.
+func (f *fixture) searchOrNil() Searcher {
+	if f.search == nil {
+		return nil
+	}
+	return f.search
+}
+
+// useSearch gives the engine fs as its Searcher, answering with turns.
+func (f *fixture) useSearch(fs *fakeSearch, turns ...providertest.Turn) *fakeSearch {
+	f.search = fs
+	f.newEngine(turns...)
+	return fs
 }
 
 // fakeFiles is a Files over a map of id to text, and of id to name for images; Check and Claim record their calls.
@@ -202,6 +268,8 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		Counter:      f.counter,
 		Instructions: func() string { return f.instructions },
 		Files:        f.filesOrNil(),
+		Search:       f.searchOrNil(),
+		Logger:       f.logger,
 		Now: func() time.Time {
 			f.clockMu.Lock()
 			defer f.clockMu.Unlock()

@@ -44,6 +44,7 @@ type Config struct {
 	Now          func() time.Time // nil = time.Now
 	Logger       *slog.Logger     // nil = discard
 	Files        Files            // nil = no attachments: a send with any is ErrBadInput
+	Search       Searcher         // nil = searching is off: a chat with the option answers as if it were off
 }
 
 // Files is the attachments a send takes for its chat and a prompt reads.
@@ -1006,6 +1007,21 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	defer lease.Release()
 	var err error
 
+	// The search runs once per input answered, before the plan; its block stays on in through a compaction.
+	var found searched
+	if input, ok := answering(st, in); ok && w.options.Search && e.c.Search != nil {
+		if found, err = e.webSearch(w, lease, st, input.Seq, textOf(input.Parts), win); err != nil {
+			return st, stepOutcome{end: true, err: w.ctxErr(err)}
+		}
+		in.Search = found.block
+	}
+	withSearch := func(parts []event.MessagePart) []event.MessagePart {
+		if found.part == nil {
+			return parts
+		}
+		return append([]event.MessagePart{*found.part}, parts...)
+	}
+
 	// Plan, compact when the plan says so, and send. After the provider says the prompt is too long, plan once more
 	// as if over the trigger: that compacts if anything older is left, and otherwise the run fails.
 	var (
@@ -1058,7 +1074,9 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	if w.ctx.Err() != nil || err != nil {
 		var partial *partialAnswer
 		if parts := w.live.parts(); textOf(parts) != "" {
-			partial = &partialAnswer{parts: parts, stats: statsOf(res.Usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())}
+			stats := statsOf(res.Usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
+			stats.SearchTokens = plan.Parts.Search
+			partial = &partialAnswer{parts: withSearch(parts), stats: stats}
 		}
 		if w.ctx.Err() != nil {
 			err = nil
@@ -1068,7 +1086,8 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 
 	parts := messageParts(res.Parts)
 	stats := statsOf(res.Usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
-	if _, err := e.appendCompleted(w.ctx, st, parts, false, stats); err != nil {
+	stats.SearchTokens = plan.Parts.Search
+	if _, err := e.appendCompleted(w.ctx, st, withSearch(parts), false, stats); err != nil {
 		return st, stepOutcome{end: true, err: w.ctxErr(err)}
 	}
 	e.log.Info("run answered", "run", st.ID, "chat", st.ChatID, "promptTokens", stats.PromptTokens,
