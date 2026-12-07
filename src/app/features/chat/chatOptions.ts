@@ -76,9 +76,9 @@ export function sameOptions(a: ChatOptions, b: ChatOptions): boolean {
   )
 }
 
-/** A new chat starts from what the last chat used, without its instructions. */
+/** A new chat starts from what the last chat used, without its instructions; the very first one searches the web. */
 export function fromLastOptions(last: LastOptions | null | undefined): ChatOptions {
-  if (!last) return { ...defaultChatOptions }
+  if (!last) return { ...defaultChatOptions, search: true }
   return {
     thinking: last.thinking,
     effort: last.effort,

@@ -471,8 +471,10 @@ test('a search set up in Settings reaches the provider with its key, the page te
   await expect(settings).toHaveCount(0)
 
   await mainWindow.getByRole('button', { name: 'New chat' }).click()
-  await mainWindow.getByRole('button', { name: 'Search the web' }).click()
-  await mainWindow.getByRole('dialog', { name: 'Web search' }).getByRole('button', { name: 'OK' }).click()
+  await mainWindow.getByRole('button', { name: 'Add files and tools' }).click()
+  // On for a first chat; check() only clicks when an earlier chat left it off.
+  await mainWindow.getByRole('menuitemcheckbox', { name: 'Web search' }).check()
+  await mainWindow.keyboard.press('Escape')
   await box.fill('llama news')
   await box.press('Enter')
   // The queries step and the answer each stream the fake reply.

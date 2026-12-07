@@ -808,7 +808,7 @@ export type LlamaCppSettings = {
   }
 }
 export type SearchSettings = {
-  provider: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
+  provider: 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
   /** your SearXNG's address, e.g. http://localhost:8888; null = none */
   searxngUrl: string | null
 }
@@ -1399,8 +1399,8 @@ export type StartRun = {
 export type SearchStatus = {
   /** a key is saved for the current provider; the key itself is never returned */
   keySet: boolean
-  provider: 'none' | 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
-  /** a search can run: a provider is chosen and has the key it needs */
+  provider: 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
+  /** a search can run: the provider has the key it needs */
   ready: boolean
   searxngUrl: string | null
 }

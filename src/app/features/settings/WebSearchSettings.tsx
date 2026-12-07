@@ -17,12 +17,11 @@ type Provider = SearchSettings['provider']
 type KeyedProvider = Extract<Provider, 'brave' | 'google' | 'tavily'>
 
 const providers: readonly DropdownOption<Provider>[] = [
-  { value: 'none', label: 'None', hint: 'Web search is off' },
-  { value: 'duckduckgo', label: 'DuckDuckGo', hint: 'No key needed; it may turn searches away at times' },
-  { value: 'brave', label: 'Brave Search', hint: 'Needs a key from brave.com/search/api' },
-  { value: 'google', label: 'Google (Serper)', hint: "Google's results; needs a key from serper.dev" },
-  { value: 'tavily', label: 'Tavily', hint: 'Search made for AI; needs a key from tavily.com' },
-  { value: 'searxng', label: 'SearXNG', hint: 'Your own SearXNG server' }
+  { value: 'duckduckgo', label: 'DuckDuckGo' },
+  { value: 'brave', label: 'Brave Search' },
+  { value: 'google', label: 'Google (Serper)' },
+  { value: 'tavily', label: 'Tavily' },
+  { value: 'searxng', label: 'SearXNG' }
 ]
 
 /** The key field's label for each provider that needs one. */
@@ -75,7 +74,7 @@ export function WebSearchSettings(): React.JSX.Element {
   const [tested, setTested] = useState<{ setup: string; ok: boolean; message: string }>()
   const ids = { provider: useId(), address: useId(), key: useId() }
 
-  const provider: Provider = waiting ? 'searxng' : (saved?.provider ?? 'none')
+  const provider: Provider = waiting ? 'searxng' : (saved?.provider ?? 'duckduckgo')
   const keyed = isKeyed(provider) ? provider : null
 
   const setup = `${saved?.provider}|${saved?.searxngUrl}|${keySet}|${keyChanges}`
@@ -165,9 +164,6 @@ export function WebSearchSettings(): React.JSX.Element {
     <div className="flex flex-col">
       <div className="flex flex-col gap-0.5 pt-4 pb-1">
         <h3 className="text-sm font-medium">Web search</h3>
-        <p className="text-[12.5px] text-muted-foreground">
-          Search the web for a message when the globe is on
-        </p>
       </div>
       {saved && (
         <>
@@ -253,23 +249,21 @@ export function WebSearchSettings(): React.JSX.Element {
               )}
             </SettingRow>
           )}
-          {provider !== 'none' && (
-            <SettingRow label="Test" hint="Try a search with this setup">
-              <div className="flex items-center gap-3">
-                {tested?.setup === setup && (
-                  <p
-                    role="status"
-                    className={tested.ok ? 'text-xs text-muted-foreground' : 'text-xs text-destructive'}
-                  >
-                    {tested.message}
-                  </p>
-                )}
-                <Button variant="outline" size="sm" disabled={testing} onClick={test}>
-                  {testing ? 'Testing…' : 'Test'}
-                </Button>
-              </div>
-            </SettingRow>
-          )}
+          <SettingRow label="Test" hint="Try a search with this setup">
+            <div className="flex items-center gap-3">
+              {tested?.setup === setup && (
+                <p
+                  role="status"
+                  className={tested.ok ? 'text-xs text-muted-foreground' : 'text-xs text-destructive'}
+                >
+                  {tested.message}
+                </p>
+              )}
+              <Button variant="outline" size="sm" disabled={testing} onClick={test}>
+                {testing ? 'Testing…' : 'Test'}
+              </Button>
+            </div>
+          </SettingRow>
         </>
       )}
       {keyError && (
