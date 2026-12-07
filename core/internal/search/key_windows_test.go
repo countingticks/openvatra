@@ -39,7 +39,8 @@ func TestGarbageKeyFileReadsAsNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	svc := search.New(search.Config{Dir: dir, Logger: slog.New(slog.NewTextHandler(&log, nil))})
+	brave := func() search.SearchSettings { return search.SearchSettings{Provider: "brave"} }
+	svc := search.New(search.Config{Dir: dir, Settings: brave, Logger: slog.New(slog.NewTextHandler(&log, nil))})
 	for range 2 {
 		if svc.Status().KeySet {
 			t.Error("KeySet true for a garbage key file")

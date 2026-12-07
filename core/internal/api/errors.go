@@ -105,6 +105,7 @@ var errorTable = []mapped{
 	{hf.ErrGated, http.StatusForbidden, "hf_gated", "This model needs a Hugging Face account"},
 	{hf.ErrRateLimited, http.StatusTooManyRequests, "hf_rate_limited", ""},
 	{search.ErrBadKey, http.StatusBadRequest, "invalid_key", "The key must be 1 to 200 printable characters."},
+	{search.ErrKeyProvider, http.StatusBadRequest, "invalid_request", "This search provider takes no key."},
 }
 
 // toError turns any error into the answer the client gets; an error with no mapping is 500 internal.

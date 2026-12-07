@@ -18,13 +18,27 @@ import (
 	"github.com/countingticks/openvatra/core/internal/web"
 )
 
-// fakeProvider plays Brave and SearXNG: it answers status with a one-result JSON body and records each request.
+// fakeProvider plays the hosted providers (by path and header) or a SearXNG: it answers status with a one-result
+// body and records each request.
 type fakeProvider struct {
 	*httptest.Server
 	mu       sync.Mutex
 	status   int
-	body     string
+	body     string // "" = the body of the hosted provider the request is for
 	requests []*http.Request
+}
+
+func hostedBody(r *http.Request) string {
+	switch {
+	case r.URL.Path == "/res/v1/web/search":
+		return braveBody
+	case r.URL.Path == "/html/":
+		return duckBody
+	case r.Header.Get("X-API-KEY") != "":
+		return serperBody
+	default:
+		return tavilyBody
+	}
 }
 
 func newFakeProvider(t *testing.T, body string) *fakeProvider {
@@ -35,7 +49,9 @@ func newFakeProvider(t *testing.T, body string) *fakeProvider {
 		f.requests = append(f.requests, r.Clone(context.Background()))
 		status, body := f.status, f.body
 		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
+		if body == "" {
+			body = hostedBody(r)
+		}
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
 	}))
@@ -57,13 +73,16 @@ func (f *fakeProvider) calls() []*http.Request {
 
 const (
 	braveBody   = `{"web":{"results":[{"title":"Brave hit","url":"https://example.com/b","description":"from brave"}]}}`
+	serperBody  = `{"organic":[{"title":"Google hit","link":"https://example.com/g","snippet":"from google"}]}`
+	tavilyBody  = `{"results":[{"title":"Tavily hit","url":"https://example.com/t","content":"from tavily"}]}`
+	duckBody    = `<div class="result"><a class="result__a" href="https://example.com/d">DuckDuckGo hit</a><a class="result__snippet">from ddg</a></div>`
 	searxngBody = `{"results":[{"title":"SearXNG hit","url":"https://example.com/s","content":"from searxng"}]}`
 )
 
 // fixture is a Service on a temp folder whose live settings the test changes through set.
 type fixture struct {
 	svc      *search.Service
-	brave    *fakeProvider
+	brave    *fakeProvider // plays every hosted provider
 	searxng  *fakeProvider
 	dir      string
 	log      *bytes.Buffer
@@ -74,18 +93,18 @@ type fixture struct {
 func newFixture(t *testing.T, provider string) *fixture {
 	t.Helper()
 	f := &fixture{
-		brave:   newFakeProvider(t, braveBody),
+		brave:   newFakeProvider(t, ""),
 		searxng: newFakeProvider(t, searxngBody),
 		dir:     t.TempDir(),
 		log:     &bytes.Buffer{},
 	}
 	f.set(provider)
 	f.svc = search.New(search.Config{
-		Dir:       f.dir,
-		Settings:  f.current,
-		BraveBase: f.brave.URL,
-		Version:   "1.2.3",
-		Logger:    slog.New(slog.NewTextHandler(f.log, nil)),
+		Dir:        f.dir,
+		Settings:   f.current,
+		SearchBase: f.brave.URL,
+		Version:    "1.2.3",
+		Logger:     slog.New(slog.NewTextHandler(f.log, nil)),
 	})
 	return f
 }
@@ -103,10 +122,15 @@ func (f *fixture) current() search.SearchSettings {
 	return f.settings
 }
 
-// setKey saves key, skipping on systems without DPAPI.
+// setKey saves Brave's key, skipping on systems without DPAPI.
 func setKey(t *testing.T, svc *search.Service, key string) {
 	t.Helper()
-	if err := svc.SetKey(key); errors.Is(err, errors.ErrUnsupported) {
+	setProviderKey(t, svc, "brave", key)
+}
+
+func setProviderKey(t *testing.T, svc *search.Service, provider, key string) {
+	t.Helper()
+	if err := svc.SetKey(provider, key); errors.Is(err, errors.ErrUnsupported) {
 		t.Skip("no DPAPI on this system")
 	} else if err != nil {
 		t.Fatal(err)
@@ -122,11 +146,14 @@ func TestValidate(t *testing.T) {
 		want string // "" = valid
 	}{
 		{"defaults", search.DefaultSettings(), ""},
+		{"none", search.SearchSettings{Provider: "none"}, ""},
 		{"brave", search.SearchSettings{Provider: "brave"}, ""},
+		{"google", search.SearchSettings{Provider: "google"}, ""},
+		{"tavily", search.SearchSettings{Provider: "tavily"}, ""},
 		{"searxng", search.SearchSettings{Provider: "searxng", SearxngURL: ptr("http://localhost:8888")}, ""},
 		{"https with path", search.SearchSettings{Provider: "none", SearxngURL: ptr("https://searx.example.org/sx/")}, ""},
-		{"unknown provider", search.SearchSettings{Provider: "google"}, "provider must be none, brave or searxng"},
-		{"empty provider", search.SearchSettings{}, "provider must be none, brave or searxng"},
+		{"unknown provider", search.SearchSettings{Provider: "bing"}, "provider must be none, duckduckgo, brave, google, tavily or searxng"},
+		{"empty provider", search.SearchSettings{}, "provider must be none, duckduckgo, brave, google, tavily or searxng"},
 		{"not http", search.SearchSettings{Provider: "none", SearxngURL: ptr("ftp://localhost")}, "searxngUrl must be an http or https address"},
 		{"relative", search.SearchSettings{Provider: "none", SearxngURL: ptr("localhost:8888")}, "searxngUrl must be an http or https address"},
 		{"no host", search.SearchSettings{Provider: "none", SearxngURL: ptr("http:///search")}, "searxngUrl must be an http or https address"},
@@ -157,6 +184,9 @@ func TestSearchOffCallsNothing(t *testing.T) {
 	if n := len(f.brave.calls()) + len(f.searxng.calls()); n != 0 {
 		t.Errorf("%d provider calls, want 0", n)
 	}
+	if f.svc.Status().Ready {
+		t.Error("Ready with web search off")
+	}
 }
 
 func TestBraveUsesTheSavedKey(t *testing.T) {
@@ -183,7 +213,7 @@ func TestBraveUsesTheSavedKey(t *testing.T) {
 	if !f.svc.Status().KeySet {
 		t.Error("KeySet false after SetKey")
 	}
-	if err := f.svc.DeleteKey(); err != nil {
+	if err := f.svc.DeleteKey("brave"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.Search(ctx, "q", 3); !errors.Is(err, web.ErrNoKey) {
@@ -192,8 +222,66 @@ func TestBraveUsesTheSavedKey(t *testing.T) {
 	if f.svc.Status().KeySet {
 		t.Error("KeySet true after DeleteKey")
 	}
-	if err := f.svc.DeleteKey(); err != nil {
+	if err := f.svc.DeleteKey("brave"); err != nil {
 		t.Errorf("DeleteKey with no key: %v, want nil", err)
+	}
+}
+
+func TestDefaultIsDuckDuckGoWithNoKey(t *testing.T) {
+	if p := search.DefaultSettings().Provider; p != "duckduckgo" {
+		t.Fatalf("default provider %q, want duckduckgo", p)
+	}
+	f := newFixture(t, "duckduckgo")
+	res, err := f.svc.Search(context.Background(), "q", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].Title != "DuckDuckGo hit" || res[0].URL != "https://example.com/d" {
+		t.Errorf("results %+v, want the DuckDuckGo hit", res)
+	}
+	if st := f.svc.Status(); st.KeySet || !st.Ready {
+		t.Errorf("Status %+v, want ready with no key", st)
+	}
+	if err := f.svc.SetKey("duckduckgo", "k"); !errors.Is(err, search.ErrKeyProvider) {
+		t.Errorf("SetKey(duckduckgo) = %v, want ErrKeyProvider", err)
+	}
+}
+
+func TestEachKeyedProviderHasItsOwnKey(t *testing.T) {
+	f := newFixture(t, "google")
+	setProviderKey(t, f.svc, "google", "serper-key")
+	setProviderKey(t, f.svc, "tavily", "tavily-key")
+	res, err := f.svc.Search(context.Background(), "q", 3)
+	if err != nil || len(res) != 1 || res[0].Title != "Google hit" {
+		t.Fatalf("google: %+v, %v", res, err)
+	}
+	f.set("tavily")
+	res, err = f.svc.Search(context.Background(), "q", 3)
+	if err != nil || len(res) != 1 || res[0].Title != "Tavily hit" {
+		t.Fatalf("tavily: %+v, %v", res, err)
+	}
+	calls := f.brave.calls()
+	if calls[0].Header.Get("X-API-KEY") != "serper-key" || calls[1].Header.Get("Authorization") != "Bearer tavily-key" {
+		t.Errorf("headers %v and %v, want each provider's own key", calls[0].Header, calls[1].Header)
+	}
+	if st := f.svc.Status(); !st.KeySet || !st.Ready {
+		t.Errorf("tavily with its key: %+v, want KeySet and Ready", st)
+	}
+	f.set("brave")
+	if st := f.svc.Status(); st.KeySet || st.Ready {
+		t.Errorf("Brave with only Serper's and Tavily's keys saved: %+v, want neither KeySet nor Ready", st)
+	}
+	for _, name := range []string{"search-google.key", "search-tavily.key"} {
+		if _, err := os.Stat(filepath.Join(f.dir, "secrets", name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := f.svc.DeleteKey("google"); err != nil {
+		t.Fatal(err)
+	}
+	f.set("google")
+	if _, err := f.svc.Search(context.Background(), "q", 3); search.Reason(err) != "No Serper key is saved." {
+		t.Errorf("after DeleteKey: %q", search.Reason(err))
 	}
 }
 
@@ -229,7 +317,7 @@ func TestSetKeyRejectsBadKeys(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "brave")
-			if err := f.svc.SetKey(key); !errors.Is(err, search.ErrBadKey) {
+			if err := f.svc.SetKey("brave", key); !errors.Is(err, search.ErrBadKey) {
 				t.Errorf("SetKey = %v, want ErrBadKey", err)
 			}
 			if _, err := os.Stat(filepath.Join(f.dir, "secrets", "search.key")); !errors.Is(err, os.ErrNotExist) {
@@ -252,6 +340,8 @@ func TestTest(t *testing.T) {
 		{"off", "none", "", http.StatusOK, search.SearchTestResult{Message: "Web search is off in Settings."}},
 		{"no key", "brave", "", http.StatusOK, search.SearchTestResult{Message: "No Brave Search key is saved."}},
 		{"key refused", "brave", "k", http.StatusUnauthorized, search.SearchTestResult{Message: "Brave Search refused the key."}},
+		{"duckduckgo works", "duckduckgo", "", http.StatusOK, search.SearchTestResult{OK: true, Message: "Search works."}},
+		{"duckduckgo turned away", "duckduckgo", "", http.StatusAccepted, search.SearchTestResult{Message: "DuckDuckGo turned the search away for now; try again later or choose another provider in Settings › Chat."}},
 		{"quota", "brave", "k", http.StatusTooManyRequests, search.SearchTestResult{Message: "The search quota is used up for now."}},
 		{"searxng json off", "searxng", "", http.StatusForbidden, search.SearchTestResult{Message: "SearXNG didn't answer in JSON; turn on the json format in its settings."}},
 		{"server error", "searxng", "", http.StatusInternalServerError, search.SearchTestResult{Message: "The search service didn't answer."}},
@@ -277,8 +367,9 @@ func TestReason(t *testing.T) {
 		want string
 	}{
 		{search.ErrOff, "Web search is off in Settings."},
-		{web.ErrNoKey, "No Brave Search key is saved."},
-		{web.ErrKeyRefused, "Brave Search refused the key."},
+		{web.ErrNoKey, "No key is saved."},
+		{web.ErrKeyRefused, "The search provider refused the key."},
+		{web.ErrTurnedAway, "The search provider turned the search away for now; try again later or choose another provider in Settings › Chat."},
 		{fmt.Errorf("wrapped: %w", web.ErrQuota), "The search quota is used up for now."},
 		{web.ErrFormat, "SearXNG didn't answer in JSON; turn on the json format in its settings."},
 		{web.ErrUnavailable, "The search service didn't answer."},

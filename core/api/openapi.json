@@ -2838,18 +2838,6 @@
         ],
         "type": "object"
       },
-      "SearchKeyBody": {
-        "properties": {
-          "key": {
-            "description": "the Brave Search API key; 1 to 200 printable characters once trimmed",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key"
-        ],
-        "type": "object"
-      },
       "SearchProgress": {
         "properties": {
           "chatId": {
@@ -2913,7 +2901,10 @@
           "provider": {
             "enum": [
               "none",
+              "duckduckgo",
               "brave",
+              "google",
+              "tavily",
               "searxng"
             ],
             "type": "string"
@@ -2963,16 +2954,23 @@
       "SearchStatus": {
         "properties": {
           "keySet": {
-            "description": "a Brave key is saved; the key itself is never returned",
+            "description": "a key is saved for the current provider; the key itself is never returned",
             "type": "boolean"
           },
           "provider": {
             "enum": [
               "none",
+              "duckduckgo",
               "brave",
+              "google",
+              "tavily",
               "searxng"
             ],
             "type": "string"
+          },
+          "ready": {
+            "description": "a search can run: a provider is chosen and has the key it needs",
+            "type": "boolean"
           },
           "searxngUrl": {
             "type": [
@@ -2984,7 +2982,8 @@
         "required": [
           "provider",
           "searxngUrl",
-          "keySet"
+          "keySet",
+          "ready"
         ],
         "type": "object"
       },
@@ -5593,9 +5592,25 @@
         "x-scope": "ui"
       }
     },
-    "/api/search/key": {
+    "/api/search/keys/{provider}": {
       "delete": {
         "operationId": "deleteSearchKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "description": "google is Google's results through Serper",
+              "enum": [
+                "brave",
+                "google",
+                "tavily"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "No Content"
@@ -5608,10 +5623,10 @@
                 }
               }
             },
-            "description": "Error. Codes: internal."
+            "description": "Error. Codes: invalid_request, internal."
           }
         },
-        "summary": "Remove the saved Brave Search key",
+        "summary": "Remove a search provider's saved key",
         "tags": [
           "search"
         ],
@@ -5619,11 +5634,36 @@
       },
       "put": {
         "operationId": "setSearchKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "description": "google is Google's results through Serper",
+              "enum": [
+                "brave",
+                "google",
+                "tavily"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SearchKeyBody"
+                "properties": {
+                  "key": {
+                    "description": "the provider's API key; 1 to 200 printable characters once trimmed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "type": "object"
               }
             }
           },
@@ -5644,7 +5684,7 @@
             "description": "Error. Codes: invalid_request, invalid_key, internal."
           }
         },
-        "summary": "Save the Brave Search key, encrypted",
+        "summary": "Save a search provider's key, encrypted",
         "tags": [
           "search"
         ],

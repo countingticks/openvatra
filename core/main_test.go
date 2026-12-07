@@ -935,8 +935,8 @@ func TestCoreAnswersTheSearchSetup(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d, decode %v", resp.StatusCode, err)
 	}
-	if got["provider"] != "none" || got["keySet"] != false || got["searxngUrl"] != nil {
-		t.Errorf("GET /api/search = %v, want provider none, no URL, no key", got)
+	if got["provider"] != "duckduckgo" || got["keySet"] != false || got["searxngUrl"] != nil || got["ready"] != true {
+		t.Errorf("GET /api/search = %v, want DuckDuckGo, ready, no URL, no key", got)
 	}
 	shutdown(t, d.Port, d.Token)
 	waitExit(t, done)

@@ -84,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// For the end-to-end tests only: main passes it solely when unpackaged with OPENVATRA_E2E=1.
 	testCatalog := fs.String("test-catalog", "", "catalog file that replaces the built-in list and may name a local server")
 	hfBase := fs.String("hf-base", "", "a local server that plays huggingface.co (e2e tests)")
-	searchBase := fs.String("search-base", "", "a local server that plays Brave Search and serves pages (e2e tests)")
+	searchBase := fs.String("search-base", "", "a local server that plays every search provider and serves pages (e2e tests)")
 	// Both come from Electron main. Without them core still works; it just can't offer the CUDA engine.
 	llamaManifest := fs.String("llama-manifest", "", "llama.json with the pinned llama.cpp builds")
 	enginesDir := fs.String("engines-dir", "", "folder the downloaded llama.cpp engines go into")
@@ -289,7 +289,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		logger.Warn("using a local search service")
 	}
 	// Made with or without a writable database: the section then reads its defaults.
-	searcher := search.New(search.Config{Dir: *dataDir, BraveBase: *searchBase, Version: version, Logger: logger,
+	searcher := search.New(search.Config{Dir: *dataDir, SearchBase: *searchBase, Version: version, Logger: logger,
 		Settings: func() search.SearchSettings { return config.Get[search.SearchSettings](cfg, search.ID) }})
 	enginePath := func() llamaserver.Build {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(env)
