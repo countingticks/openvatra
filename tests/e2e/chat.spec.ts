@@ -481,12 +481,15 @@ test('a search set up in Settings reaches the provider with its key, the page te
   expect(searches[0].q).not.toBe('')
   // The queries request has max_tokens and is filtered out by sent().
   const request = JSON.stringify((await sent()).at(-1))
-  expect(request).toContain('Web results for this message (cite them as [n]):')
+  expect(request).toContain(
+    "Web results for this message (the app lists them under your answer; don't cite them inline or list them):"
+  )
   expect(request).toContain(`[1] Alpha page — ${searchOrigin}/alpha`)
   expect(request).toContain('alpha page body')
 
   await expect(conversation.getByText(/Searched:/)).toBeVisible()
-  await expect(conversation.getByRole('link', { name: 'Source 1: Alpha page (127.0.0.1)' })).toHaveAttribute(
+  const sources = conversation.getByRole('list', { name: 'Sources' })
+  await expect(sources.getByRole('link', { name: 'Alpha page' })).toHaveAttribute(
     'href',
     `${searchOrigin}/alpha`
   )

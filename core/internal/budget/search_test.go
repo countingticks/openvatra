@@ -15,7 +15,7 @@ func TestSearchBlock(t *testing.T) {
 	}
 
 	t.Run("two fetched and one snippet-only source fit as written", func(t *testing.T) {
-		want := "Web results for this message (cite them as [n]):\n" +
+		want := "Web results for this message (the app lists them under your answer; don't cite them inline or list them):\n" +
 			"[1] A — https://a.example/\npage a\n\n" +
 			"[2] B — https://b.example/\npage b\n\n" +
 			"[3] C — https://c.example/\nsnippet c"
@@ -58,7 +58,7 @@ func TestSearchBlock(t *testing.T) {
 		}
 	})
 	t.Run("a tiny budget drops sources from the end", func(t *testing.T) {
-		first := "Web results for this message (cite them as [n]):\n[1] A — https://a.example/\nsnippet a"
+		first := "Web results for this message (the app lists them under your answer; don't cite them inline or list them):\n[1] A — https://a.example/\nsnippet a"
 		if got := SearchBlock(sources, EstimateTokens(first)); got != first {
 			t.Errorf("block = %q, want only the first source's snippet", got)
 		}

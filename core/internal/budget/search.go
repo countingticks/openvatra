@@ -14,7 +14,7 @@ type WebSource struct {
 }
 
 const (
-	searchHeader = "Web results for this message (cite them as [n]):"
+	searchHeader = "Web results for this message (the app lists them under your answer; don't cite them inline or list them):"
 	pageCutMark  = " …"
 )
 

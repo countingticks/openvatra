@@ -89,7 +89,7 @@ func wantBlock(results []web.Result, pages map[string]web.Page, fetched int) str
 		}
 		b = append(b, fmt.Sprintf("[%d] %s — %s\n%s", i+1, r.Title, r.URL, body))
 	}
-	return "Web results for this message (cite them as [n]):\n" + strings.Join(b, "\n\n")
+	return "Web results for this message (the app lists them under your answer; don't cite them inline or list them):\n" + strings.Join(b, "\n\n")
 }
 
 func TestSearchStep(t *testing.T) {

@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { Markdown } from '@app/ui/Markdown'
-import type { Citation } from '@app/ui/remarkCitations'
 import { ThinkingDisclosure } from './ThinkingDisclosure'
 
 /** One answer as the reader sees it: its thinking (when there was some), its text, and what goes under it. */
@@ -11,7 +10,6 @@ export function AnswerBlock({
   quotable = false,
   live = false,
   header,
-  citations,
   children
 }: {
   text: string
@@ -23,8 +21,6 @@ export function AnswerBlock({
   live?: boolean
   /** What sits above the thinking: the answer's search and sources. */
   header?: ReactNode
-  /** The answer's numbered sources, for the `[n]` in its text. */
-  citations?: readonly Citation[]
   children?: ReactNode
 }): React.JSX.Element {
   return (
@@ -34,10 +30,10 @@ export function AnswerBlock({
       {text !== '' &&
         (quotable ? (
           <div data-quote data-find>
-            <Markdown text={text} citations={citations} />
+            <Markdown text={text} />
           </div>
         ) : (
-          <Markdown text={text} live={live} citations={citations} />
+          <Markdown text={text} live={live} />
         ))}
       {children}
     </div>

@@ -31,14 +31,6 @@ describe('Markdown live', () => {
     expect(seen.children).toEqual(['three\nmore'])
   })
 
-  it('links the [1] of a streaming answer to its source', () => {
-    render(
-      <Markdown live text={'see [1]'} citations={[{ n: 1, url: 'https://one.example', title: 'One' }]} />
-    )
-
-    expect(screen.getByRole('link', { name: 'Source 1: One' })).toHaveAttribute('href', 'https://one.example')
-  })
-
   it('parses a finished answer once, even when it mounts again', () => {
     seen.children.length = 0
     render(<Markdown text="Reopened answer" />).unmount()

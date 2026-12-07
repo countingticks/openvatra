@@ -280,7 +280,7 @@ describe('Transcript', () => {
     const searched = (search: object): Wire =>
       transcript([input(1, 'Hi'), answer(2, { search: search as TranscriptItem['search'] })])
 
-    it('a finished answer lists its queries and sources as links', () => {
+    it('a finished answer says what it searched above the text and lists its sources under it', () => {
       show(
         searched({
           queries: ['llama news', 'llama release'],
@@ -291,20 +291,29 @@ describe('Transcript', () => {
         })
       )
 
-      expect(screen.getByText(/Searched:/)).toHaveTextContent('Searched: llama news · llama release')
+      const line = screen.getByText(/Searched:/)
+      expect(line).toHaveTextContent('Searched: llama news · llama release')
+      expect(screen.getByText('Sources:')).toBeInTheDocument()
       const list = screen.getByRole('list', { name: 'Sources' })
-      const link = within(list).getByRole('link', { name: 'Source 1: Alpha (alpha.example)' })
-      expect(link).toHaveAttribute('href', 'https://www.alpha.example/a')
-      expect(within(list).getByRole('link', { name: 'Source 2: Beta (beta.example)' })).toBeInTheDocument()
+      const items = within(list).getAllByRole('listitem')
+      expect(items.map((item) => item.textContent)).toEqual(['Alpha — alpha.example', 'Beta — beta.example'])
+      expect(within(list).getByRole('link', { name: 'Alpha' })).toHaveAttribute(
+        'href',
+        'https://www.alpha.example/a'
+      )
+      expect(within(list).getByRole('link', { name: 'Beta' })).toHaveAttribute('href', 'https://beta.example')
+      const text = screen.getByText('An answer')
+      expect(line.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(text.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 
-    it("shows the host without www, and the full URL as the chip's hint", async () => {
-      show(searched({ queries: ['q'], sources: [source(1, 'Alpha', 'https://www.alpha.example/a')] }))
+    it('a source with no title shows its site instead', () => {
+      show(searched({ queries: ['q'], sources: [source(1, '', 'https://www.alpha.example/a')] }))
 
-      const link = screen.getByRole('link', { name: /Source 1/ })
-      expect(link).toHaveTextContent('alpha.example')
-      expect(link).not.toHaveTextContent('www.')
-      expect(await showHint(link)).toHaveTextContent('https://www.alpha.example/a')
+      expect(screen.getByRole('link', { name: 'alpha.example' })).toHaveAttribute(
+        'href',
+        'https://www.alpha.example/a'
+      )
     })
 
     it('a failed search says so and shows no list', () => {
@@ -326,11 +335,11 @@ describe('Transcript', () => {
     it('a javascript: source is not a link', () => {
       show(searched({ queries: ['q'], sources: [source(1, 'Bad', 'javascript:alert(1)')] }))
 
-      expect(screen.queryByRole('link', { name: /Source 1/ })).toBeNull()
-      expect(screen.getByLabelText(/Source 1: Bad/)).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Bad' })).toBeNull()
+      expect(within(screen.getByRole('list', { name: 'Sources' })).getByText('Bad')).toBeInTheDocument()
     })
 
-    it('live: shows each stage, then the sources, then the text under them', () => {
+    it('live: shows each stage, then the Searched line, then the text with the sources under it', () => {
       const running = run({ state: 'running' })
       const { push } = show(transcript([input(1, 'Hi')], [running], running))
 
@@ -350,11 +359,12 @@ describe('Transcript', () => {
         })
       )
       expect(screen.queryByText('Reading 3 pages…')).toBeNull()
-      expect(screen.getByRole('link', { name: 'Source 1: Alpha (alpha.example)' })).toBeInTheDocument()
+      expect(screen.getByText(/Searched:/)).toHaveTextContent('Searched: q')
+      expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull()
 
       push(frame('message.delta', { text: 'Hello', n: 1 }))
       expect(screen.getByText('Hello')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /Source 1/ })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', 'https://alpha.example')
     })
 
     it('live: the model loading line wins over the search line', () => {
