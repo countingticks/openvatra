@@ -75,3 +75,48 @@ func TestExtractText(t *testing.T) {
 		})
 	}
 }
+
+// long returns a sentence-like text of 220 runes made of one word.
+func long(word string) string {
+	return strings.Repeat(word, 220/len(word)+1)[:220]
+}
+
+func TestExtractRoot(t *testing.T) {
+	cases := map[string]struct{ page, want string }{
+		"text outside main is not read": {
+			page: `<p>before</p><main><p>` + long("inside") + `</p></main><p>after</p>`,
+			want: long("inside"),
+		},
+		"first long main wins over short one": {
+			page: `<main><p>short</p></main><div role="main"><p>` + long("second") + `</p></div>`,
+			want: long("second"),
+		},
+		"largest article when no main": {
+			page: `<article><p>small</p></article><article><p>` + long("big") + `</p></article>`,
+			want: long("big"),
+		},
+		"short main and article fall back to body": {
+			page: `<header>head</header><main><p>tiny</p></main><article><p>small</p></article><p>rest</p><footer>foot</footer>`,
+			want: "tiny\nsmall\nrest",
+		},
+		"article root keeps its header and footer": {
+			page: `<header>site</header><article><header><h1>Title</h1><p>1 Jan</p></header><p>` + long("body") + `</p><footer>end</footer></article>`,
+			want: "# Title\n1 Jan\n" + long("body") + "\nend",
+		},
+		"hidden main is no candidate": {
+			page: `<div hidden><main><p>` + long("secret") + `</p></main></div><p>shown</p>`,
+			want: "shown",
+		},
+		"main inside nav has size 0": {
+			page: `<nav><main><p>` + long("menu") + `</p></main></nav><p>` + long("body") + `</p><p>` + long("more") + `</p>`,
+			want: long("body") + "\n" + long("more"),
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, text := Extract(tc.page); text != tc.want {
+				t.Errorf("text = %q, want %q", text, tc.want)
+			}
+		})
+	}
+}

@@ -24,20 +24,94 @@ var headings = map[string]string{"h1": "# ", "h2": "## ", "h3": "### ", "h4": "#
 // Extract reads an HTML page: its <title> and its readable text.
 func Extract(page string) (title, text string) {
 	doc, _ := html.Parse(strings.NewReader(strings.ToValidUTF8(page, string(utf8.RuneError)))) // a strings.Reader never fails
-	e := &extractor{}
-	e.walk(doc)
+	root, keepChrome := pickRoot(doc)
+	return findTitle(doc), render(root, keepChrome)
+}
+
+// minRoot is the size, in runes, a main or article needs to be read alone.
+const minRoot = 200
+
+// pickRoot chooses where reading starts: the first <main> with enough text, else the largest <article>, else the
+// body. Only under a main or article are <header> and <footer> read (an article's title and date line sit there).
+func pickRoot(doc *html.Node) (root *html.Node, keepChrome bool) {
+	var mains, articles []*html.Node
+	var body *html.Node
+	var find func(*html.Node)
+	find = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if skipped[n.Data] || hidden(n) {
+				return
+			}
+			switch {
+			case n.Data == "body":
+				body = n
+			case n.Data == "main" || strings.EqualFold(strings.TrimSpace(attr(n, "role")), "main"):
+				mains = append(mains, n)
+			case n.Data == "article":
+				articles = append(articles, n)
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			find(c)
+		}
+	}
+	find(doc)
+
+	size := func(n *html.Node) int { return utf8.RuneCountInString(render(n, true)) }
+	for _, m := range mains {
+		if size(m) >= minRoot {
+			return m, true
+		}
+	}
+	var best *html.Node
+	bestSize := minRoot - 1
+	for _, a := range articles {
+		if s := size(a); s > bestSize {
+			best, bestSize = a, s
+		}
+	}
+	if best != nil {
+		return best, true
+	}
+	if body == nil {
+		return doc, false
+	}
+	return body, false
+}
+
+// render reads the text under root.
+func render(root *html.Node, keepChrome bool) string {
+	e := &extractor{keepChrome: keepChrome}
+	e.walk(root)
 	e.flush()
-	return e.title, strings.Join(e.lines, "\n")
+	return strings.Join(e.lines, "\n")
+}
+
+// findTitle returns the first <title> of the document, wherever the root is.
+func findTitle(n *html.Node) string {
+	if n.Type == html.ElementNode {
+		if skipped[n.Data] || hidden(n) {
+			return ""
+		}
+		if n.Data == "title" {
+			return collapse(textOf(n))
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if t := findTitle(c); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // extractor builds the text line by line; a table row's line holds one segment per cell.
 type extractor struct {
-	title    string
-	gotTitle bool
-	lines    []string
-	prefix   string
-	segs     []*strings.Builder
-	inRow    int
+	keepChrome bool // read <header> and <footer> as blocks (the root is a main or article)
+	lines      []string
+	prefix     string
+	segs       []*strings.Builder
+	inRow      int
 }
 
 func (e *extractor) walk(n *html.Node) {
@@ -46,13 +120,8 @@ func (e *extractor) walk(n *html.Node) {
 		e.write(n.Data)
 		return
 	case html.ElementNode:
-		if skipped[n.Data] || hidden(n) {
-			return
-		}
-		if n.Data == "title" {
-			if !e.gotTitle {
-				e.title, e.gotTitle = collapse(textOf(n)), true
-			}
+		chrome := e.keepChrome && (n.Data == "header" || n.Data == "footer")
+		if (skipped[n.Data] && !chrome) || hidden(n) || n.Data == "title" {
 			return
 		}
 	case html.DocumentNode:
@@ -92,7 +161,7 @@ func (e *extractor) walk(n *html.Node) {
 		e.prefix = "- "
 		e.children(n)
 		e.flush()
-	case blocks[n.Data]:
+	case blocks[n.Data] || e.keepChrome && (n.Data == "header" || n.Data == "footer"):
 		e.flush()
 		e.children(n)
 		e.flush()
