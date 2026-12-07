@@ -3,7 +3,7 @@
 // so the real base query and event stream run against it.
 
 import { defaultEngineSettings, defaultLlamacppSettings } from '@app/features/models/modelSettings'
-import type { Choice } from '@app/core/generated'
+import type { Choice, SearchSettings } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
 import type { DownloadItem } from '@app/core/types'
 
@@ -19,7 +19,7 @@ export interface CoreRequest {
 
 type Handler = (request: CoreRequest) => { status?: number; body?: unknown }
 
-export type ConfigSection = 'engine.llamaserver' | 'provider.llamacpp' | 'chat'
+export type ConfigSection = 'engine.llamaserver' | 'provider.llamacpp' | 'chat' | 'search'
 
 export interface ConfigEntry {
   rev: number
@@ -48,6 +48,8 @@ export interface FakeCoreHttp {
   /** Every request seen. */
   requests: CoreRequest[]
   openStreams(): number
+  /** Whether a Brave key is saved: what GET /api/search answers, set by PUT and DELETE /api/search/key. */
+  searchKeySet: boolean
   /** The hello each new stream starts with; default { log: 'log-1', head: 0, reset: false }. */
   hello: { log: string; head: number; reset: boolean }
 }
@@ -165,7 +167,8 @@ export function createFakeCoreHttp(): FakeCoreHttp {
   // core's defaults at rev 1 until a test sets something else.
   const config = new Map<string, ConfigEntry>([
     ['engine.llamaserver', { rev: 1, value: { ...defaultEngineSettings } }],
-    ['provider.llamacpp', { rev: 1, value: { ...defaultLlamacppSettings } }]
+    ['provider.llamacpp', { rev: 1, value: { ...defaultLlamacppSettings } }],
+    ['search', { rev: 1, value: { provider: 'none', searxngUrl: null } }]
   ])
   const handlers = new Map<string, Handler>()
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>()
@@ -218,6 +221,7 @@ export function createFakeCoreHttp(): FakeCoreHttp {
       source: 'estimate'
     },
     hello: { log: 'log-1', head: 0, reset: false },
+    searchKeySet: false,
     fetch: async (input, init) => {
       const { signal, contentType, ...described } = describeCall(input, init)
       // Awaiting only when there is a body keeps a GET as quick as core's other answers (the stream tests count turns).
@@ -234,6 +238,20 @@ export function createFakeCoreHttp(): FakeCoreHttp {
         const answer = handler(call)
         return reply(answer.status ?? 200, answer.body)
       }
+      if (call.method === 'GET' && path === '/api/search') {
+        const { provider, searxngUrl } = config.get('search')?.value as SearchSettings
+        return reply(200, { provider, searxngUrl, keySet: fake.searchKeySet })
+      }
+      if (call.method === 'PUT' && path === '/api/search/key') {
+        fake.searchKeySet = true
+        return reply(204, undefined)
+      }
+      if (call.method === 'DELETE' && path === '/api/search/key') {
+        fake.searchKeySet = false
+        return reply(204, undefined)
+      }
+      if (call.method === 'POST' && path === '/api/search/test')
+        return reply(200, { ok: true, message: 'Search works.' })
       if (call.method === 'GET' && /^\/api\/models\/[^/]+\/fit$/.test(path)) return reply(200, fake.fit)
       if (call.method === 'GET' && path === '/api/events') return openStream(signal)
       // The sidebar always asks for the chat list: no chats unless a test answers it.
