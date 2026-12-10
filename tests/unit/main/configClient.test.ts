@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ConfigConflictError,
@@ -311,5 +313,71 @@ describe('setModelPath', () => {
       ConfigUnavailableError
     )
     expect(request).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('every core settings field survives main round trip', () => {
+  interface Schema {
+    type?: string | string[]
+    enum?: string[]
+    properties?: Record<string, Schema>
+    additionalProperties?: { $ref: string }
+  }
+  const schemas = (
+    JSON.parse(readFileSync(join(process.cwd(), 'core/api/openapi.json'), 'utf8')) as {
+      components: { schemas: Record<string, Schema> }
+    }
+  ).components.schemas
+  const props = (name: string): Record<string, Schema> => schemas[name].properties ?? {}
+
+  /** One value with every property set; the last enum member, so `build` isn't one main's types list first. */
+  const sample = (schema: Schema, name: string): unknown => {
+    const types = [schema.type].flat()
+    if (schema.enum) return schema.enum[schema.enum.length - 1]
+    if (types.includes('string')) return 's'
+    if (types.includes('integer')) return 4096
+    if (
+      types.includes('object') &&
+      schema.additionalProperties?.$ref === '#/components/schemas/ModelOptions'
+    ) {
+      return { m: sampleObject('ModelOptions') }
+    }
+    throw new Error(`no sample for property ${name}: extend this table`)
+  }
+  const sampleObject = (name: string): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(props(name)).map(([key, schema]) => [key, sample(schema, key)]))
+
+  const put = (call: unknown[]): { value: Record<string, unknown> } =>
+    JSON.parse((call[1] as RequestInit).body as string)
+
+  it("every LlamaServerSettings property survives setModelPath('llamaServer')", async () => {
+    const value = sampleObject('LlamaServerSettings')
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json({ ...engineEntry(1), value }))
+      .mockResolvedValueOnce(json(engineEntry(2)))
+
+    await createConfigClient(request).setModelPath('llamaServer', 'P')
+
+    const sent = put(request.mock.calls[1]).value
+    expect(sent).toEqual({ ...value, path: 'P' })
+    expect(Object.keys(sent)).toEqual(expect.arrayContaining(Object.keys(props('LlamaServerSettings'))))
+  })
+
+  it("every LlamaCppSettings and ModelOptions property survives setModelPath('modelsDir')", async () => {
+    const value = sampleObject('LlamaCppSettings')
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json({ ...llamacppEntry(1), value }))
+      .mockResolvedValueOnce(json(llamacppEntry(2)))
+
+    await createConfigClient(request).setModelPath('modelsDir', 'P')
+
+    const sent = put(request.mock.calls[1]).value
+    expect(sent).toEqual({ ...value, modelsDir: 'P' })
+    expect(Object.keys(sent)).toEqual(expect.arrayContaining(Object.keys(props('LlamaCppSettings'))))
+    expect(Object.keys((sent.options as Record<string, object>).m)).toEqual(
+      expect.arrayContaining(Object.keys(props('ModelOptions')))
+    )
   })
 })
