@@ -54,6 +54,10 @@ type Config struct {
 	// Image reads an image part's bytes by its Ref; nil = a request with an image part fails before it is sent.
 	// provider.ErrImageGone sends the image as a line saying it is no longer available.
 	Image func(ctx context.Context, ref string) (mime string, data []byte, err error)
+	// Key is what the user set for model id that its server starts with (its options, the models folder, the
+	// resolved engine path). A change reloads the model on its next request. Read before the slot lock, so it may do
+	// cheap I/O. nil means a loaded model never reloads for its settings.
+	Key func(id string, embedding bool) string
 }
 
 // Measurement is what one chat load or answer measured, for the spec the plan gave.
@@ -71,6 +75,7 @@ const speedsKept = 5
 // loaded is one model's life in a slot: loading, then ready (or failed).
 type loaded struct {
 	id    string
+	key   string // Config.Key when it was planned
 	spec  engine.Spec
 	inst  engine.Instance // set before ready is closed, nil when the load failed
 	ready chan struct{}   // closed when loading has finished, either way
@@ -174,18 +179,23 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 		}
 	}
 	s := &r.slots[kind]
+	key := ""
+	if r.cfg.Key != nil {
+		key = r.cfg.Key(model, kind == provider.KindEmbedding)
+	}
 
 	s.mu.Lock()
 	l := s.cur
-	// A server that exited by itself counts as absent even before its watcher empties the slot.
-	if l == nil || l.id != model || exited(l) {
+	// Changed settings swap like another model. A server that exited by itself counts as absent even before its
+	// watcher empties the slot.
+	if l == nil || l.id != model || l.key != key || exited(l) {
 		// Plan first, so an unknown id fails without unloading what is running.
 		spec, err := r.cfg.Plan(model, kind == provider.KindEmbedding)
 		if err != nil {
 			s.mu.Unlock()
 			return nil, nil, err
 		}
-		next := &loaded{id: model, spec: spec, ready: make(chan struct{})}
+		next := &loaded{id: model, key: key, spec: spec, ready: make(chan struct{})}
 		old := s.cur
 		if old != nil {
 			cancelIdle(old)

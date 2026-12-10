@@ -743,3 +743,119 @@ func TestRequestOnCrashedServerArmsNoIdleTimer(t *testing.T) {
 	clock.Advance(16 * time.Minute)
 	holds(t, "no stop after the idle timeout", func() bool { return equal(ev.get(), []string{"start a"}) })
 }
+
+// keyProvider is a provider whose settings key is key, counting its plans; failFrom > 0 makes that plan and every
+// later one fail with provider.ErrUnknownModel.
+type keyProvider struct {
+	*Provider
+	ev    *eventLog
+	key   atomic.Value
+	plans atomic.Int32
+}
+
+func newKeyProvider(failFrom int32) *keyProvider {
+	k := &keyProvider{ev: &eventLog{}}
+	k.key.Store("one")
+	k.Provider = New(Config{
+		Plan: func(id string, embedding bool) (engine.Spec, error) {
+			if n := k.plans.Add(1); failFrom > 0 && n >= failFrom {
+				return engine.Spec{}, provider.ErrUnknownModel
+			}
+			return testPlan(id, embedding)
+		},
+		Start:          testStart(k.ev, nil),
+		EmbeddingModel: func() string { return "embed" },
+		LoadTimeout:    time.Second,
+		Key:            func(string, bool) string { return k.key.Load().(string) },
+	})
+	return k
+}
+
+// use acquires id of kind and releases it at once.
+func (k *keyProvider) use(t *testing.T, kind provider.Kind, id string) {
+	t.Helper()
+	_, release, err := k.Acquire(context.Background(), kind, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+func TestSameKeyLoadsOnce(t *testing.T) {
+	k := newKeyProvider(0)
+	k.use(t, provider.KindChat, "a")
+	k.use(t, provider.KindChat, "a")
+	if got := k.ev.get(); !equal(got, []string{"start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+}
+
+func TestChangedKeyReloads(t *testing.T) {
+	for _, tc := range []struct {
+		kind provider.Kind
+		id   string
+	}{{provider.KindChat, "a"}, {provider.KindEmbedding, "embed"}} {
+		t.Run(tc.id, func(t *testing.T) {
+			k := newKeyProvider(0)
+			k.use(t, tc.kind, tc.id)
+			k.key.Store("two")
+			k.use(t, tc.kind, tc.id)
+			if got := k.ev.get(); !equal(got, []string{"start " + tc.id, "stop " + tc.id, "start " + tc.id}) {
+				t.Fatalf("events = %v", got)
+			}
+			if n := k.plans.Load(); n != 2 {
+				t.Fatalf("Plan called %d times, want 2", n)
+			}
+		})
+	}
+}
+
+func TestChangedKeyWaitsForRequestsOnTheOldServer(t *testing.T) {
+	k := newKeyProvider(0)
+	_, releaseA, err := k.Acquire(context.Background(), provider.KindChat, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k.key.Store("two")
+	reloaded := make(chan error, 1)
+	go func() {
+		_, release, err := k.Acquire(context.Background(), provider.KindChat, "a")
+		if err == nil {
+			release()
+		}
+		reloaded <- err
+	}()
+
+	select {
+	case <-reloaded:
+		t.Fatal("reload finished while the old server was still serving")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := k.ev.get(); !equal(got, []string{"start a"}) {
+		t.Fatalf("events before release = %v", got)
+	}
+
+	releaseA()
+	if err := <-reloaded; err != nil {
+		t.Fatal(err)
+	}
+	if got := k.ev.get(); !equal(got, []string{"start a", "stop a", "start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+}
+
+func TestChangedKeyWhosePlanFailsKeepsTheServer(t *testing.T) {
+	k := newKeyProvider(2)
+	k.use(t, provider.KindChat, "a")
+	k.key.Store("two")
+	if _, _, err := k.Acquire(context.Background(), provider.KindChat, "a"); !errors.Is(err, provider.ErrUnknownModel) {
+		t.Fatalf("err = %v, want provider.ErrUnknownModel", err)
+	}
+	if got := k.ev.get(); !equal(got, []string{"start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+	if st := k.States(); !onlyReady("a")(st) {
+		t.Fatalf("states = %+v, want a ready", st)
+	}
+}
