@@ -99,5 +99,37 @@
     "args": "--jinja",
     "dropped": ["--verbosity"]
   },
-  { "name": "empty text", "text": "", "args": "", "dropped": [] }
+  { "name": "empty text", "text": "", "args": "", "dropped": [] },
+  {
+    "name": "a network flag is dropped by name",
+    "text": "--metrics --jinja",
+    "args": "--jinja",
+    "dropped": ["--metrics"]
+  },
+  {
+    "name": "a path flag takes its value",
+    "text": "--log-file \"D:\\My Logs\\a.log\" --temp 0.7",
+    "args": "--temp 0.7",
+    "dropped": ["--log-file"]
+  },
+  {
+    "name": "a token is never kept in dropped",
+    "text": "-hft=hf_secret -c 8192",
+    "args": "",
+    "context": 8192,
+    "dropped": ["-hft"]
+  },
+  {
+    "name": "two-value flag",
+    "text": "--control-vector-layer-range 1 20 --jinja",
+    "args": "--jinja",
+    "dropped": ["--control-vector-layer-range"]
+  },
+  {
+    "name": "flag at the end without its value",
+    "text": "--jinja --rpc",
+    "args": "--jinja",
+    "dropped": ["--rpc"]
+  },
+  { "name": "turn-off form is kept", "text": "--no-webui", "args": "--no-webui", "dropped": [] }
 ]

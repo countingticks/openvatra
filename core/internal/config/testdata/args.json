@@ -138,5 +138,35 @@
     "name": "reserved -lv",
     "text": "-lv 4",
     "error": "-lv is set by OpenVatra and can't be changed."
+  },
+  {
+    "name": "reserved --metrics",
+    "text": "--jinja --metrics",
+    "error": "--metrics is set by OpenVatra and can't be changed."
+  },
+  {
+    "name": "reserved --connect",
+    "text": "--connect",
+    "error": "--connect is set by OpenVatra and can't be changed."
+  },
+  {
+    "name": "reserved --log-file with =",
+    "text": "--log-file=x.log",
+    "error": "--log-file is set by OpenVatra and can't be changed."
+  },
+  {
+    "name": "reserved -hft",
+    "text": "-hft abc",
+    "error": "-hft is set by OpenVatra and can't be changed."
+  },
+  {
+    "name": "reserved --control-vector-layer-range",
+    "text": "--control-vector-layer-range 1 2",
+    "error": "--control-vector-layer-range is set by OpenVatra and can't be changed."
+  },
+  {
+    "name": "turn-off forms are allowed",
+    "text": "--no-webui --no-slots -no-ag",
+    "args": ["--no-webui", "--no-slots", "-no-ag"]
   }
 ]

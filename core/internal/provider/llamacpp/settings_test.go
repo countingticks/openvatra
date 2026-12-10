@@ -64,7 +64,7 @@ func TestSettingsValidateNamesTheField(t *testing.T) {
 
 	ok := DefaultSettings()
 	ok.ModelsDir, ok.EmbeddingModel, ok.IdleUnloadMinutes = settingsPtr(abs), settingsPtr("nomic"), nil
-	ok.Options["m"] = ModelOptions{Args: `--temp 0.7 --no-mmproj --chat-template-file "C:\my templates\t.jinja"`}
+	ok.Options["m"] = ModelOptions{Args: `--temp 0.7 --no-mmproj --alias "my model"`}
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("valid value rejected: %v", err)
 	}
