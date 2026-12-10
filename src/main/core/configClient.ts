@@ -19,6 +19,7 @@ export type ModelOptions = {
   args?: string
   context?: number | null
   placement?: 'auto' | 'gpu' | 'experts' | 'layers' | 'cpu'
+  speculative?: 'auto' | 'off'
 }
 
 /** The provider.llamacpp section: where the models are and how they run. */
@@ -38,30 +39,22 @@ export interface SectionEntry<V, E> {
 export type EngineEntry = SectionEntry<EngineSection, { path: string }>
 export type LlamacppEntry = SectionEntry<LlamacppSection, { modelsDir: string }>
 
-// core's own rules, not the UI's narrower ones (e.g. any 1–1440 minutes), so a value the UI can't pick never makes
-// the whole section unreadable.
-const engineSchema = z.object({
+// These schemas check only what main reads (rev, the two paths, that options is an object of objects) and keep every
+// other field as core sent it, so a PUT hands core back what it GOT, including fields this file doesn't know. Core
+// stays the validator: a bad value it gets back is its 400 invalid_config.
+const engineSchema = z.looseObject({
   rev: z.number().int().min(0),
-  value: z.object({ path: z.string().nullable(), build: z.enum(engines) }),
-  effective: z.object({ path: z.string() })
+  value: z.looseObject({ path: z.string().nullable() }),
+  effective: z.looseObject({ path: z.string() })
 })
 
-const llamacppSchema = z.object({
+const llamacppSchema = z.looseObject({
   rev: z.number().int().min(0),
-  value: z.object({
+  value: z.looseObject({
     modelsDir: z.string().nullable(),
-    embeddingModel: z.string().nullable(),
-    idleUnloadMinutes: z.number().int().min(1).max(1440).nullable(),
-    options: z.record(
-      z.string(),
-      z.object({
-        args: z.string().optional(),
-        context: z.number().int().min(2048).max(1048576).nullable().optional(),
-        placement: z.enum(['auto', 'gpu', 'experts', 'layers', 'cpu']).optional()
-      })
-    )
+    options: z.record(z.string(), z.looseObject({}))
   }),
-  effective: z.object({ modelsDir: z.string() })
+  effective: z.looseObject({ modelsDir: z.string() })
 })
 
 /** The PUT carried a rev core no longer has; `current` is core's entry of that section now. */
@@ -100,11 +93,11 @@ export interface ConfigClient {
   setModelPath(target: PickTarget, path: string): Promise<void>
 }
 
-function parser<E>(schema: z.ZodType<E>): (body: unknown) => E {
+function parser<E>(schema: z.ZodType): (body: unknown) => E {
   return (body) => {
     const result = schema.safeParse(body)
     if (!result.success) throw new Error('core sent a malformed config')
-    return result.data
+    return result.data as E
   }
 }
 
@@ -166,7 +159,6 @@ async function setField<V, E extends SectionEntry<V, unknown>>(
 }
 
 export function createConfigClient(request: Request): ConfigClient {
-  // The schemas allow any minutes core accepts; the types name the UI's choices, so this is a widening on purpose.
   const engine = section<EngineSection, EngineEntry>(
     request,
     '/api/config/engine.llamaserver',

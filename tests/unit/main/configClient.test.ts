@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ConfigConflictError,
@@ -42,7 +44,7 @@ const sections = [
     path: '/api/config/engine.llamaserver',
     entry: (rev: number): unknown => engineEntry(rev),
     value: engineValue as unknown,
-    malformed: { ...engineEntry(1), value: { ...engineValue, build: 'vulkan' } },
+    malformed: { ...engineEntry(1), value: { ...engineValue, path: 5 } },
     get: (client: ConfigClient) => client.getEngine(),
     put: (client: ConfigClient, rev: number) => client.putEngine(rev, engineValue)
   },
@@ -51,7 +53,7 @@ const sections = [
     path: '/api/config/provider.llamacpp',
     entry: (rev: number): unknown => llamacppEntry(rev),
     value: llamacppValue as unknown,
-    malformed: { ...llamacppEntry(1), value: { ...llamacppValue, idleUnloadMinutes: 0 } },
+    malformed: { ...llamacppEntry(1), value: { ...llamacppValue, modelsDir: 5 } },
     get: (client: ConfigClient) => client.getLlamacpp(),
     put: (client: ConfigClient, rev: number) => client.putLlamacpp(rev, llamacppValue)
   }
@@ -128,8 +130,9 @@ describe.each(sections)('config client: $name', (section) => {
   })
 
   it.each([
-    ['a value core would refuse', section.malformed],
-    ['missing effective', { rev: 1, value: section.value }]
+    ['a read field of the wrong type', section.malformed],
+    ['missing effective', { rev: 1, value: section.value }],
+    ['a negative rev', { ...(section.entry(1) as object), rev: -1 }]
   ])('a malformed answer is refused (%s)', async (_case, body) => {
     const request = vi.fn<Request>().mockResolvedValue(json(body))
 
@@ -141,6 +144,40 @@ describe.each(sections)('config client: $name', (section) => {
     const request = vi.fn<Request>().mockRejectedValue(down)
 
     await expect(section.get(createConfigClient(request))).rejects.toBe(down)
+  })
+})
+
+describe('fields main does not read', () => {
+  it.each([
+    [
+      'build: rocm',
+      () =>
+        createConfigClient(
+          vi
+            .fn<Request>()
+            .mockResolvedValue(json({ ...engineEntry(1), value: { ...engineValue, build: 'rocm' } }))
+        ).getEngine()
+    ],
+    [
+      'idleUnloadMinutes: 0',
+      () =>
+        createConfigClient(
+          vi
+            .fn<Request>()
+            .mockResolvedValue(
+              json({ ...llamacppEntry(1), value: { ...llamacppValue, idleUnloadMinutes: 0 } })
+            )
+        ).getLlamacpp()
+    ]
+  ])('a section with %s reads', async (_case, read) => {
+    await expect(read()).resolves.toMatchObject({ rev: 1 })
+  })
+
+  it('options that are not an object of objects are malformed', async () => {
+    const body = { ...llamacppEntry(1), value: { ...llamacppValue, options: { qwen: 'x' } } }
+    const request = vi.fn<Request>().mockResolvedValue(json(body))
+
+    await expect(createConfigClient(request).getLlamacpp()).rejects.toThrow('core sent a malformed config')
   })
 })
 
@@ -193,6 +230,47 @@ describe('setModelPath', () => {
     })
   })
 
+  it("'modelsDir' keeps fields main does not know, in value and in options", async () => {
+    const value = {
+      ...llamacppValue,
+      future: 1,
+      options: { qwen: { args: '--jinja', speculative: 'off', later: true } }
+    }
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json({ ...llamacppEntry(3), value }))
+      .mockResolvedValueOnce(json(llamacppEntry(4)))
+
+    await createConfigClient(request).setModelPath('modelsDir', 'E:\\Models')
+
+    expect(put(request.mock.calls[1])).toEqual({ rev: 3, value: { ...value, modelsDir: 'E:\\Models' } })
+  })
+
+  it("'llamaServer' keeps fields main does not know", async () => {
+    const value = { ...engineValue, extra: 'x' }
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json({ ...engineEntry(3), value }))
+      .mockResolvedValueOnce(json(engineEntry(4)))
+
+    await createConfigClient(request).setModelPath('llamaServer', 'C:\\llama.exe')
+
+    expect(put(request.mock.calls[1])).toEqual({ rev: 3, value: { ...value, path: 'C:\\llama.exe' } })
+  })
+
+  it("a conflict's current keeps its unknown fields on the second PUT", async () => {
+    const current = { ...engineEntry(5), value: { ...engineValue, future: 2 } }
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json(engineEntry(3)))
+      .mockResolvedValueOnce(json({ error: 'config_conflict', message: 'changed', current }, 409))
+      .mockResolvedValueOnce(json(engineEntry(6)))
+
+    await createConfigClient(request).setModelPath('llamaServer', 'C:\\llama.exe')
+
+    expect(put(request.mock.calls[2]).value).toMatchObject({ future: 2 })
+  })
+
   it('a conflict PUTs again on the current entry, keeping its other values', async () => {
     const current = engineEntry(5, { path: null, build: 'cuda' })
     const request = vi
@@ -235,5 +313,71 @@ describe('setModelPath', () => {
       ConfigUnavailableError
     )
     expect(request).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('every core settings field survives main round trip', () => {
+  interface Schema {
+    type?: string | string[]
+    enum?: string[]
+    properties?: Record<string, Schema>
+    additionalProperties?: { $ref: string }
+  }
+  const schemas = (
+    JSON.parse(readFileSync(join(process.cwd(), 'core/api/openapi.json'), 'utf8')) as {
+      components: { schemas: Record<string, Schema> }
+    }
+  ).components.schemas
+  const props = (name: string): Record<string, Schema> => schemas[name].properties ?? {}
+
+  /** One value with every property set; the last enum member, so `build` isn't one main's types list first. */
+  const sample = (schema: Schema, name: string): unknown => {
+    const types = [schema.type].flat()
+    if (schema.enum) return schema.enum[schema.enum.length - 1]
+    if (types.includes('string')) return 's'
+    if (types.includes('integer')) return 4096
+    if (
+      types.includes('object') &&
+      schema.additionalProperties?.$ref === '#/components/schemas/ModelOptions'
+    ) {
+      return { m: sampleObject('ModelOptions') }
+    }
+    throw new Error(`no sample for property ${name}: extend this table`)
+  }
+  const sampleObject = (name: string): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(props(name)).map(([key, schema]) => [key, sample(schema, key)]))
+
+  const put = (call: unknown[]): { value: Record<string, unknown> } =>
+    JSON.parse((call[1] as RequestInit).body as string)
+
+  it("every LlamaServerSettings property survives setModelPath('llamaServer')", async () => {
+    const value = sampleObject('LlamaServerSettings')
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json({ ...engineEntry(1), value }))
+      .mockResolvedValueOnce(json(engineEntry(2)))
+
+    await createConfigClient(request).setModelPath('llamaServer', 'P')
+
+    const sent = put(request.mock.calls[1]).value
+    expect(sent).toEqual({ ...value, path: 'P' })
+    expect(Object.keys(sent)).toEqual(expect.arrayContaining(Object.keys(props('LlamaServerSettings'))))
+  })
+
+  it("every LlamaCppSettings and ModelOptions property survives setModelPath('modelsDir')", async () => {
+    const value = sampleObject('LlamaCppSettings')
+    const request = vi
+      .fn<Request>()
+      .mockResolvedValueOnce(json({ ...llamacppEntry(1), value }))
+      .mockResolvedValueOnce(json(llamacppEntry(2)))
+
+    await createConfigClient(request).setModelPath('modelsDir', 'P')
+
+    const sent = put(request.mock.calls[1]).value
+    expect(sent).toEqual({ ...value, modelsDir: 'P' })
+    expect(Object.keys(sent)).toEqual(expect.arrayContaining(Object.keys(props('LlamaCppSettings'))))
+    expect(Object.keys((sent.options as Record<string, object>).m)).toEqual(
+      expect.arrayContaining(Object.keys(props('ModelOptions')))
+    )
   })
 })
