@@ -146,3 +146,25 @@ func TestUpgradeOptionsLogsEachDroppedFlag(t *testing.T) {
 		t.Errorf("log = %s, want a Warn line with the model and the flag", log)
 	}
 }
+
+func TestUpgradeOptionsDropsAReservedNetworkFlag(t *testing.T) {
+	db := openDB(t, t.TempDir())
+	seedProvider(t, db, row(`{"qwen":{"args":"--connect --api-key-file D:\\k.txt --jinja"}}`))
+
+	rev, options, log := upgrade(t, db)
+
+	if rev != 2 || options["qwen"].Args != "--jinja" {
+		t.Errorf("rev %d, qwen = %+v; want rev 2 and --jinja", rev, options["qwen"])
+	}
+	if n := strings.Count(log, "level=INFO"); n != 1 {
+		t.Errorf("Info lines = %d, want 1: %s", n, log)
+	}
+	for _, flag := range []string{"flag=--connect", "flag=--api-key-file"} {
+		if !strings.Contains(log, flag) {
+			t.Errorf("log lacks %s: %s", flag, log)
+		}
+	}
+	if strings.Contains(log, "k.txt") {
+		t.Errorf("log carries a path: %s", log)
+	}
+}
