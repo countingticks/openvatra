@@ -22,6 +22,9 @@ const DefaultLoadTimeout = 3 * time.Minute
 
 const stopGrace = 5 * time.Second
 
+// crashedMessage is the model's error after its server exited without being asked to.
+const crashedMessage = "The model stopped unexpectedly."
+
 // Config wires the provider to the outside world.
 type Config struct {
 	// Plan turns a model id into what to start, or returns provider.ErrUnknownModel. Called under the slot lock, before
@@ -174,7 +177,8 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 
 	s.mu.Lock()
 	l := s.cur
-	if l == nil || l.id != model {
+	// A server that exited by itself counts as absent even before its watcher empties the slot.
+	if l == nil || l.id != model || exited(l) {
 		// Plan first, so an unknown id fails without unloading what is running.
 		spec, err := r.cfg.Plan(model, kind == provider.KindEmbedding)
 		if err != nil {
@@ -210,6 +214,37 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 	}
 	var once sync.Once
 	return l, func() { once.Do(func() { r.finish(s, l) }) }, nil
+}
+
+// exited reports whether l loaded and its server has since stopped. The caller holds the slot's mutex.
+func exited(l *loaded) bool {
+	select {
+	case <-l.ready:
+	default:
+		return false
+	}
+	return l.err == nil && l.inst.State() == engine.StateStopped
+}
+
+// watchExit empties the slot when l's server exits while l is still current, and records the crash. Every intended
+// stop replaces s.cur before stopping the server, so it never counts as a crash. A crashed l is not stopped: its
+// process is gone, and requests still holding it fail on their own call.
+func (r *Provider) watchExit(s *slot, l *loaded) {
+	<-l.inst.Wait()
+	s.mu.Lock()
+	crashed := s.cur == l
+	if crashed {
+		s.cur = nil
+		cancelIdle(l)
+	}
+	s.mu.Unlock()
+	if !crashed {
+		return
+	}
+	r.mu.Lock()
+	r.lastErr[l.id] = crashedMessage
+	r.mu.Unlock()
+	r.notify()
 }
 
 // finish ends one request's hold on l; when it was the last, the idle clock starts.
@@ -326,6 +361,9 @@ func (r *Provider) load(s *slot, old, next *loaded, after <-chan struct{}) {
 	delete(r.lastErr, next.id)
 	r.mu.Unlock()
 	close(next.ready)
+	if inst.Wait() != nil { // nil: the instance cannot report its exit
+		go r.watchExit(s, next)
+	}
 	// Every waiter may have given up while we loaded; then nobody will release.
 	// A request that already finished after ready closed armed the timer; arming
 	// again here would restart its countdown late.
