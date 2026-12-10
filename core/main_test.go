@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
 	"github.com/countingticks/openvatra/core/internal/engine"
 	"github.com/countingticks/openvatra/core/internal/engine/llamaserver"
@@ -722,6 +723,58 @@ func TestSplitModelsRowsRegisterIntact(t *testing.T) {
 				t.Fatalf("log = %s", log.String())
 			}
 		})
+	}
+}
+
+func TestModelKeyFuncIncludesTheEnginePath(t *testing.T) {
+	resolve := func() llamacpp.Resolved { return llamacpp.DefaultSettings().Resolve("") }
+	key := func(path string) string {
+		return modelKeyFunc(resolve, func() llamaserver.Build { return llamaserver.Build{Path: path} })("m", false)
+	}
+	if key(`C:\engines\bundled\llama-server.exe`) == key(`C:\engines\b1-cuda\llama-server.exe`) {
+		t.Fatal("two builds gave the same key")
+	}
+}
+
+func TestNotifyOnModelSections(t *testing.T) {
+	st, err := store.Open(t.TempDir(), event.NewBus(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	registerSections(cfg, llamaserver.Env{}, "")
+	put := func(section string) {
+		t.Helper()
+		e, err := cfg.Section(section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cfg.Put(section, e.Rev, e.Value); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	calls := 0
+	cancel := notifyOnModelSections(cfg, func() { calls++ }) // Put calls subscribers on its own goroutine
+	for _, section := range []string{llamaserver.ID, llamacpp.ID} {
+		before := calls
+		put(section)
+		if calls != before+1 {
+			t.Errorf("a put of %s notified %d times, want once", section, calls-before)
+		}
+	}
+	before := calls
+	put(chats.ID)
+	if calls != before {
+		t.Errorf("a put of %s notified %d times, want none", chats.ID, calls-before)
+	}
+
+	cancel()
+	before = calls
+	put(llamacpp.ID)
+	if calls != before {
+		t.Errorf("a put after cancel notified %d times, want none", calls-before)
 	}
 }
 

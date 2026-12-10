@@ -23,6 +23,17 @@ type fakeInstance struct {
 	// measured is what the server reported while it loaded; the zero value reports nothing.
 	measured engine.Resources
 	asked    *atomic.Int32 // counts Measured calls; nil = not counted
+	// exited is closed when the server exits, by itself (exit) or when stopped; nil = it never reports an exit.
+	exited   chan struct{}
+	exitOnce sync.Once
+	stopped  atomic.Bool // the process is gone, without exited saying so
+}
+
+// exit makes the server exit by itself.
+func (f *fakeInstance) exit() {
+	if f.exited != nil {
+		f.exitOnce.Do(func() { close(f.exited) })
+	}
 }
 
 // recorder collects what Config.Record is given.
@@ -57,15 +68,28 @@ func (r *recorder) waitRecorded(t *testing.T, n int) []Measurement {
 	return nil
 }
 
-func (f *fakeInstance) Stop(time.Duration) { f.events.add("stop " + f.id) }
+func (f *fakeInstance) Stop(time.Duration) {
+	f.events.add("stop " + f.id)
+	f.exit() // a real server exits when stopped
+}
 func (f *fakeInstance) BaseURL() string {
 	if f.url != "" {
 		return f.url
 	}
 	return "http://" + f.id
 }
-func (f *fakeInstance) State() engine.State   { return engine.StateReady }
-func (f *fakeInstance) Wait() <-chan struct{} { return nil }
+func (f *fakeInstance) State() engine.State {
+	if f.stopped.Load() {
+		return engine.StateStopped
+	}
+	select {
+	case <-f.exited: // a nil channel never selects
+		return engine.StateStopped
+	default:
+		return engine.StateReady
+	}
+}
+func (f *fakeInstance) Wait() <-chan struct{} { return f.exited }
 func (f *fakeInstance) Measured() (engine.Resources, bool) {
 	if f.asked != nil {
 		f.asked.Add(1)
@@ -73,8 +97,17 @@ func (f *fakeInstance) Measured() (engine.Resources, bool) {
 	return f.measured, f.measured.Known
 }
 
-// testStart records the start and runs startFn (nil: succeeds at once).
+// testStart records the start and runs startFn (nil: succeeds at once). Its instances exit when stopped.
 func testStart(events *eventLog, startFn func(id string) func() error) func(context.Context, engine.Spec) (engine.Instance, error) {
+	return startKeeping(events, startFn, nil)
+}
+
+// testStartKeep is testStart that keeps each model's latest instance in keep, so a test can make it exit.
+func testStartKeep(events *eventLog, keep *instances) func(context.Context, engine.Spec) (engine.Instance, error) {
+	return startKeeping(events, nil, keep)
+}
+
+func startKeeping(events *eventLog, startFn func(id string) func() error, keep *instances) func(context.Context, engine.Spec) (engine.Instance, error) {
 	return func(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
 		events.add("start " + spec.Model)
 		if startFn != nil {
@@ -84,8 +117,33 @@ func testStart(events *eventLog, startFn func(id string) func() error) func(cont
 				}
 			}
 		}
-		return &fakeInstance{id: spec.Model, events: events}, nil
+		inst := &fakeInstance{id: spec.Model, events: events, exited: make(chan struct{})}
+		if keep != nil {
+			keep.put(inst)
+		}
+		return inst, nil
 	}
+}
+
+// instances holds the latest started instance per model id.
+type instances struct {
+	mu sync.Mutex
+	m  map[string]*fakeInstance
+}
+
+func (k *instances) put(f *fakeInstance) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.m == nil {
+		k.m = map[string]*fakeInstance{}
+	}
+	k.m[f.id] = f
+}
+
+func (k *instances) get(id string) *fakeInstance {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.m[id]
 }
 
 func testPlan(id string, embedding bool) (engine.Spec, error) {
@@ -506,5 +564,298 @@ func TestModels(t *testing.T) {
 	got, err = New(Config{}).Models(context.Background())
 	if err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("nil List: Models = %#v, %v; want an empty list", got, err)
+	}
+}
+
+// waitStates polls p.States until want accepts them, with a deadline.
+func waitStates(t *testing.T, p *Provider, want func([]provider.ModelState) bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if want(p.States()) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("states = %+v", p.States())
+}
+
+// holds checks that ok stays true for a short while: what a background goroutine might still break.
+func holds(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	until := time.Now().Add(50 * time.Millisecond)
+	for time.Now().Before(until) {
+		if !ok() {
+			t.Fatalf("%s no longer holds", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// onlyReady accepts states that hold exactly id, ready, with no error.
+func onlyReady(id string) func([]provider.ModelState) bool {
+	return func(st []provider.ModelState) bool {
+		return len(st) == 1 && st[0].ID == id && st[0].State == provider.StateReady && st[0].Error == ""
+	}
+}
+
+func newKeepProvider(ev *eventLog, keep *instances, clock *fakeClock) *Provider {
+	cfg := Config{
+		Plan:           testPlan,
+		Start:          testStartKeep(ev, keep),
+		EmbeddingModel: func() string { return "embed" },
+		LoadTimeout:    time.Second,
+	}
+	if clock != nil {
+		cfg.IdleTimeout = func(string) time.Duration { return 15 * time.Minute }
+		cfg.AfterFunc = clock.AfterFunc
+	}
+	return New(cfg)
+}
+
+func TestServerThatExitsByItselfLeavesTheSlot(t *testing.T) {
+	for _, tc := range []struct {
+		kind provider.Kind
+		id   string
+	}{{provider.KindChat, "a"}, {provider.KindEmbedding, "embed"}} {
+		t.Run(tc.id, func(t *testing.T) {
+			ev, keep := &eventLog{}, &instances{}
+			p := newKeepProvider(ev, keep, nil)
+			_, release, err := p.Acquire(context.Background(), tc.kind, tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release()
+
+			keep.get(tc.id).exit()
+			waitStates(t, p, func(st []provider.ModelState) bool {
+				return len(st) == 1 && st[0].ID == tc.id && st[0].State == provider.StateError && st[0].Error == crashedMessage
+			})
+			if got := ev.get(); !equal(got, []string{"start " + tc.id}) {
+				t.Fatalf("events = %v, want no stop for a server that exited by itself", got)
+			}
+
+			_, release, err = p.Acquire(context.Background(), tc.kind, tc.id)
+			if err != nil {
+				t.Fatalf("reload: %v", err)
+			}
+			release()
+			if got := ev.get(); !equal(got, []string{"start " + tc.id, "start " + tc.id}) {
+				t.Fatalf("events = %v", got)
+			}
+			if st := p.States(); !onlyReady(tc.id)(st) {
+				t.Fatalf("states = %+v, want %s ready with no error", st, tc.id)
+			}
+		})
+	}
+}
+
+func TestIntendedStopIsNotACrash(t *testing.T) {
+	cases := map[string]struct {
+		stop   func(t *testing.T, p *Provider, clock *fakeClock)
+		events []string
+		want   func([]provider.ModelState) bool
+	}{
+		"unload": {
+			stop:   func(_ *testing.T, p *Provider, _ *fakeClock) { p.Unload("a") },
+			events: []string{"start a", "stop a"},
+			want:   func(st []provider.ModelState) bool { return len(st) == 0 },
+		},
+		"swap": {
+			stop: func(t *testing.T, p *Provider, _ *fakeClock) {
+				_, release, err := p.Acquire(context.Background(), provider.KindChat, "b")
+				if err != nil {
+					t.Fatal(err)
+				}
+				release()
+			},
+			events: []string{"start a", "stop a", "start b"},
+			want:   onlyReady("b"),
+		},
+		"idle unload": {
+			stop:   func(_ *testing.T, _ *Provider, clock *fakeClock) { clock.Advance(15 * time.Minute) },
+			events: []string{"start a", "stop a"},
+			want:   func(st []provider.ModelState) bool { return len(st) == 0 },
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ev, keep, clock := &eventLog{}, &instances{}, &fakeClock{}
+			p := newKeepProvider(ev, keep, clock)
+			_, release, err := p.Acquire(context.Background(), provider.KindChat, "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			release()
+
+			tc.stop(t, p, clock)
+			waitFor(t, ev, tc.events...)
+			<-keep.get("a").Wait() // the stop made the server exit
+			waitStates(t, p, tc.want)
+			holds(t, "states with no error for a", func() bool { return tc.want(p.States()) })
+		})
+	}
+}
+
+func TestStoppedServerWithoutExitSignalReloads(t *testing.T) {
+	ev, keep := &eventLog{}, &instances{}
+	p := New(Config{
+		Plan: testPlan,
+		Start: func(_ context.Context, spec engine.Spec) (engine.Instance, error) {
+			ev.add("start " + spec.Model)
+			inst := &fakeInstance{id: spec.Model, events: ev} // exited nil: no watcher
+			keep.put(inst)
+			return inst, nil
+		},
+		EmbeddingModel: func() string { return "embed" },
+		LoadTimeout:    time.Second,
+	})
+	_, release, err := p.Acquire(context.Background(), provider.KindChat, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	keep.get("a").stopped.Store(true)
+	_, release, err = p.Acquire(context.Background(), provider.KindChat, "a")
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	release()
+	if got := ev.get(); !equal(got, []string{"start a", "stop a", "start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+}
+
+func TestRequestOnCrashedServerArmsNoIdleTimer(t *testing.T) {
+	ev, keep, clock := &eventLog{}, &instances{}, &fakeClock{}
+	p := newKeepProvider(ev, keep, clock)
+	_, release, err := p.Acquire(context.Background(), provider.KindChat, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keep.get("a").exit()
+	waitStates(t, p, func(st []provider.ModelState) bool {
+		return len(st) == 1 && st[0].State == provider.StateError
+	})
+	release()
+	clock.Advance(16 * time.Minute)
+	holds(t, "no stop after the idle timeout", func() bool { return equal(ev.get(), []string{"start a"}) })
+}
+
+// keyProvider is a provider whose settings key is key, counting its plans; failFrom > 0 makes that plan and every
+// later one fail with provider.ErrUnknownModel.
+type keyProvider struct {
+	*Provider
+	ev    *eventLog
+	key   atomic.Value
+	plans atomic.Int32
+}
+
+func newKeyProvider(failFrom int32) *keyProvider {
+	k := &keyProvider{ev: &eventLog{}}
+	k.key.Store("one")
+	k.Provider = New(Config{
+		Plan: func(id string, embedding bool) (engine.Spec, error) {
+			if n := k.plans.Add(1); failFrom > 0 && n >= failFrom {
+				return engine.Spec{}, provider.ErrUnknownModel
+			}
+			return testPlan(id, embedding)
+		},
+		Start:          testStart(k.ev, nil),
+		EmbeddingModel: func() string { return "embed" },
+		LoadTimeout:    time.Second,
+		Key:            func(string, bool) string { return k.key.Load().(string) },
+	})
+	return k
+}
+
+// use acquires id of kind and releases it at once.
+func (k *keyProvider) use(t *testing.T, kind provider.Kind, id string) {
+	t.Helper()
+	_, release, err := k.Acquire(context.Background(), kind, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+func TestSameKeyLoadsOnce(t *testing.T) {
+	k := newKeyProvider(0)
+	k.use(t, provider.KindChat, "a")
+	k.use(t, provider.KindChat, "a")
+	if got := k.ev.get(); !equal(got, []string{"start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+}
+
+func TestChangedKeyReloads(t *testing.T) {
+	for _, tc := range []struct {
+		kind provider.Kind
+		id   string
+	}{{provider.KindChat, "a"}, {provider.KindEmbedding, "embed"}} {
+		t.Run(tc.id, func(t *testing.T) {
+			k := newKeyProvider(0)
+			k.use(t, tc.kind, tc.id)
+			k.key.Store("two")
+			k.use(t, tc.kind, tc.id)
+			if got := k.ev.get(); !equal(got, []string{"start " + tc.id, "stop " + tc.id, "start " + tc.id}) {
+				t.Fatalf("events = %v", got)
+			}
+			if n := k.plans.Load(); n != 2 {
+				t.Fatalf("Plan called %d times, want 2", n)
+			}
+		})
+	}
+}
+
+func TestChangedKeyWaitsForRequestsOnTheOldServer(t *testing.T) {
+	k := newKeyProvider(0)
+	_, releaseA, err := k.Acquire(context.Background(), provider.KindChat, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k.key.Store("two")
+	reloaded := make(chan error, 1)
+	go func() {
+		_, release, err := k.Acquire(context.Background(), provider.KindChat, "a")
+		if err == nil {
+			release()
+		}
+		reloaded <- err
+	}()
+
+	select {
+	case <-reloaded:
+		t.Fatal("reload finished while the old server was still serving")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := k.ev.get(); !equal(got, []string{"start a"}) {
+		t.Fatalf("events before release = %v", got)
+	}
+
+	releaseA()
+	if err := <-reloaded; err != nil {
+		t.Fatal(err)
+	}
+	if got := k.ev.get(); !equal(got, []string{"start a", "stop a", "start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+}
+
+func TestChangedKeyWhosePlanFailsKeepsTheServer(t *testing.T) {
+	k := newKeyProvider(2)
+	k.use(t, provider.KindChat, "a")
+	k.key.Store("two")
+	if _, _, err := k.Acquire(context.Background(), provider.KindChat, "a"); !errors.Is(err, provider.ErrUnknownModel) {
+		t.Fatalf("err = %v, want provider.ErrUnknownModel", err)
+	}
+	if got := k.ev.get(); !equal(got, []string{"start a"}) {
+		t.Fatalf("events = %v", got)
+	}
+	if st := k.States(); !onlyReady("a")(st) {
+		t.Fatalf("states = %+v, want a ready", st)
 	}
 }

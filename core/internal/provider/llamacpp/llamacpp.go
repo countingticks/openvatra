@@ -22,6 +22,9 @@ const DefaultLoadTimeout = 3 * time.Minute
 
 const stopGrace = 5 * time.Second
 
+// crashedMessage is the model's error after its server exited without being asked to.
+const crashedMessage = "The model stopped unexpectedly."
+
 // Config wires the provider to the outside world.
 type Config struct {
 	// Plan turns a model id into what to start, or returns provider.ErrUnknownModel. Called under the slot lock, before
@@ -51,6 +54,10 @@ type Config struct {
 	// Image reads an image part's bytes by its Ref; nil = a request with an image part fails before it is sent.
 	// provider.ErrImageGone sends the image as a line saying it is no longer available.
 	Image func(ctx context.Context, ref string) (mime string, data []byte, err error)
+	// Key is what the user set for model id that its server starts with (its options, the models folder, the
+	// resolved engine path). A change reloads the model on its next request. Read before the slot lock, so it may do
+	// cheap I/O. nil means a loaded model never reloads for its settings.
+	Key func(id string, embedding bool) string
 }
 
 // Measurement is what one chat load or answer measured, for the spec the plan gave.
@@ -68,6 +75,7 @@ const speedsKept = 5
 // loaded is one model's life in a slot: loading, then ready (or failed).
 type loaded struct {
 	id    string
+	key   string // Config.Key when it was planned
 	spec  engine.Spec
 	inst  engine.Instance // set before ready is closed, nil when the load failed
 	ready chan struct{}   // closed when loading has finished, either way
@@ -171,17 +179,23 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 		}
 	}
 	s := &r.slots[kind]
+	key := ""
+	if r.cfg.Key != nil {
+		key = r.cfg.Key(model, kind == provider.KindEmbedding)
+	}
 
 	s.mu.Lock()
 	l := s.cur
-	if l == nil || l.id != model {
+	// Changed settings swap like another model. A server that exited by itself counts as absent even before its
+	// watcher empties the slot.
+	if l == nil || l.id != model || l.key != key || exited(l) {
 		// Plan first, so an unknown id fails without unloading what is running.
 		spec, err := r.cfg.Plan(model, kind == provider.KindEmbedding)
 		if err != nil {
 			s.mu.Unlock()
 			return nil, nil, err
 		}
-		next := &loaded{id: model, spec: spec, ready: make(chan struct{})}
+		next := &loaded{id: model, key: key, spec: spec, ready: make(chan struct{})}
 		old := s.cur
 		if old != nil {
 			cancelIdle(old)
@@ -210,6 +224,37 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 	}
 	var once sync.Once
 	return l, func() { once.Do(func() { r.finish(s, l) }) }, nil
+}
+
+// exited reports whether l loaded and its server has since stopped. The caller holds the slot's mutex.
+func exited(l *loaded) bool {
+	select {
+	case <-l.ready:
+	default:
+		return false
+	}
+	return l.err == nil && l.inst.State() == engine.StateStopped
+}
+
+// watchExit empties the slot when l's server exits while l is still current, and records the crash. Every intended
+// stop replaces s.cur before stopping the server, so it never counts as a crash. A crashed l is not stopped: its
+// process is gone, and requests still holding it fail on their own call.
+func (r *Provider) watchExit(s *slot, l *loaded) {
+	<-l.inst.Wait()
+	s.mu.Lock()
+	crashed := s.cur == l
+	if crashed {
+		s.cur = nil
+		cancelIdle(l)
+	}
+	s.mu.Unlock()
+	if !crashed {
+		return
+	}
+	r.mu.Lock()
+	r.lastErr[l.id] = crashedMessage
+	r.mu.Unlock()
+	r.notify()
 }
 
 // finish ends one request's hold on l; when it was the last, the idle clock starts.
@@ -326,6 +371,9 @@ func (r *Provider) load(s *slot, old, next *loaded, after <-chan struct{}) {
 	delete(r.lastErr, next.id)
 	r.mu.Unlock()
 	close(next.ready)
+	if inst.Wait() != nil { // nil: the instance cannot report its exit
+		go r.watchExit(s, next)
+	}
 	// Every waiter may have given up while we loaded; then nobody will release.
 	// A request that already finished after ready closed armed the timer; arming
 	// again here would restart its countdown late.

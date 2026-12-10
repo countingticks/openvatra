@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -198,6 +199,18 @@ func (r Resolved) Speculative(id string) string {
 		return "off"
 	}
 	return "auto"
+}
+
+// Key is what model id's server starts with from these settings, so a loaded model whose key changed reloads. A chat
+// server takes the models folder, its args, size and speculative; an embedding server only the folder and its args.
+// Args are joined with \x01 and fields with \x00, so ["-a b"] and ["-a", "b"] differ.
+func (r Resolved) Key(id string, embedding bool) string {
+	fields := []string{r.ModelsDir, strings.Join(r.args[id], "\x01")}
+	if !embedding {
+		context, placement := r.Size(id)
+		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id))
+	}
+	return strings.Join(fields, "\x00")
 }
 
 // UseMMProj reports whether model id gets its vision projector (when one was found): always, unless its own

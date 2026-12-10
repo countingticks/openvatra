@@ -221,6 +221,66 @@ func TestSettingsSpeculative(t *testing.T) {
 	}
 }
 
+func TestSettingsKey(t *testing.T) {
+	base := func() LlamaCppSettings {
+		s := DefaultSettings()
+		s.ModelsDir = settingsPtr(`D:\models`)
+		s.Options["other"] = ModelOptions{Args: "--jinja"}
+		return s
+	}
+	keys := func(s LlamaCppSettings) (chat, embed string) {
+		r := s.Resolve("")
+		return r.Key("m", false), r.Key("m", true)
+	}
+	chat0, embed0 := keys(base())
+	cases := map[string]struct {
+		change              func(*LlamaCppSettings)
+		chatDiff, embedDiff bool
+	}{
+		"the same settings": {func(*LlamaCppSettings) {}, false, false},
+		"args":              {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Args: "--jinja"} }, true, true},
+		"context":           {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Context: settingsPtr(4096)} }, true, false},
+		"placement":         {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Placement: "cpu"} }, true, false},
+		"speculative":       {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Speculative: "off"} }, true, false},
+		"models folder":     {func(s *LlamaCppSettings) { s.ModelsDir = settingsPtr(`E:\models`) }, true, true},
+		"another model's options": {func(s *LlamaCppSettings) {
+			s.Options["other"] = ModelOptions{Args: "--x 1", Context: settingsPtr(8192), Placement: "cpu", Speculative: "off"}
+		}, false, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := base()
+			tc.change(&s)
+			chat, embed := keys(s)
+			if (chat != chat0) != tc.chatDiff {
+				t.Errorf("chat key changed = %v, want %v", chat != chat0, tc.chatDiff)
+			}
+			if (embed != embed0) != tc.embedDiff {
+				t.Errorf("embedding key changed = %v, want %v", embed != embed0, tc.embedDiff)
+			}
+		})
+	}
+}
+
+func TestSettingsKeyFollowsTheSplitArgs(t *testing.T) {
+	keyFor := func(args string) string {
+		s := DefaultSettings()
+		s.Options["m"] = ModelOptions{Args: args}
+		return s.Resolve("").Key("m", false)
+	}
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{`--x "a b"`, `--x a b`, false}, // one arg "a b" vs two args
+		{`--x a b`, `--x  a  b`, true},  // the same split
+	} {
+		if got := keyFor(tc.a) == keyFor(tc.b); got != tc.same {
+			t.Errorf("keys of %q and %q equal = %v, want %v", tc.a, tc.b, got, tc.same)
+		}
+	}
+}
+
 func TestSettingsNullContextIsAuto(t *testing.T) {
 	var s LlamaCppSettings
 	if err := json.Unmarshal([]byte(`{"options":{"m":{"context":null}}}`), &s); err != nil {

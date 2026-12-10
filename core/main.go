@@ -321,6 +321,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Record:         recordFunc(chatStore, logger),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: func() string { return resolveEmbedding(resolve()) },
+		Key:            modelKeyFunc(resolve, enginePath),
 		IdleTimeout: func(id string) time.Duration {
 			r := resolve()
 			if id == resolveEmbedding(r) {
@@ -338,11 +339,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		},
 	})
 	providerSeam.Register(lc)
-	cfg.Subscribe(func(section string, _ int) {
-		if section == llamacpp.ID {
-			lc.Notify() // a new models folder changes the list although no model changed state
-		}
-	})
+	// A new models folder changes the list, and a new build changes what the next load starts, although no model
+	// changed state.
+	notifyOnModelSections(cfg, lc.Notify)
 	entries, err := catalog.Builtin()
 	if err != nil {
 		return fmt.Errorf("built-in catalog: %w", err) // a build bug; its test keeps it from shipping
@@ -875,6 +874,23 @@ func startFunc(llama *llamaserver.Engine, logger *slog.Logger) func(context.Cont
 		logger.Info("llama-server ready", "model", spec.Model, "url", inst.BaseURL())
 		return inst, nil
 	}
+}
+
+// modelKeyFunc is the provider's settings key: the model's own settings plus the engine build it would start on, so
+// a build switch, a custom path or the pinned CUDA build arriving reloads a loaded model on its next request.
+func modelKeyFunc(resolve func() llamacpp.Resolved, build func() llamaserver.Build) func(id string, embedding bool) string {
+	return func(id string, embedding bool) string {
+		return resolve().Key(id, embedding) + "\x00" + build().Path
+	}
+}
+
+// notifyOnModelSections calls notify after every change to the provider's or the engine's section.
+func notifyOnModelSections(cfg *config.Store, notify func()) (cancel func()) {
+	return cfg.Subscribe(func(section string, _ int) {
+		if section == llamacpp.ID || section == llamaserver.ID {
+			notify()
+		}
+	})
 }
 
 // modelArgs are the user's arguments for one model. A copy, so appending to it never writes into the config.
