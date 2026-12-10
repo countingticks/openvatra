@@ -14,12 +14,30 @@ import (
 // MaxArgsLength is the longest argument text, in UTF-16 code units (what JavaScript's .length counts).
 const MaxArgsLength = 2000
 
-// ReservedFlags are set by core itself; the same list, in the same order, as src/shared/args.ts. The size and placement
-// flags (from -c on) are core's because it picks them per model (UpgradeArgs moves old ones into the options).
+// ReservedFlags is every flag core sets itself plus every llama-server flag that reads or writes a file, serves files,
+// downloads, or opens a network address (decision 8: a denylist, not an allow-list). The forms that only turn a
+// feature off (--no-ui, --no-webui, -no-ag, --no-agent, --no-slots, --no-ui-mcp-proxy, --no-webui-mcp-proxy) stay
+// allowed. Same list, same order, as src/shared/args.ts; testdata/reserved.json is what both are tested against. The
+// size and placement flags (from -c on) are core's because it picks them per model (UpgradeArgs moves old ones into
+// the options).
 var ReservedFlags = []string{
 	"-m", "--model", "--host", "--port", "--embedding", "--embeddings", "-mm", "--mmproj",
 	"-c", "--ctx-size", "-ngl", "--gpu-layers", "--n-gpu-layers", "-cmoe", "--cpu-moe", "-ncmoe", "--n-cpu-moe",
 	"-fit", "--fit", "-lv", "--verbosity", "--log-verbosity",
+	"--log-file", "--log-prompts-dir", "--path", "--api-prefix", "-md", "--model-draft", "--spec-draft-model", "--ple",
+	"--shard", "-mu", "--model-url", "-mmu", "--mmproj-url", "-dr", "--docker-repo", "-hf", "-hfr", "--hf-repo", "-hff",
+	"--hf-file", "-hft", "--hf-token", "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf", "--embd-gemma-default",
+	"--fim-qwen-1.5b-default", "--fim-qwen-3b-default", "--fim-qwen-7b-default", "--fim-qwen-7b-spec",
+	"--fim-qwen-14b-spec", "--fim-qwen-30b-default", "--gpt-oss-20b-default", "--gpt-oss-120b-default",
+	"--vision-gemma-4b-default", "--vision-gemma-12b-default", "--chat-template-file", "--grammar-file", "-jf",
+	"--json-schema-file", "--lora", "--lora-scaled", "--control-vector", "--control-vector-scaled",
+	"--control-vector-layer-range", "-lcs", "--lookup-cache-static", "-lcd", "--lookup-cache-dynamic",
+	"--video-ffmpeg-dir", "--models-dir", "--models-preset", "--slot-save-path", "--media-path",
+	"--media-allow-private-urls", "--rpc", "--reuse-port", "--connect", "--connect-code", "--ssl-key-file",
+	"--ssl-cert-file", "--api-key-file", "--ui", "--webui", "--ui-config", "--webui-config", "--ui-config-file",
+	"--webui-config-file", "--ui-mcp-proxy", "--webui-mcp-proxy", "--ui-mcp-proxy-allow-private-urls", "--ui-agent",
+	"--mcp-servers-config", "--mcp-servers-json", "--tools", "--tools-runtime", "--allow-unauthenticated-tools", "-ag",
+	"--agent", "--props", "--metrics", "--slots",
 }
 
 // isJSSpace is JavaScript's \s, not unicode.IsSpace: the two differ at U+0085 and U+FEFF, and the UI and core must
