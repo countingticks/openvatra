@@ -117,6 +117,9 @@ vendor/          git submodules (Open WebUI); never edit files here
 - Never load remote web pages inside the app; open external links in the default browser (http/https only).
 - Services listen on `127.0.0.1` only. `core` also requires its token on every request; never log the token.
 - core's page fetcher reaches public addresses only; a local SearXNG the user set is the one exception.
+- A model's llama-server arguments can't carry a flag that reads or writes a file, serves files, downloads or opens a
+  network address (`config.ReservedFlags`, the same list as `src/shared/args.ts`); a pin bump updates the committed
+  `--help` the list is tested against.
 - `data/core.json` holds the shell token and is readable by the current user only (protected DACL); never copy
   it elsewhere or log its contents.
 - Secrets core stores (search keys) are DPAPI-encrypted for the current user in `data/secrets/`, never logged or
