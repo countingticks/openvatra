@@ -41,18 +41,18 @@
   },
   {
     "name": "no-break space separates",
-    "text": "a b",
+    "text": "a\u00a0b",
     "args": ["a", "b"]
   },
   {
     "name": "byte order mark separates",
-    "text": "a﻿b",
+    "text": "a\ufeffb",
     "args": ["a", "b"]
   },
   {
     "name": "next line does not separate",
-    "text": "ab",
-    "args": ["ab"]
+    "text": "a\u0085b",
+    "args": ["a\u0085b"]
   },
   {
     "name": "unclosed quote",

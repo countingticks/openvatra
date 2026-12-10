@@ -13,31 +13,15 @@
     "context": 32768,
     "dropped": []
   },
-  {
-    "name": "size below the minimum is dropped",
-    "text": "-c 1024",
-    "args": "",
-    "dropped": ["-c 1024"]
-  },
+  { "name": "size below the minimum is dropped", "text": "-c 1024", "args": "", "dropped": ["-c 1024"] },
   {
     "name": "size that is no number is dropped",
     "text": "-c abc --jinja",
     "args": "--jinja",
     "dropped": ["-c abc"]
   },
-  {
-    "name": "size flag at the end is dropped",
-    "text": "--jinja -c",
-    "args": "--jinja",
-    "dropped": ["-c"]
-  },
-  {
-    "name": "the last size wins",
-    "text": "-c 4096 -c 8192",
-    "args": "",
-    "context": 8192,
-    "dropped": []
-  },
+  { "name": "size flag at the end is dropped", "text": "--jinja -c", "args": "--jinja", "dropped": ["-c"] },
+  { "name": "the last size wins", "text": "-c 4096 -c 8192", "args": "", "context": 8192, "dropped": [] },
   {
     "name": "experts win over gpu layers",
     "text": "--cpu-moe -ngl 20",
@@ -45,13 +29,7 @@
     "placement": "experts",
     "dropped": []
   },
-  {
-    "name": "short experts flag",
-    "text": "-cmoe",
-    "args": "",
-    "placement": "experts",
-    "dropped": []
-  },
+  { "name": "short experts flag", "text": "-cmoe", "args": "", "placement": "experts", "dropped": [] },
   {
     "name": "99 layers is the whole model",
     "text": "-ngl 99",
@@ -66,13 +44,7 @@
     "placement": "gpu",
     "dropped": []
   },
-  {
-    "name": "some layers",
-    "text": "-ngl 20",
-    "args": "",
-    "placement": "layers",
-    "dropped": []
-  },
+  { "name": "some layers", "text": "-ngl 20", "args": "", "placement": "layers", "dropped": [] },
   {
     "name": "long layers flag with =",
     "text": "--n-gpu-layers=0",
@@ -80,12 +52,7 @@
     "placement": "layers",
     "dropped": []
   },
-  {
-    "name": "auto layers is auto",
-    "text": "-ngl auto",
-    "args": "",
-    "dropped": []
-  },
+  { "name": "auto layers is auto", "text": "-ngl auto", "args": "", "dropped": [] },
   {
     "name": "the last layers flag wins",
     "text": "--gpu-layers 10 -ngl 999",
@@ -93,12 +60,7 @@
     "placement": "gpu",
     "dropped": []
   },
-  {
-    "name": "layers that are no number are dropped",
-    "text": "-ngl -1",
-    "args": "",
-    "dropped": ["-ngl -1"]
-  },
+  { "name": "layers that are no number are dropped", "text": "-ngl -1", "args": "", "dropped": ["-ngl -1"] },
   {
     "name": "cpu-moe count and fit are dropped",
     "text": "--n-cpu-moe 4 --fit off --temp 0.7",
@@ -124,12 +86,7 @@
     "args": "  --alias=\"my qwen\"\t--jinja ",
     "dropped": []
   },
-  {
-    "name": "-lv takes its value",
-    "text": "-lv 2 --jinja",
-    "args": "--jinja",
-    "dropped": ["-lv 2"]
-  },
+  { "name": "-lv takes its value", "text": "-lv 2 --jinja", "args": "--jinja", "dropped": ["-lv 2"] },
   {
     "name": "--log-verbosity=3 inline",
     "text": "--log-verbosity=3",
@@ -142,12 +99,7 @@
     "args": "--jinja",
     "dropped": ["--verbosity"]
   },
-  {
-    "name": "empty text",
-    "text": "",
-    "args": "",
-    "dropped": []
-  },
+  { "name": "empty text", "text": "", "args": "", "dropped": [] },
   {
     "name": "a network flag is dropped by name",
     "text": "--metrics --jinja",
@@ -156,7 +108,7 @@
   },
   {
     "name": "a path flag takes its value",
-    "text": "--log-file \"D:My Logsa.log\" --temp 0.7",
+    "text": "--log-file \"D:\\My Logs\\a.log\" --temp 0.7",
     "args": "--temp 0.7",
     "dropped": ["--log-file"]
   },
@@ -179,10 +131,5 @@
     "args": "--jinja",
     "dropped": ["--rpc"]
   },
-  {
-    "name": "turn-off form is kept",
-    "text": "--no-webui",
-    "args": "--no-webui",
-    "dropped": []
-  }
+  { "name": "turn-off form is kept", "text": "--no-webui", "args": "--no-webui", "dropped": [] }
 ]

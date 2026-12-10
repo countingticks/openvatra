@@ -13,9 +13,10 @@ import (
 )
 
 // UpgradeOptions rewrites, once, stored arguments that carry the size and placement flags core now sets itself, or a
-// flag that reads files or opens the network (config.UpgradeArgs, which names each dropped flag, never its value): without it such a text would no longer validate and Register would reset the whole section.
-// A flag's size or placement fills the option's field only when that field is not set yet. It runs before Register;
-// a missing or undecodable row is left to Register's own rule. A second run changes nothing.
+// flag that reads files or opens the network (config.UpgradeArgs, which names each dropped flag, never its value):
+// without it such a text would no longer validate and Register would reset the whole section. A flag's size or
+// placement fills the option's field only when that field is not set yet. It runs before Register; a missing or
+// undecodable row is left to Register's own rule. A second run changes nothing.
 func UpgradeOptions(ctx context.Context, db config.DB, logger *slog.Logger) error {
 	if db == nil {
 		return nil

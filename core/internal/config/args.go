@@ -138,10 +138,12 @@ const (
 
 // Upgraded is an argument text with its size and placement flags taken out (UpgradeArgs).
 type Upgraded struct {
-	Args      string   // the text left, rejoined with JoinArgs; "" when nothing is left
-	Context   int      // 0 = no size flag
-	Placement string   // "", "gpu", "experts" or "layers"
-	Dropped   []string // flags removed without a field, in order: size flags keep their value ("--n-cpu-moe 4", "-c abc"), the newly reserved file and network flags appear by name only
+	Args      string // the text left, rejoined with JoinArgs; "" when nothing is left
+	Context   int    // 0 = no size flag
+	Placement string // "", "gpu", "experts" or "layers"
+	// Dropped are the flags removed without a field, in order: size flags keep their value ("--n-cpu-moe 4",
+	// "-c abc"), the newly reserved file and network flags appear by name only.
+	Dropped []string
 }
 
 // UpgradeArgs takes the flags that became core's own (-c, -ngl, --cpu-moe, --n-cpu-moe, --fit, -lv and their aliases) out
