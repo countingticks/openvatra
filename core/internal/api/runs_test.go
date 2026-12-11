@@ -925,11 +925,19 @@ func TestAStreamOpenedMidAnswerGetsThePartialThenHigherDeltas(t *testing.T) {
 	}
 
 	close(model.resume)
-	_, e = logEvent(t, nextEvent(t, events))
+	// The text the partial flushed may follow it as a delta at or below its n; the client drops those.
 	var delta event.MessageDelta
-	if err := json.Unmarshal(e.Data, &delta); err != nil || e.Type != "message.delta" || delta.Text != "c" ||
-		delta.N != 3 {
-		t.Fatalf("frame = %+v, want message.delta c at n 3", e)
+	for {
+		_, e = logEvent(t, nextEvent(t, events))
+		if err := json.Unmarshal(e.Data, &delta); err != nil || e.Type != "message.delta" {
+			t.Fatalf("frame = %+v, want message.delta", e)
+		}
+		if delta.N > partial.N {
+			break
+		}
+	}
+	if delta.Text != "c" || delta.N != 3 {
+		t.Fatalf("delta = %+v, want message.delta c at n 3", delta)
 	}
 }
 

@@ -52,6 +52,9 @@ type Config struct {
 	Logger       *slog.Logger     // nil = discard
 	Files        Files            // nil = no attachments: a send with any is ErrBadInput
 	Search       Searcher         // nil = searching is off: a chat with the option answers as if it were off
+	// DeltaTimer arms the delayed flush of a run's waiting answer text; tests pass a manual one.
+	// nil = time.AfterFunc(d, f).Stop.
+	DeltaTimer func(d time.Duration, f func()) (stop func() bool)
 }
 
 // Files is the attachments a send takes for its chat and a prompt reads.
@@ -169,12 +172,22 @@ type live struct {
 	// (or the last reasoning delta when no text follows).
 	reasoningFrom, reasoningTo time.Time
 	progressAt                 time.Time // when the last prompt.progress was published; zero = none yet
+
+	log   event.Log
+	timer func(time.Duration, func()) func() bool
+	// pending is the text of one kind received but not yet published; it is also in text or reasoning.
+	pending     strings.Builder
+	pendingKind provider.PartKind
+	stopTimer   func() bool // nil = no flush armed
+	closed      bool        // the run's worker is gone: a timer firing now publishes nothing
 }
 
-// progressEvery and progressMin throttle prompt.progress and skip prompts short enough to need none.
+// progressEvery and progressMin throttle prompt.progress and skip prompts short enough to need none. deltaEvery is
+// how long answer text may wait before it is published, so a fast model sends fewer, larger deltas.
 const (
 	progressEvery = 200 * time.Millisecond
 	progressMin   = 1024
+	deltaEvery    = 30 * time.Millisecond
 )
 
 // New returns an engine; call Recover once before serving.
@@ -809,6 +822,8 @@ func (e *Engine) Partials(f event.Filter) []event.Event {
 	out := []event.Event{}
 	for _, l := range lives {
 		l.mu.Lock()
+		// Waiting text goes out first, so the partial's n covers it and a subscriber drops that delta.
+		l.flushLocked()
 		// An answer just completed has an empty buffer: there is nothing to show until its next delta.
 		if l.n > 0 && (l.text.Len() > 0 || l.reasoning.Len() > 0) {
 			out = append(out, event.New(l.stream,
@@ -887,7 +902,12 @@ func (e *Engine) startLocked(runID string) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &worker{runID: runID, ctx: ctx, cancel: cancel, done: make(chan struct{}), live: &live{stream: "run:" + runID}}
+	timer := e.c.DeltaTimer
+	if timer == nil {
+		timer = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
+	w := &worker{runID: runID, ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		live: &live{stream: "run:" + runID, log: e.c.Log, timer: timer}}
 	e.workers[runID] = w
 	e.livesMu.Lock()
 	e.lives[runID] = w.live
@@ -901,6 +921,7 @@ func (e *Engine) removeLocked(w *worker) {
 	e.livesMu.Lock()
 	delete(e.lives, w.runID)
 	e.livesMu.Unlock()
+	w.live.close()
 	w.cancel()
 }
 
@@ -1177,6 +1198,8 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	elapsed := time.Since(started)
 
 	if w.ctx.Err() != nil || err != nil {
+		// Waiting text goes out before the partial answer and run.finished, also when no partial is stored.
+		w.live.flush()
 		var partial *partialAnswer
 		if parts := w.live.parts(); textOf(parts) != "" {
 			stats := statsOf(res.Usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
@@ -1491,6 +1514,7 @@ func (e *Engine) appendCompleted(ctx context.Context, st State, parts []event.Me
 	if w != nil {
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		w.flushLocked() // the last delta is published before the message that completes it
 	}
 	events, err := e.c.Log.Append(ctx, "run:"+st.ID, event.MessageCompleted{
 		ChatID: st.ChatID, Parts: parts, Partial: partial, Model: st.Model, Stats: stats,
@@ -1795,7 +1819,8 @@ func statsOf(u provider.Usage, promptEstimate int, parts []event.MessagePart, el
 	return s
 }
 
-// add numbers the delta, keeps its text and publishes it, all under the live lock.
+// add keeps the delta's text and publishes it, all under the live lock. The first reasoning and the first text
+// token go out at once; the rest waits in pending and goes out together at most deltaEvery later.
 func (l *live) add(log event.Log, now func() time.Time, chatID string) func(provider.Delta) {
 	return func(d provider.Delta) {
 		if pr := d.Progress; pr != nil {
@@ -1817,14 +1842,15 @@ func (l *live) add(log event.Log, now func() time.Time, chatID string) func(prov
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.n++
+		var first bool
 		if d.Kind == provider.PartText {
-			if l.text.Len() == 0 && !l.reasoningFrom.IsZero() {
+			first = l.text.Len() == 0
+			if first && !l.reasoningFrom.IsZero() {
 				l.reasoningTo = now()
 			}
 			l.text.WriteString(d.Text)
-			log.Publish(l.stream, event.MessageDelta{Text: d.Text, N: l.n})
 		} else {
+			first = l.reasoning.Len() == 0
 			if l.text.Len() == 0 {
 				if l.reasoningFrom.IsZero() {
 					l.reasoningFrom = now()
@@ -1832,9 +1858,64 @@ func (l *live) add(log event.Log, now func() time.Time, chatID string) func(prov
 				l.reasoningTo = now()
 			}
 			l.reasoning.WriteString(d.Text)
-			log.Publish(l.stream, event.ReasoningDelta{Text: d.Text, N: l.n})
+		}
+		if first || (l.pending.Len() > 0 && l.pendingKind != d.Kind) {
+			l.flushLocked() // waiting text of the other kind keeps its place before this one
+		}
+		l.pending.WriteString(d.Text)
+		l.pendingKind = d.Kind
+		if first {
+			l.flushLocked()
+			return
+		}
+		if l.stopTimer == nil {
+			l.stopTimer = l.timer(deltaEvery, func() {
+				l.mu.Lock()
+				defer l.mu.Unlock()
+				if l.closed {
+					return
+				}
+				l.stopTimer = nil
+				l.flushLocked()
+			})
 		}
 	}
+}
+
+// flushLocked publishes the waiting text as one delta with the next n and disarms the timer. The caller holds mu.
+func (l *live) flushLocked() {
+	if l.pending.Len() == 0 {
+		return
+	}
+	l.n++
+	if l.pendingKind == provider.PartText {
+		l.log.Publish(l.stream, event.MessageDelta{Text: l.pending.String(), N: l.n})
+	} else {
+		l.log.Publish(l.stream, event.ReasoningDelta{Text: l.pending.String(), N: l.n})
+	}
+	l.pending.Reset()
+	if l.stopTimer != nil {
+		l.stopTimer()
+		l.stopTimer = nil
+	}
+}
+
+func (l *live) flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.flushLocked()
+}
+
+// close drops the waiting text without publishing it: the run has finished, and no delta may follow that.
+func (l *live) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopTimer != nil {
+		l.stopTimer()
+		l.stopTimer = nil
+	}
+	l.pending.Reset()
+	l.closed = true
 }
 
 // reasoningMs is how long the model thought for the answer so far.
