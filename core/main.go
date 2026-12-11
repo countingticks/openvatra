@@ -453,9 +453,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if chatStore != nil && chatStore.ReadOnly() == nil {
 		files = attachments.New(attachments.Config{Dir: filepath.Join(*dataDir, "attachments"), Store: chatStore,
 			Logger: logger})
-		if err := files.CleanPending(ctx); err != nil { // not fatal: the next start tries again
-			logger.Error("clean pending attachments", "err", err)
-		}
+		go cleanAttachments(ctx, files, time.Hour, logger)
 		fifo := sched.NewFIFO(func(st sched.State) { eventLog.Publish("system", schedState(st)) })
 		engine = runengine.New(runengine.Config{Log: eventLog, Views: chatStore, Writer: chatStore, Chat: lc, Sched: fifo,
 			Model:    runModelFunc(lc.Model, func() ([]models.Model, error) { return models.Discover(resolve().ModelsDir) }),
@@ -1036,6 +1034,30 @@ func stopCore(dataDir string, stderr io.Writer) error {
 		return fmt.Errorf("core (pid %d) is still running", d.PID)
 	}
 	return nil
+}
+
+type attachmentCleaner interface {
+	CleanPending(ctx context.Context) error
+}
+
+// cleanAttachments removes abandoned uploads at once and then every `every` until ctx ends. A failed cleanup is
+// logged and tried again next time.
+func cleanAttachments(ctx context.Context, c attachmentCleaner, every time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		if err := c.CleanPending(ctx); err != nil {
+			logger.Error("clean attachments", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if ctx.Err() != nil { // both were ready and select picked the tick
+			return
+		}
+	}
 }
 
 // systemRetention is how long system events are kept; other streams are never trimmed.

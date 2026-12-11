@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -14,19 +15,23 @@ type AttachmentRow struct {
 	Size                                   int64
 	Tokens                                 int
 	CreatedAt                              int64 // Unix ms
+	ClaimedAt                              int64 // Unix ms; 0 = never sent
 }
 
-const attachmentColumns = `id, chat_id, kind, name, mime, size, tokens, text_path, created_at`
+const attachmentColumns = `id, chat_id, kind, name, mime, size, tokens, text_path, created_at, claimed_at`
 
 func scanAttachment(row interface{ Scan(...any) error }) (AttachmentRow, error) {
 	var r AttachmentRow
 	var chatID, textPath sql.NullString
-	err := row.Scan(&r.ID, &chatID, &r.Kind, &r.Name, &r.Mime, &r.Size, &r.Tokens, &textPath, &r.CreatedAt)
-	r.ChatID, r.TextPath = chatID.String, textPath.String
+	var claimedAt sql.NullInt64
+	err := row.Scan(&r.ID, &chatID, &r.Kind, &r.Name, &r.Mime, &r.Size, &r.Tokens, &textPath, &r.CreatedAt, &claimedAt)
+	r.ChatID, r.TextPath, r.ClaimedAt = chatID.String, textPath.String, claimedAt.Int64
 	return r, err
 }
 
 func nullable(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
+
+func nullableInt(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: n != 0} }
 
 // InsertAttachment adds the row.
 func (s *Store) InsertAttachment(ctx context.Context, r AttachmentRow) error {
@@ -34,8 +39,9 @@ func (s *Store) InsertAttachment(ctx context.Context, r AttachmentRow) error {
 		return ErrReadOnly
 	}
 	_, err := s.writer().ExecContext(ctx, `INSERT INTO attachments (`+attachmentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, nullable(r.ChatID), r.Kind, r.Name, r.Mime, r.Size, r.Tokens, nullable(r.TextPath), r.CreatedAt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, nullable(r.ChatID), r.Kind, r.Name, r.Mime, r.Size, r.Tokens, nullable(r.TextPath), r.CreatedAt,
+		nullableInt(r.ClaimedAt))
 	if err != nil {
 		return fmt.Errorf("insert attachment: %w", err)
 	}
@@ -85,20 +91,58 @@ func (s *Store) updateAttachment(ctx context.Context, verb, query string, args .
 	return nil
 }
 
-// StalePendingAttachments lists the pending rows created before the given Unix ms, oldest first.
-func (s *Store) StalePendingAttachments(ctx context.Context, before int64) ([]AttachmentRow, error) {
-	return s.attachments(ctx, "stale pending attachments", `SELECT `+attachmentColumns+` FROM attachments
-		WHERE chat_id IS NULL AND created_at < ? ORDER BY created_at, id`, before)
+// TakeUnclaimedAttachments deletes every row no input names that was created before the given Unix ms, pending and
+// chat ones alike, and returns them oldest first, then by id. Picking and deleting is one statement, so a claim
+// committed first always keeps its row.
+func (s *Store) TakeUnclaimedAttachments(ctx context.Context, before int64) ([]AttachmentRow, error) {
+	if s.readOnly != nil {
+		return nil, ErrReadOnly
+	}
+	out, err := attachmentsOf(ctx, s.writer(), "take unclaimed attachments", `DELETE FROM attachments
+		WHERE claimed_at IS NULL AND created_at < ? RETURNING `+attachmentColumns, before)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// ErrAttachmentClaimed is a delete of a row a sent message names.
+var ErrAttachmentClaimed = errors.New("attachment is part of a sent message")
+
+// DeleteUnclaimedAttachment deletes the row, in one statement, only when no input names it, and returns it; no row
+// → ErrNotFound; claimed → ErrAttachmentClaimed and the row stays.
+func (s *Store) DeleteUnclaimedAttachment(ctx context.Context, id string) (AttachmentRow, error) {
+	if s.readOnly != nil {
+		return AttachmentRow{}, ErrReadOnly
+	}
+	r, err := scanAttachment(s.writer().QueryRowContext(ctx, `DELETE FROM attachments
+		WHERE id = ? AND claimed_at IS NULL RETURNING `+attachmentColumns, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := s.Attachment(ctx, id); err != nil {
+			return AttachmentRow{}, err
+		}
+		return AttachmentRow{}, ErrAttachmentClaimed
+	}
+	if err != nil {
+		return AttachmentRow{}, fmt.Errorf("delete unclaimed attachment: %w", err)
+	}
+	return r, nil
 }
 
 // ChatAttachments lists a chat's rows, oldest first, then by id.
 func (s *Store) ChatAttachments(ctx context.Context, chatID string) ([]AttachmentRow, error) {
-	return s.attachments(ctx, "chat attachments", `SELECT `+attachmentColumns+` FROM attachments
+	return attachmentsOf(ctx, s.reader(), "chat attachments", `SELECT `+attachmentColumns+` FROM attachments
 		WHERE chat_id = ? ORDER BY created_at, id`, chatID)
 }
 
-func (s *Store) attachments(ctx context.Context, verb, query string, args ...any) ([]AttachmentRow, error) {
-	rows, err := s.reader().QueryContext(ctx, query, args...)
+func attachmentsOf(ctx context.Context, db *sql.DB, verb, query string, args ...any) ([]AttachmentRow, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", verb, err)
 	}

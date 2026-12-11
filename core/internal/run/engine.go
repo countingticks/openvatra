@@ -1609,7 +1609,7 @@ func (e *Engine) input(ctx context.Context, st State, system string) (budget.Inp
 		}
 	}
 	if latest != nil {
-		sum, err := e.summary(ctx, *latest)
+		sum, err := e.summary(*latest)
 		if err != nil {
 			return in, err
 		}
@@ -1679,20 +1679,19 @@ func (e *Engine) files(ctx context.Context, parts []event.MessagePart) ([]budget
 	return out, images, nil
 }
 
-// summary reads the compaction behind a summary row: the row has its text, the event its first kept message.
-func (e *Engine) summary(ctx context.Context, row store.MessageRow) (budget.Summary, error) {
-	events, err := e.c.Log.Read(ctx, row.Seq-1, event.Filter{Streams: []string{"run:" + row.RunID}}, 1)
-	if err != nil {
-		return budget.Summary{}, err
-	}
-	if len(events) == 0 || events[0].Seq != row.Seq {
-		return budget.Summary{}, fmt.Errorf("summary %d: no compaction event", row.Seq)
-	}
-	var p event.CompactionCompleted
-	if err := json.Unmarshal(events[0].Data, &p); err != nil {
+// summary reads a summary row: its parts hold the text, its stats the first kept message.
+func (e *Engine) summary(row store.MessageRow) (budget.Summary, error) {
+	var parts []event.MessagePart
+	if err := json.Unmarshal(row.Parts, &parts); err != nil {
 		return budget.Summary{}, fmt.Errorf("summary %d: %w", row.Seq, err)
 	}
-	return budget.Summary{Text: p.Summary, FirstKeptSeq: p.FirstKeptSeq, Seq: row.Seq}, nil
+	var stats struct {
+		FirstKeptSeq int64 `json:"firstKeptSeq"`
+	}
+	if err := json.Unmarshal(row.Stats, &stats); err != nil {
+		return budget.Summary{}, fmt.Errorf("summary %d: %w", row.Seq, err)
+	}
+	return budget.Summary{Text: textOf(parts), FirstKeptSeq: stats.FirstKeptSeq, Seq: row.Seq}, nil
 }
 
 // known is the exact prompt size an answer reports, if it does, less its web results block, which the next prompt

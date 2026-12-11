@@ -21,6 +21,13 @@ const injectedRtkApi = api
   })
   .injectEndpoints({
     endpoints: (build) => ({
+      deleteAttachment: build.mutation<DeleteAttachmentApiResponse, DeleteAttachmentApiArg>({
+        query: (queryArg) => ({
+          url: `/api/attachments/${encodeURIComponent(String(queryArg.id))}`,
+          method: 'DELETE'
+        }),
+        invalidatesTags: ['attachments']
+      }),
       getAttachment: build.query<GetAttachmentApiResponse, GetAttachmentApiArg>({
         query: (queryArg) => ({ url: `/api/attachments/${encodeURIComponent(String(queryArg.id))}` }),
         providesTags: ['attachments']
@@ -309,6 +316,10 @@ const injectedRtkApi = api
     overrideExisting: false
   })
 export { injectedRtkApi as generatedApi }
+export type DeleteAttachmentApiResponse = unknown
+export type DeleteAttachmentApiArg = {
+  id: string
+}
 export type GetAttachmentApiResponse = /** status 200 OK */ Attachment
 export type GetAttachmentApiArg = {
   id: string
@@ -538,6 +549,12 @@ export type GetVersionApiResponse = /** status 200 OK */ VersionBody
 export type GetVersionApiArg = void
 export type HealthApiResponse = /** status 200 OK */ StatusBody
 export type HealthApiArg = void
+export type ErrorBody = {
+  /** 409 config_conflict only: the section as it is now */
+  current?: any
+  error: string
+  message: string
+}
 export type Attachment = {
   id: string
   kind: 'text' | 'image'
@@ -547,12 +564,6 @@ export type Attachment = {
   size: number
   /** estimated tokens of its block in the prompt */
   tokens: number
-}
-export type ErrorBody = {
-  /** 409 config_conflict only: the section as it is now */
-  current?: any
-  error: string
-  message: string
 }
 export type File = {
   name: string
@@ -1416,6 +1427,7 @@ export type VersionBody = {
   version: string
 }
 export const {
+  useDeleteAttachmentMutation,
   useGetAttachmentQuery,
   useGetCatalogQuery,
   useRemoveCatalogEntryMutation,

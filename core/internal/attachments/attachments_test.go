@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -54,6 +55,18 @@ func (f *fixture) put(t *testing.T, u Upload) event.Attachment {
 		t.Fatal(err)
 	}
 	return a
+}
+
+// send appends a run.queued and an input.received naming as on a new run of chatID, as a send does: the store claims
+// them.
+func (f *fixture) send(t *testing.T, chatID string, as ...event.Attachment) {
+	t.Helper()
+	req := store.NewID()
+	if _, err := f.store.Log().Append(ctx, "run:"+store.NewID(),
+		event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: req},
+		event.InputReceived{ChatID: chatID, Text: "see the files", RequestID: req, Attachments: as}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *fixture) exists(rel string) bool {
@@ -209,6 +222,7 @@ func TestClaimMovesFilesAndSurvivesTheCleanup(t *testing.T) {
 	chat := f.newChat(t)
 	a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
 
+	f.send(t, chat, a)
 	if err := f.svc.Claim(ctx, chat, []string{a.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -312,16 +326,23 @@ func TestCleanPendingRemovesStaleAndOrphanFiles(t *testing.T) {
 	old := f.put(t, Upload{Name: "old.txt", Data: []byte("old")})
 	f.now = f.now.Add(23 * time.Hour)
 	fresh := f.put(t, Upload{Name: "new.txt", Data: []byte("new")})
-	orphan := store.NewID()
-	if err := os.WriteFile(filepath.Join(f.dir, "pending", orphan), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	f.now = f.now.Add(2 * time.Hour) // old is 25 h old, fresh 2 h
+	orphan, young := store.NewID(), store.NewID()
+	for id, age := range map[string]time.Duration{orphan: 2 * time.Hour, young: 10 * time.Minute} {
+		p := filepath.Join(f.dir, "pending", id)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, f.now.Add(-age), f.now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if err := f.svc.CleanPending(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"pending/" + fresh.ID, "pending/" + fresh.ID + ".txt"}
+	want := []string{"pending/" + fresh.ID, "pending/" + fresh.ID + ".txt", "pending/" + young}
+	slices.Sort(want)
 	if got := f.files(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("files = %v, want %v", got, want)
 	}
@@ -331,6 +352,107 @@ func TestCleanPendingRemovesStaleAndOrphanFiles(t *testing.T) {
 	if f.text(t, fresh.ID) != "new" {
 		t.Fatal("fresh text lost")
 	}
+}
+
+func TestCleanPendingTakesOnlyUploadsNoSendNames(t *testing.T) {
+	t.Run("a pending upload sent but not yet moved survives the cleanup", func(t *testing.T) {
+		f := newFixture(t)
+		chat := f.newChat(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+		f.send(t, chat, a)
+
+		f.now = f.now.Add(25 * time.Hour)
+		if err := f.svc.CleanPending(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Attachment(ctx, a.ID); err != nil {
+			t.Fatalf("row: %v", err)
+		}
+		if got := f.text(t, a.ID); got != "hi" {
+			t.Fatalf("text = %q", got)
+		}
+	})
+
+	t.Run("a chat upload never sent is removed after 24 h and a sent one stays", func(t *testing.T) {
+		f := newFixture(t)
+		chat := f.newChat(t)
+		unsent := f.put(t, Upload{Name: "unsent.txt", Data: []byte("no"), ChatID: chat})
+		sent := f.put(t, Upload{Name: "sent.txt", Data: []byte("yes"), ChatID: chat})
+		f.send(t, chat, sent)
+
+		f.now = f.now.Add(25 * time.Hour)
+		if err := f.svc.CleanPending(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Attachment(ctx, unsent.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unsent row: %v", err)
+		}
+		want := []string{chat + "/" + sent.ID, chat + "/" + sent.ID + ".txt"}
+		if got := f.files(t); !reflect.DeepEqual(got, want) {
+			t.Fatalf("files = %v, want %v", got, want)
+		}
+		if got := f.text(t, sent.ID); got != "yes" {
+			t.Fatalf("sent text = %q", got)
+		}
+	})
+}
+
+func TestDelete(t *testing.T) {
+	t.Run("Delete removes a pending upload's row and files", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+		kept := f.put(t, Upload{Name: "b.txt", Data: []byte("b")})
+		if err := f.svc.Delete(ctx, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Attachment(ctx, a.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("row: %v", err)
+		}
+		want := []string{"pending/" + kept.ID, "pending/" + kept.ID + ".txt"}
+		if got := f.files(t); !reflect.DeepEqual(got, want) {
+			t.Fatalf("files = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("Delete removes an unsent chat upload's row and files", func(t *testing.T) {
+		f := newFixture(t)
+		chat := f.newChat(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi"), ChatID: chat})
+		if err := f.svc.Delete(ctx, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Attachment(ctx, a.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("row: %v", err)
+		}
+		if got := f.files(t); len(got) != 0 {
+			t.Fatalf("files = %v", got)
+		}
+	})
+
+	t.Run("Delete of a sent upload is ErrInUse and keeps it", func(t *testing.T) {
+		f := newFixture(t)
+		chat := f.newChat(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+		f.send(t, chat, a)
+		if err := f.svc.Delete(ctx, a.ID); !errors.Is(err, ErrInUse) {
+			t.Fatalf("err = %v", err)
+		}
+		if got := f.text(t, a.ID); got != "hi" {
+			t.Fatalf("text = %q", got)
+		}
+		if got := f.files(t); len(got) != 2 {
+			t.Fatalf("files = %v", got)
+		}
+	})
+
+	t.Run("Delete of a malformed or unknown id is ErrNotFound", func(t *testing.T) {
+		f := newFixture(t)
+		for _, id := range []string{"../x", store.NewID()} {
+			if err := f.svc.Delete(ctx, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%q: %v", id, err)
+			}
+		}
+	})
 }
 
 func TestImageAndThumbnail(t *testing.T) {

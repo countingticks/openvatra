@@ -72,6 +72,7 @@ var errorTable = []mapped{
 	{provider.ErrNoEmbeddingModel, http.StatusConflict, "no_embedding_model", "no embedding model has been chosen"},
 	{store.ErrNotFound, http.StatusNotFound, "chat_not_found", "no chat with that id"},
 	{attachments.ErrNotFound, http.StatusNotFound, "attachment_not_found", "No attachment with that id."},
+	{attachments.ErrInUse, http.StatusConflict, "attachment_in_use", "This file is part of a sent message."},
 	{attachments.ErrTooLarge, http.StatusRequestEntityTooLarge, "attachment_too_large",
 		"This file is too large to attach (at most 20 MB)."},
 	{attachments.ErrTooMuchText, http.StatusRequestEntityTooLarge, "attachment_too_large",

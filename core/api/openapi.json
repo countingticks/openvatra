@@ -3429,7 +3429,7 @@
       "UploadForm": {
         "properties": {
           "chatId": {
-            "description": "the chat it is for; left out = a message not sent yet (removed after 24 h unless sent)",
+            "description": "the chat it is for; left out = a message not sent yet. Either way it is removed after 24 h unless a sent message uses it",
             "type": "string"
           },
           "file": {
@@ -3570,6 +3570,39 @@
       }
     },
     "/api/attachments/{id}": {
+      "delete": {
+        "operationId": "deleteAttachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: attachment_not_found, attachment_in_use, chat_unavailable."
+          }
+        },
+        "summary": "Delete an upload no sent message uses",
+        "tags": [
+          "attachments"
+        ],
+        "x-scope": "ui"
+      },
       "get": {
         "operationId": "getAttachment",
         "parameters": [
