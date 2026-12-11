@@ -187,7 +187,7 @@ export function Transcript({
               <p className="mt-2 font-sans text-sm text-muted-foreground">
                 {entry.partial
                   ? 'Stopped: the model kept repeating itself'
-                  : 'The model started repeating itself; the repeats were cut'}
+                  : 'The model started repeating itself, and the repetitions were cut.'}
               </p>
             ) : (
               entry.partial &&

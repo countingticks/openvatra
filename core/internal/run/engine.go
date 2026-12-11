@@ -1947,9 +1947,9 @@ func (l *live) flushLocked() {
 	}
 }
 
-// cutLoopLocked checks the text of kind for a loop, every loopEvery bytes. On a loop it keeps one copy of the
-// repeated block, replaces the waiting text with a message.partial of the answer so far (a client drops the deltas
-// it already holds by n) and ends the call through onLoop. The caller holds mu.
+// cutLoopLocked checks the text of kind for a loop, every loopEvery bytes. On a loop it cuts the text at loopCut,
+// replaces the waiting text with a message.partial of the answer so far (a client drops the deltas it already holds
+// by n) and ends the call through onLoop. The caller holds mu.
 func (l *live) cutLoopLocked(kind provider.PartKind) bool {
 	b, checked, name := &l.text, &l.textChecked, "text"
 	if kind == provider.PartReasoning {

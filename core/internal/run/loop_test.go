@@ -69,6 +69,25 @@ func TestLoopCut(t *testing.T) {
 		}
 	})
 
+	t.Run("a loop that repeated sentences first is cut before the paragraph where they started", func(t *testing.T) {
+		intro := "The E92 coupe arrived in 2006 with a new body. Its engines ranged from four to eight cylinders.\n\n"
+		drift := "The chassis is light and stiff. The chassis is light and stiff. It meets every standard.\n\n" +
+			"The chassis is light and stiff. It meets every standard. It meets every standard.\n\n"
+		s := intro + drift + strings.Repeat("It meets every standard. The chassis is light and stiff.\n\n", 60)
+		cut, ok := loopCut(s)
+		if !ok || s[:cut] != intro {
+			t.Fatalf("cut = %d, %t; kept %q", cut, ok, s[:cut])
+		}
+	})
+
+	t.Run("short sentences that repeat in any text do not move the cut", func(t *testing.T) {
+		s := varied.String() + "No. Okay. Done.\n" + strings.Repeat("Checking the output once more for anything hidden. ", 60)
+		cut, ok := loopCut(s)
+		if !ok || cut < len(varied.String()) {
+			t.Fatalf("cut = %d, %t, want after %d", cut, ok, len(varied.String()))
+		}
+	})
+
 	t.Run("text shorter than the span is no loop", func(t *testing.T) {
 		if _, ok := loopCut(strings.Repeat("ab", 100)); ok {
 			t.Fatal("short text taken for a loop")
