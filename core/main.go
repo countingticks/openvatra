@@ -305,6 +305,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// Estimates, with what real loads measured taking their place; without a database every choice is an estimate.
 	fits := newFitRows(chatStore)
 	needs := measuredNeedsFor(fits, llama.Needs, logger)
+	// The serving embedding model, kept current by every model list and every change of the provider's settings.
+	emb := &servingEmbedding{}
+	emb.Refresh(resolve())
 	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
 	var files *attachments.Service
 	lc := llamacpp.New(llamacpp.Config{
@@ -321,21 +324,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Plan:           planFunc(resolve, hardware.Get, needs, logger),
 		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
-		EmbeddingModel: func() string { return resolveEmbedding(resolve()) },
+		EmbeddingModel: emb.Get,
 		Key:            modelKeyFunc(resolve, enginePath),
-		IdleTimeout: func(id string) time.Duration {
-			r := resolve()
-			if id == resolveEmbedding(r) {
-				return 0 // the serving embedding model never unloads, whichever way it was chosen
-			}
-			return r.IdleTimeout()
-		},
+		IdleTimeout:    idleTimeoutFunc(resolve, emb),
 		List: func() ([]provider.Model, error) {
 			c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
 			found, err := models.Discover(c.ModelsDir)
 			if err != nil {
 				return nil, err
 			}
+			emb.Update(c, found)
 			return toProviderModels(c, found, hardware.Get(), needs), nil
 		},
 	})
@@ -343,6 +341,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// A new models folder changes the list, and a new build changes what the next load starts, although no model
 	// changed state.
 	notifyOnModelSections(cfg, lc.Notify)
+	refreshEmbeddingOnChange(cfg, resolve, emb)
 	entries, err := catalog.Builtin()
 	if err != nil {
 		return fmt.Errorf("built-in catalog: %w", err) // a build bug; its test keeps it from shipping
@@ -379,6 +378,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	listModels := func() ([]models.Model, error) {
 		c := resolve()
 		found, err := models.Discover(c.ModelsDir)
+		if err == nil {
+			emb.Update(c, found)
+		}
 		described := models.Describe(found, owner)
 		for i := range described {
 			described[i].Vision = visionOf(c, described[i])
@@ -534,16 +536,6 @@ func schedState(st sched.State) event.SchedState {
 		out.Waiting = append(out.Waiting, event.SchedWaiting{RunID: w.RunID, Why: w.Why})
 	}
 	return out
-}
-
-// resolveEmbedding is the id of the embedding model that serves under c: the chosen one if it is an embedding model,
-// else the first one found (Automatic), else "".
-func resolveEmbedding(c llamacpp.Resolved) string {
-	found, err := models.Discover(c.ModelsDir)
-	if err != nil {
-		return ""
-	}
-	return models.ResolveEmbedding(found, c.EmbeddingModel)
 }
 
 // needsFor gives the Needs for what spec would start: its measurements first, then the engine's estimate.
