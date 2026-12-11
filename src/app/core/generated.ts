@@ -713,6 +713,8 @@ export type MessageStats = {
   durationMs: number
   exact: boolean
   firstTokenMs: number
+  /** the model repeated itself; the repeats were cut and it was asked once more to go on */
+  looped?: boolean
   promptTokens: number
   reasoningMs: number
   /** estimated tokens of the web results in this answer's prompt */

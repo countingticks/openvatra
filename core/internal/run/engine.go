@@ -180,6 +180,13 @@ type live struct {
 	pendingKind provider.PartKind
 	stopTimer   func() bool // nil = no flush armed
 	closed      bool        // the run's worker is gone: a timer firing now publishes nothing
+
+	// looped is the kind of text ("text" or "reasoning") that ended in a loop during the current call, "" = none.
+	// add cut the loop, published the rest as message.partial, called onLoop to end the call and drops its later
+	// deltas. textChecked and reasoningChecked are the lengths last checked for a loop.
+	looped                        string
+	onLoop                        func()
+	textChecked, reasoningChecked int
 }
 
 // progressEvery and progressMin throttle prompt.progress and skip prompts short enough to need none. deltaEvery is
@@ -1185,7 +1192,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 
 		applyOptions(&plan.Request, w.options, model.Thinking)
 		started = time.Now()
-		res, err = e.c.Chat.Complete(lease.Context(), plan.Request, w.live.add(e.c.Log, e.now, st.ChatID))
+		res, err = e.complete(w, lease.Context(), plan.Request, st.ChatID)
 		if !errors.Is(err, provider.ErrContextExceeded) || w.live.hasText() || w.ctx.Err() != nil {
 			break
 		}
@@ -1195,6 +1202,17 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		}
 		overflowed, compacted, in.Force = true, false, true
 	}
+	// A loop is cut and asked for once more (see continueAfterLoop); a second loop ends the answer where it is cut.
+	looped, cutShort := false, false
+	if err == nil && w.ctx.Err() == nil && w.live.loop() != "" {
+		looped = true
+		e.log.Warn("answer looped", "run", st.ID, "chat", st.ChatID, "in", w.live.loop())
+		res, err = e.complete(w, lease.Context(), continueAfterLoop(plan.Request, w.live.loop(), w.live.answer()), st.ChatID)
+		if err == nil && w.ctx.Err() == nil && w.live.loop() != "" {
+			e.log.Warn("answer looped again", "run", st.ID, "chat", st.ChatID, "in", w.live.loop())
+			cutShort = true
+		}
+	}
 	elapsed := time.Since(started)
 
 	if w.ctx.Err() != nil || err != nil {
@@ -1203,7 +1221,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		var partial *partialAnswer
 		if parts := w.live.parts(); textOf(parts) != "" {
 			stats := statsOf(res.Usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
-			stats.SearchTokens = plan.Parts.Search
+			stats.SearchTokens, stats.Looped = plan.Parts.Search, looped
 			partial = &partialAnswer{parts: withSearch(parts), stats: stats}
 		}
 		if w.ctx.Err() != nil {
@@ -1212,10 +1230,14 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		return st, stepOutcome{end: true, partial: partial, err: err}
 	}
 
-	parts := messageParts(res.Parts)
-	stats := statsOf(res.Usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
-	stats.SearchTokens = plan.Parts.Search
-	if _, err := e.appendCompleted(w.ctx, st, withSearch(parts), false, stats); err != nil {
+	parts, usage := messageParts(res.Parts), res.Usage
+	if looped {
+		// The answer is the cut text plus what the second call added; its counts cover the second call only.
+		parts, usage = w.live.parts(), provider.Usage{FirstTokenMs: usage.FirstTokenMs}
+	}
+	stats := statsOf(usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
+	stats.SearchTokens, stats.Looped = plan.Parts.Search, looped
+	if _, err := e.appendCompleted(w.ctx, st, withSearch(parts), cutShort, stats); err != nil {
 		return st, stepOutcome{end: true, err: w.ctxErr(err)}
 	}
 	e.log.Info("run answered", "run", st.ID, "chat", st.ChatID, "promptTokens", stats.PromptTokens,
@@ -1231,6 +1253,25 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		next.WantTitle = false
 	}
 	return next, stepOutcome{}
+}
+
+// complete asks the model for the run's answer, adding to its live text; a loop found in that text ends the call.
+func (e *Engine) complete(w *worker, ctx context.Context, req provider.Request, chatID string) (provider.Result, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	w.live.watch(cancel)
+	return e.c.Chat.Complete(ctx, req, w.live.add(e.c.Log, e.now, chatID))
+}
+
+// continueAfterLoop is req asked again after the answer's text of kind looped and was cut, with DRY to keep the model
+// from repeating itself: a text loop continues from the cut text; a thinking loop answers without thinking more.
+func continueAfterLoop(req provider.Request, kind, text string) provider.Request {
+	req.Sampling.DRY, req.NoThinking, req.Effort = true, true, ""
+	if kind == "text" {
+		// llama-server continues an assistant message that ends the conversation instead of starting a new one.
+		req.Messages = append(slices.Clone(req.Messages), provider.TextMessage("assistant", text))
+	}
+	return req
 }
 
 // fixedPrompt is the profile's system prompt followed, when there are any, by the user's global and this chat's
@@ -1842,6 +1883,9 @@ func (l *live) add(log event.Log, now func() time.Time, chatID string) func(prov
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		if l.looped != "" {
+			return // the call is being cancelled; what it still sends is more of the loop
+		}
 		var first bool
 		if d.Kind == provider.PartText {
 			first = l.text.Len() == 0
@@ -1858,6 +1902,9 @@ func (l *live) add(log event.Log, now func() time.Time, chatID string) func(prov
 				l.reasoningTo = now()
 			}
 			l.reasoning.WriteString(d.Text)
+		}
+		if l.cutLoopLocked(d.Kind) {
+			return
 		}
 		if first || (l.pending.Len() > 0 && l.pendingKind != d.Kind) {
 			l.flushLocked() // waiting text of the other kind keeps its place before this one
@@ -1898,6 +1945,61 @@ func (l *live) flushLocked() {
 		l.stopTimer()
 		l.stopTimer = nil
 	}
+}
+
+// cutLoopLocked checks the text of kind for a loop, every loopEvery bytes. On a loop it keeps one copy of the
+// repeated block, replaces the waiting text with a message.partial of the answer so far (a client drops the deltas
+// it already holds by n) and ends the call through onLoop. The caller holds mu.
+func (l *live) cutLoopLocked(kind provider.PartKind) bool {
+	b, checked, name := &l.text, &l.textChecked, "text"
+	if kind == provider.PartReasoning {
+		b, checked, name = &l.reasoning, &l.reasoningChecked, "reasoning"
+	}
+	if b.Len()-*checked < loopEvery {
+		return false
+	}
+	*checked = b.Len()
+	cut, ok := loopCut(b.String())
+	if !ok {
+		return false
+	}
+	kept := b.String()[:cut]
+	b.Reset()
+	b.WriteString(kept)
+	*checked = b.Len()
+	l.pending.Reset()
+	if l.stopTimer != nil {
+		l.stopTimer()
+		l.stopTimer = nil
+	}
+	l.n++
+	l.log.Publish(l.stream, event.MessagePartial{Text: l.text.String(), Reasoning: l.reasoning.String(), N: l.n})
+	l.looped = name
+	if l.onLoop != nil {
+		l.onLoop()
+	}
+	return true
+}
+
+// watch starts a call: a loop found in it calls cancel.
+func (l *live) watch(cancel func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.looped, l.onLoop = "", cancel
+}
+
+// loop is the kind of text that looped in the last call, "" = none.
+func (l *live) loop() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.looped
+}
+
+// answer is the text so far, without the reasoning.
+func (l *live) answer() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
 }
 
 func (l *live) flush() {

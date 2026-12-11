@@ -183,8 +183,15 @@ export function Transcript({
             links={entry.search ? sourceUrls(entry.search) : undefined}
           >
             {entry.search && <SourceList search={entry.search} />}
-            {entry.partial && !entry.failed && (
-              <p className="mt-2 font-sans text-sm text-muted-foreground">Stopped</p>
+            {entry.stats?.looped === true ? (
+              <p className="mt-2 font-sans text-sm text-muted-foreground">
+                {entry.partial
+                  ? 'Stopped: the model kept repeating itself'
+                  : 'The model started repeating itself; the repeats were cut'}
+              </p>
+            ) : (
+              entry.partial &&
+              !entry.failed && <p className="mt-2 font-sans text-sm text-muted-foreground">Stopped</p>
             )}
             <AnswerActions
               parts={entry.parts}

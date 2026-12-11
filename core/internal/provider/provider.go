@@ -159,7 +159,11 @@ type ToolSchema struct {
 }
 
 // Sampling: nil means the provider's default.
-type Sampling struct{ Temperature, TopP *float64 }
+type Sampling struct {
+	Temperature, TopP *float64
+	// DRY penalises repeating a sequence already in the answer; the run asks with it after the answer looped.
+	DRY bool
+}
 
 // Progress is llama-server's own count of a prompt being read. Processed counts the cached tokens too.
 type Progress struct{ Processed, Total, Cached int }

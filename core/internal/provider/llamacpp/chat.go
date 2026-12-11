@@ -76,6 +76,9 @@ type chunk struct {
 	} `json:"error"`
 }
 
+// dryWindow is how many of the last tokens DRY looks back over.
+const dryWindow = 4096
+
 // Complete streams one answer from llama-server. It holds the chat slot for req.Model until it returns, so the model
 // is never swapped out mid-answer.
 func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func(provider.Delta)) (provider.Result, error) {
@@ -112,6 +115,11 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	}
 	if req.Sampling.TopP != nil {
 		body["top_p"] = *req.Sampling.TopP
+	}
+	if req.Sampling.DRY {
+		// llama.cpp's suggested DRY values; the window covers a long repeated block, its default of 64 tokens does not.
+		body["dry_multiplier"], body["dry_base"], body["dry_allowed_length"] = 0.8, 1.75, 2
+		body["dry_penalty_last_n"] = dryWindow
 	}
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, len(req.Tools))
