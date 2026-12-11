@@ -1,7 +1,10 @@
 package hw
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -9,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -93,6 +97,7 @@ func fakeChecker(path *string, out string, listErr error) (*Checker, *int) {
 		return []byte(out), listErr
 	}
 	c.ram = func() (uint64, error) { return 32 << 30, nil }
+	c.cores = func() (CPU, error) { return CPU{}, nil }
 	return c, &runs
 }
 
@@ -159,10 +164,85 @@ func TestSystemCalls(t *testing.T) {
 	if ram, err := totalRAM(); err != nil || ram < 1<<30 {
 		t.Fatalf("totalRAM = %d, %v", ram, err)
 	}
+	if cpu, err := cpuCores(); err != nil || cpu.Cores <= 0 {
+		t.Fatalf("cpuCores = %+v, %v", cpu, err)
+	}
 	if free, err := DiskFree(t.TempDir()); err != nil || free == 0 {
 		t.Fatalf("DiskFree = %d, %v", free, err)
 	}
 	if _, err := DiskFree(`Q:\does\not\exist`); err == nil {
 		t.Fatal("DiskFree on a missing drive should fail")
+	}
+}
+
+// coreRecord is a 32-byte processor-core record: relationship 0, size 32, flags 0, the class, zero padding.
+func coreRecord(class byte) []byte {
+	b := make([]byte, 32)
+	binary.LittleEndian.PutUint32(b[4:], 32)
+	b[9] = class
+	return b
+}
+
+// otherRecord is a record of another relationship (2), 16 bytes long.
+func otherRecord() []byte {
+	b := make([]byte, 16)
+	binary.LittleEndian.PutUint32(b, 2)
+	binary.LittleEndian.PutUint32(b[4:], 16)
+	return b
+}
+
+func records(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+
+func TestParseCores(t *testing.T) {
+	repeat := func(class byte, n int) [][]byte {
+		var out [][]byte
+		for range n {
+			out = append(out, coreRecord(class))
+		}
+		return out
+	}
+	hybrid := append(append(repeat(1, 6), otherRecord()), repeat(0, 8)...)
+	truncated := records(coreRecord(0), coreRecord(0), coreRecord(0)[:20])
+	zeroSize := records(coreRecord(0), make([]byte, 32), coreRecord(0))
+	tests := []struct {
+		name string
+		buf  []byte
+		want CPU
+	}{
+		{"one class", records(repeat(0, 8)...), CPU{Cores: 8}},
+		{"hybrid with another record between", records(hybrid...), CPU{Cores: 14, PerformanceCores: 6}},
+		{"truncated last record", truncated, CPU{Cores: 2}},
+		{"size 0 stops the walk", zeroSize, CPU{Cores: 1}},
+		{"empty", nil, CPU{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parseCores(tt.buf); got != tt.want {
+				t.Fatalf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckerCPU(t *testing.T) {
+	path := `C:\engine\llama-server.exe`
+	c, _ := fakeChecker(&path, "", nil)
+	c.cores = func() (CPU, error) { return CPU{}, errors.New("unreadable") }
+	if r := c.Refresh(); r.CPU != (CPU{}) || strings.Contains(r.Error, "CPU") {
+		t.Fatalf("report = %+v", r)
+	}
+	c.cores = func() (CPU, error) { return CPU{Cores: 14, PerformanceCores: 6}, nil }
+	if r := c.Refresh(); r.CPU != (CPU{Cores: 14, PerformanceCores: 6}) {
+		t.Fatalf("report = %+v", r)
+	}
+}
+
+func TestReportJSONLeavesCPUOut(t *testing.T) {
+	b, err := json.Marshal(Report{CPU: CPU{Cores: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := strings.ToLower(string(b)); strings.Contains(s, "cpu") || strings.Contains(s, "cores") {
+		t.Fatalf("json = %s", b)
 	}
 }

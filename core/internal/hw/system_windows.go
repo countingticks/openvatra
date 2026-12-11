@@ -36,6 +36,24 @@ func totalRAM() (uint64, error) {
 	return ms.TotalPhys, nil
 }
 
+var procGetLogicalProcessorInformationEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetLogicalProcessorInformationEx")
+
+// cpuCores counts the physical cores and, on a hybrid CPU, the performance ones.
+func cpuCores() (CPU, error) {
+	const relationProcessorCore = 0
+	var n uint32
+	// The first call, with no buffer, fails and reports the length needed.
+	_, _, err := procGetLogicalProcessorInformationEx.Call(relationProcessorCore, 0, uintptr(unsafe.Pointer(&n)))
+	if err != windows.ERROR_INSUFFICIENT_BUFFER {
+		return CPU{}, err
+	}
+	buf := make([]byte, n)
+	if ok, _, err := procGetLogicalProcessorInformationEx.Call(relationProcessorCore, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))); ok == 0 {
+		return CPU{}, err
+	}
+	return parseCores(buf[:n]), nil
+}
+
 // DiskFree is the space the current user may still write on the drive that holds dir (quotas included).
 func DiskFree(dir string) (uint64, error) {
 	p, err := windows.UTF16PtrFromString(dir)

@@ -78,7 +78,7 @@ var encoderArchitectures = map[string]bool{
 var shapeSuffixes = []string{
 	".context_length", ".block_count", ".embedding_length", ".expert_count",
 	".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length",
-	".full_attention_interval", ".nextn_predict_layers",
+	".full_attention_interval", ".nextn_predict_layers", ".attention.sliding_window", ".attention.sliding_window_pattern",
 }
 
 func isShapeKey(key string) bool {
@@ -123,6 +123,13 @@ func blockOf(name string) int {
 // attentionLayersSuffix marks, in header.ints, how many entries of a head_count_kv array are positive: the layers
 // that keep a KV cache.
 const attentionLayersSuffix = "#positive"
+
+// Keys header.ints holds for sliding_window_pattern when the file gives it as an array of bools: how many entries are
+// true (the layers that slide) and how many there are.
+const (
+	slidingTrueSuffix = "#true"
+	slidingLenSuffix  = "#len"
+)
 
 // header is the little we need from a GGUF file.
 type header struct {
@@ -228,6 +235,26 @@ func fixedSize(t uint32) uint64 {
 	return 0
 }
 
+// skipElements moves past count array elements of type et.
+func (g *ggufReader) skipElements(et uint32, count uint64) error {
+	if et == typeString {
+		for i := uint64(0); i < count; i++ {
+			if err := g.skipValue(typeString); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	size := fixedSize(et)
+	if size == 0 {
+		return fmt.Errorf("unknown array element type %d", et)
+	}
+	if count > math.MaxUint64/size {
+		return errTooLarge
+	}
+	return g.skip(count * size)
+}
+
 // skipValue moves past a value of type t without keeping it. Arrays (the vocabulary) are skipped element by element
 // for strings and in one step for fixed-size elements.
 func (g *ggufReader) skipValue(t uint32) error {
@@ -250,22 +277,7 @@ func (g *ggufReader) skipValue(t uint32) error {
 		if err != nil {
 			return err
 		}
-		if et == typeString {
-			for i := uint64(0); i < count; i++ {
-				if err := g.skipValue(typeString); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		size := fixedSize(et)
-		if size == 0 {
-			return fmt.Errorf("unknown array element type %d", et)
-		}
-		if count > math.MaxUint64/size {
-			return errTooLarge
-		}
-		return g.skip(count * size)
+		return g.skipElements(et, count)
 	case fixedSize(t) != 0:
 		return g.skip(fixedSize(t))
 	}
@@ -320,6 +332,33 @@ func (g *ggufReader) readArrayMax() (best int64, positive int, found bool, err e
 		}
 	}
 	return best, positive, found, nil
+}
+
+// readBoolArray reads an array and returns how many entries are true and how many there are; found is false (and the
+// array skipped) when its elements are not bools.
+func (g *ggufReader) readBoolArray() (trues, length int, found bool, err error) {
+	et, err := g.u32()
+	if err != nil {
+		return 0, 0, false, err
+	}
+	count, err := g.u64()
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if et != typeBool {
+		return 0, 0, false, g.skipElements(et, count)
+	}
+	for i := uint64(0); i < count; i++ {
+		var b [1]byte
+		if err := g.read(b[:]); err != nil {
+			return 0, 0, false, err
+		}
+		if b[0] != 0 {
+			trues++
+		}
+		length++
+	}
+	return trues, length, true, nil
 }
 
 // readTable reads the tensor table that follows the keys. Any failure is the table's alone.
@@ -423,6 +462,15 @@ func parseHeader(r io.Reader, requireArch bool) (header, error) {
 			}
 			if ok {
 				h.pooling[key] = v
+			}
+		case isShapeKey(key) && t == typeArray && strings.HasSuffix(key, ".attention.sliding_window_pattern"):
+			trues, length, ok, err := g.readBoolArray()
+			if err != nil {
+				return h, err
+			}
+			if ok {
+				h.ints[key+slidingTrueSuffix] = int64(trues)
+				h.ints[key+slidingLenSuffix] = int64(length)
 			}
 		case isShapeKey(key) && t == typeArray:
 			if !strings.HasSuffix(key, ".attention.head_count_kv") {
@@ -535,7 +583,74 @@ func (h header) shape(fileSize int64) engine.Shape {
 	case experts > 0: // decision 3: MoE means the key and the tensors
 		s.ExpertBytes = bytes
 	}
+	attn := s.AttentionLayers
+	if attn <= 0 {
+		attn = s.Layers
+	}
+	s.SlidingWindow, s.SlidingLayers = h.sliding(s.Layers, attn)
 	return s
+}
+
+// sliding is the window and the number of attention layers that slide, as llama.cpp (b12994) decides them: the
+// keys, else the architecture's own defaults. Both 0 when there is no window or no sliding layer.
+func (h header) sliding(layers, attn int) (window, count int) {
+	if layers <= 0 {
+		return 0, 0
+	}
+	get := func(suffix string) (int, bool) {
+		v, ok := h.ints[h.architecture+suffix]
+		return int(max(v, 0)), ok
+	}
+	window, hasWindow := get(".attention.sliding_window")
+	switch {
+	case h.architecture == "llama4" && (!hasWindow || window > 0):
+		window = 8192 // llama.cpp overwrites the file's value
+	case h.architecture == "gemma2" && !hasWindow:
+		window = 4096
+	}
+	if window == 0 {
+		return 0, 0
+	}
+	if trues, ok := get(".attention.sliding_window_pattern" + slidingTrueSuffix); ok {
+		count = trues
+	} else if n, ok := get(".attention.sliding_window_pattern"); ok {
+		count = slidingOf(layers, n)
+	} else if n, ok := defaultPattern(h.architecture, layers); ok {
+		count = slidingOf(layers, n)
+	}
+	count = min(count, attn)
+	if count == 0 {
+		return 0, 0
+	}
+	return window, count
+}
+
+// defaultPattern is the architectures' built-in sliding pattern: every n-th layer is a full one.
+func defaultPattern(arch string, layers int) (int, bool) {
+	switch arch {
+	case "gemma2", "gpt-oss":
+		return 2, true
+	case "gemma3":
+		return 6, true
+	case "gemma3n":
+		return 5, true
+	case "cohere2", "llama4":
+		return 4, true
+	case "exaone4":
+		return 4, layers == 64
+	}
+	return 0, false
+}
+
+// slidingOf counts the layers i in [0, layers) with i % n < n-1; n == 0 means all of them slide, n == 1 none.
+func slidingOf(layers, n int) int {
+	switch n {
+	case 0:
+		return layers
+	case 1:
+		return 0
+	}
+	return layers/n*(n-1) + min(layers%n, n-1)
 }
 
 // blocks is the sorted distinct layer numbers of the parsed tensor table; nil when the table didn't parse or holds no

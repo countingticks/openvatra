@@ -34,6 +34,8 @@ func main() {
 	flag.String("ctv", "", "V cache type (ignored)")
 	flag.Int("np", 0, "slots (ignored)")
 	flag.Int("ub", 0, "micro batch (ignored)")
+	flag.Int("t", 0, "threads (ignored)")
+	flag.Int("tb", 0, "batch threads (ignored)")
 	flag.Int("cache-ram", 0, "prompt cache in MiB (ignored)")
 	flag.Bool("cpu-moe", false, "experts in RAM (ignored)")
 	flag.String("mmproj", "", "projector file (ignored)")

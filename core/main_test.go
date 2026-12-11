@@ -411,26 +411,32 @@ func TestSpecFor(t *testing.T) {
 	noProj.ProjectorBytes = 0
 	choice := &fit.Choice{Context: 32768, Placement: fit.PlaceLayers, Layers: 3}
 	layers := engine.Placement{Kind: engine.PlaceLayers, Layers: 3}
+	gpu12 := hw.Report{GPU: &hw.GPU{TotalBytes: 12 << 30}}
 	cases := map[string]struct {
 		c         llamacpp.Resolved
 		m         models.Model
 		embedding bool
+		r         hw.Report
 		want      engine.Spec
 	}{
-		"projector on by default": {resolved(""), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "auto"}},
-		"no-mmproj in args": {resolved("--no-mmproj"), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Context: 32768, Placement: layers, Shape: noProj, Args: []string{"--no-mmproj"}, Speculative: "auto"}},
-		"user's own args": {resolved("--temp 0.7"), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Args: []string{"--temp", "0.7"}, Speculative: "auto"}},
-		"faster answers off": {llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve(""), m, false,
-			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "off"}},
-		"embedding has no context and no placement": {resolved(""), m, true,
+		"projector on by default": {resolved(""), m, false, gpu12,
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "auto", UBatch: 1024}},
+		"no-mmproj in args": {resolved("--no-mmproj"), m, false, gpu12,
+			engine.Spec{Model: "qwen", Path: m.Path, Context: 32768, Placement: layers, Shape: noProj, Args: []string{"--no-mmproj"}, Speculative: "auto", UBatch: 1024}},
+		"user's own args": {resolved("--temp 0.7"), m, false, gpu12,
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Args: []string{"--temp", "0.7"}, Speculative: "auto", UBatch: 1024}},
+		"faster answers off": {llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve(""), m, false, gpu12,
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "off", UBatch: 1024}},
+		"a 24 GiB GPU takes the biggest micro-batch": {resolved(""), m, false, hw.Report{GPU: &hw.GPU{TotalBytes: 24 << 30}},
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "auto", UBatch: 2048}},
+		"no GPU takes the smallest": {resolved(""), m, false, hw.Report{},
+			engine.Spec{Model: "qwen", Path: m.Path, Projector: m.MMProj, Context: 32768, Placement: layers, Shape: m.Shape, Speculative: "auto", UBatch: 512}},
+		"embedding has no context and no placement": {resolved(""), m, true, gpu12,
 			engine.Spec{Model: "qwen", Path: m.Path, Embedding: true}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := specFor(tc.c, tc.m, tc.embedding, choice)
+			got := specFor(tc.c, tc.m, tc.embedding, choice, tc.r)
 			if len(got.Args) == 0 {
 				got.Args = nil // no user args: empty and nil mean the same
 			}
@@ -593,6 +599,31 @@ func TestPlanModel(t *testing.T) {
 			spec, err := planModel(c, tc.models, tc.id, tc.embedding, r, tc.needs, logger)
 			if err != nil || spec.CacheRAMMiB != tc.want {
 				t.Fatalf("%s: CacheRAMMiB = %d, err %v; want %d", tc.name, spec.CacheRAMMiB, err, tc.want)
+			}
+		}
+	})
+	t.Run("threads follow the performance cores when the CPU does the work", func(t *testing.T) {
+		cpuNeeds := func(engine.Spec) engine.Resources {
+			return engine.Resources{VRAMBytes: 40 << 30, Known: true, Source: "estimate"}
+		}
+		hybrid := report
+		hybrid.CPU = hw.CPU{Cores: 14, PerformanceCores: 6}
+		plain8 := report
+		plain8.CPU = hw.CPU{Cores: 8}
+		for _, tc := range []struct {
+			name           string
+			r              hw.Report
+			needs          needsFor
+			threads, batch int
+		}{
+			{"cpu on a hybrid CPU", hybrid, plain(cpuNeeds), 6, 14},
+			{"gpu placement", hybrid, plain(needs), 0, 0},
+			{"cpu on a CPU that isn't hybrid", plain8, plain(cpuNeeds), 0, 0},
+		} {
+			spec, err := planModel(c, found, "qwen", false, tc.r, tc.needs, logger)
+			if err != nil || spec.Threads != tc.threads || spec.ThreadsBatch != tc.batch {
+				t.Fatalf("%s: threads %d/%d (placement %+v), err %v; want %d/%d", tc.name, spec.Threads, spec.ThreadsBatch,
+					spec.Placement, err, tc.threads, tc.batch)
 			}
 		}
 	})
@@ -1164,9 +1195,11 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	want := []string{"-ctk", "f16"}
 	var seen [][]string
 	var seenSpeculative []string
+	var seenUBatch []int
 	rec := func(s engine.Spec) engine.Resources {
 		seen = append(seen, s.Args)
 		seenSpeculative = append(seenSpeculative, s.Speculative)
+		seenUBatch = append(seenUBatch, s.UBatch)
 		return engine.Resources{}
 	}
 	path := filepath.Join(t.TempDir(), "m.gguf")
@@ -1188,14 +1221,18 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			seen, seenSpeculative = nil, nil
+			seen, seenSpeculative, seenUBatch = nil, nil, nil
 			spec := engine.Spec{Model: "m", Path: c.path, Args: want, Speculative: "off"}
+			spec.UBatch = 2048
 			measuredNeedsFor(c.rows, rec, logger)(spec)(engine.Spec{Context: 8192})
 			if len(seen) != 1 || !slices.Equal(seen[0], want) {
 				t.Fatalf("the estimate saw args %v, want [%v]", seen, want)
 			}
 			if !slices.Equal(seenSpeculative, []string{"off"}) {
 				t.Fatalf("the estimate saw speculative %q, want [off]", seenSpeculative)
+			}
+			if !slices.Equal(seenUBatch, []int{2048}) {
+				t.Fatalf("the estimate saw UBatch %v, want [2048]", seenUBatch)
 			}
 		})
 	}
@@ -1256,7 +1293,7 @@ func TestAutoPrefersAMeasuredSizeThatFits(t *testing.T) {
 	if got == nil || got.Context != 16384 || got.Source != "estimate" {
 		t.Fatalf("before a load: choice = %+v, want 16K by estimate", got)
 	}
-	spec := specFor(c, f.m, false, &fit.Choice{Context: 32768, Placement: fit.PlaceGPU})
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 32768, Placement: fit.PlaceGPU}, f.report)
 	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 10 * gib, Known: true, Source: "measured"}})
 	got = choiceFor(c, f.m, f.report, f.needs, 0, "auto")
 	if got == nil || got.Context != 32768 || got.Placement != fit.PlaceGPU || got.Source != "measured" {
@@ -1267,7 +1304,7 @@ func TestAutoPrefersAMeasuredSizeThatFits(t *testing.T) {
 func TestFitAnswersMeasuredOnlyForTheSizeLoaded(t *testing.T) {
 	f := newMeasuredFixture(t, estimateOf(1<<30))
 	c := resolved("")
-	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU})
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU}, f.report)
 	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
 	found := []models.Model{f.m}
@@ -1285,7 +1322,7 @@ func TestFitAnswersMeasuredOnlyForTheSizeLoaded(t *testing.T) {
 func TestFitUsesOnlyTheModesRows(t *testing.T) {
 	f := newMeasuredFixture(t, estimateOf(1<<30))
 	c := resolved("")
-	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU})
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU}, f.report)
 	if spec.Speculative != "auto" {
 		t.Fatalf("spec speculative = %q, want auto", spec.Speculative)
 	}
@@ -1307,7 +1344,7 @@ func TestFitUsesOnlyTheModesRows(t *testing.T) {
 func TestMeasurementsStopCountingWhenTheModelChanges(t *testing.T) {
 	f := newMeasuredFixture(t, estimateOf(1<<30))
 	c := resolved("")
-	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU})
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU}, f.report)
 	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
 

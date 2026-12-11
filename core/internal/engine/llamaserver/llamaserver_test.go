@@ -116,6 +116,12 @@ func TestCommand(t *testing.T) {
 		"a user's -cram comes after core's": {engine.Spec{Path: "P", CacheRAMMiB: 2048, Args: []string{"-cram", "0"}},
 			with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
 				"--cache-ram", "2048", "-cram", "0")},
+		"threads right after the defaults": {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}, Threads: 6, ThreadsBatch: 14},
+			chat([]string{"-ngl", "0", "--fit", "off"}, "-t", "6", "-tb", "14")},
+		"a user's -t comes after core's": {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}, Threads: 6, ThreadsBatch: 14, Args: []string{"-t", "4"}},
+			chat([]string{"-ngl", "0", "--fit", "off"}, "-t", "6", "-tb", "14", "-t", "4")},
+		"embedding without threads": {engine.Spec{Path: "P", Embedding: true, Threads: 6, ThreadsBatch: 14}, with("--embeddings")},
+		"a bigger micro-batch":      {engine.Spec{Path: "P", UBatch: 2048}, with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "2048", "--cache-ram", "0")},
 		"auto on a plain model": {engine.Spec{Path: "P", Speculative: "auto"},
 			chat(gpu, ngram...)},
 		"auto with MTP at gpu": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp},
@@ -139,6 +145,91 @@ func TestCommand(t *testing.T) {
 				t.Fatalf("command = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestThreads(t *testing.T) {
+	tests := []struct {
+		name             string
+		kind             engine.PlaceKind
+		performance, all int
+		threads, batch   int
+	}{
+		{"layers", engine.PlaceLayers, 6, 14, 6, 14},
+		{"experts", engine.PlaceExperts, 6, 14, 6, 14},
+		{"cpu", engine.PlaceCPU, 6, 14, 6, 14},
+		{"gpu keeps the default", engine.PlaceGPU, 6, 14, 0, 0},
+		{"a CPU that isn't hybrid keeps the default", engine.PlaceCPU, 0, 8, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			threads, batch := Threads(engine.Placement{Kind: tt.kind}, tt.performance, tt.all)
+			if threads != tt.threads || batch != tt.batch {
+				t.Fatalf("got (%d, %d), want (%d, %d)", threads, batch, tt.threads, tt.batch)
+			}
+		})
+	}
+}
+
+func TestNeedsCountsTheSlidingWindow(t *testing.T) {
+	const mib = 1 << 20
+	shape := engine.Shape{FileBytes: 4000 * mib, Layers: 48, KVHeads: 4, KeyLen: 128, ValueLen: 128, MaxContext: 65536}
+	sliding := shape
+	sliding.SlidingWindow, sliding.SlidingLayers = 1024, 40
+	vram := func(s engine.Shape, context int) int64 {
+		return New(fakeBuild, nil).Needs(engine.Spec{Shape: s, Context: context}).VRAMBytes
+	}
+	// q8_0 keys and values of one KV head cell in one layer, times the heads
+	const perCell = 4 * (128*34 + 128*34) / 32
+	if got, want := vram(sliding, 32768), vram(shape, 1)+(8*32768+40*2048-48)*perCell; got != want {
+		t.Fatalf("at 32768: %d, want %d", got, want)
+	}
+	if got, want := vram(sliding, 1024), vram(shape, 1024); got != want {
+		t.Fatalf("at 1024 every layer holds 1024 cells: %d, want %d", got, want)
+	}
+	if got, want := vram(shape, 32768), vram(shape, 1)+(48*32768-48)*perCell; got != want {
+		t.Fatalf("without sliding fields: %d, want %d", got, want)
+	}
+}
+
+func TestUBatch(t *testing.T) {
+	const gib = 1 << 30
+	for vram, want := range map[uint64]int{0: 512, 8 * gib: 512, 10 * gib: 1024, 12 * gib: 1024, 20 * gib: 2048} {
+		if got := UBatch(vram); got != want {
+			t.Fatalf("UBatch(%d GiB) = %d, want %d", vram/gib, got, want)
+		}
+	}
+	tests := []struct {
+		name string
+		spec engine.Spec
+		want int
+	}{
+		{"the user's -ub wins", engine.Spec{Args: []string{"-ub", "256"}, UBatch: 2048}, 256},
+		{"--ubatch-size=", engine.Spec{Args: []string{"--ubatch-size=4096"}}, 4096},
+		{"an unparsable -ub falls back", engine.Spec{Args: []string{"-ub", "x"}, UBatch: 2048}, 2048},
+		{"nothing", engine.Spec{}, 1024},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := UBatchOf(tt.spec); got != tt.want {
+				t.Fatalf("UBatchOf = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNeedsFollowsTheMicroBatch(t *testing.T) {
+	const mib = 1 << 20
+	shape := engine.Shape{FileBytes: 4000 * mib, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 128, MaxContext: 32768}
+	vram := func(ubatch int, args ...string) int64 {
+		return New(fakeBuild, nil).Needs(engine.Spec{Shape: shape, Context: 8192, UBatch: ubatch, Args: args}).VRAMBytes
+	}
+	base := vram(0)
+	if got := vram(2048) - base; got != 512*mib {
+		t.Fatalf("UBatch 2048 needs %d MiB more, want 512", got/mib)
+	}
+	if got := base - vram(0, "-ub", "512"); got != 256*mib {
+		t.Fatalf("-ub 512 needs %d MiB less, want 256", got/mib)
 	}
 }
 
