@@ -424,7 +424,19 @@ describe('ChatScreen', () => {
         parts: [{ kind: 'text', text: 'x'.repeat(35) }],
         stats: { ...stats, promptTokens: 3200, answerTokens: 50, contextSize: 32768 },
         partial: false
-      })
+      }),
+      {
+        type: 'chat.context',
+        stream: 'chat:c1',
+        v: 1,
+        time: 0,
+        data: {
+          chatId: 'c1',
+          used: 3250,
+          size: 32768,
+          parts: { system: 0, messages: 3250, messageCount: 2, search: 0, files: 0 }
+        }
+      } as Event
     )
     await waitFor(() => {
       nextFrame()
@@ -1071,7 +1083,19 @@ describe('ChatScreen', () => {
         parts: [{ kind: 'text', text: 'Hello' }],
         stats: { ...stats, promptTokens: 900, answerTokens: 100, contextSize: 32768 },
         partial: false
-      })
+      }),
+      {
+        type: 'chat.context',
+        stream: 'chat:c1',
+        v: 1,
+        time: 0,
+        data: {
+          chatId: 'c1',
+          used: 1000,
+          size: 32768,
+          parts: { system: 0, messages: 1000, messageCount: 2, search: 0, files: 0 }
+        }
+      } as Event
     )
 
     expect(await screen.findByText('1000 / 32k')).toBeInTheDocument()

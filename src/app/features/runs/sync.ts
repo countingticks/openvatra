@@ -1,6 +1,6 @@
 // Keeps a chat's cached transcript and chat entry current from core's events (APP-DESIGN 7): events past the
 // snapshot's seq are applied, and events that arrive while a snapshot loads wait for it.
-import type { Event } from '@app/core/generated'
+import type { ChatContextEvent, Event } from '@app/core/generated'
 import { coreApi } from '@app/core/coreApi'
 import { coreEvent } from '@app/core/events'
 import { rootReducer, type AppStartListening } from '@app/store/store'
@@ -11,6 +11,28 @@ export function registerRuns(startListening: AppStartListening): void {
   liveSlice.injectInto(rootReducer)
   // Per chat: the events that arrived while its transcript was loading, in arrival order.
   const held = new Map<string, Event[]>()
+  // Per chat: the newest chat.context that arrived while its transcript was loading (no seq, so only the latest counts).
+  const heldContext = new Map<string, ChatContextEvent['data']>()
+
+  startListening({
+    actionCreator: coreEvent,
+    effect: (action, api) => {
+      const event = action.payload
+      if (event.type !== 'chat.context') return
+      const arg = { id: event.data.chatId }
+      const { used, size, parts } = event.data
+      const transcript = coreApi.endpoints.getTranscript.select(arg)(api.getState())
+      if (transcript.status === 'pending') {
+        heldContext.set(arg.id, event.data)
+      } else if (transcript.status === 'fulfilled' && transcript.data !== undefined) {
+        api.dispatch(
+          coreApi.util.updateQueryData('getTranscript', arg, (draft) => {
+            draft.context = { used, size, parts }
+          })
+        )
+      }
+    }
+  })
 
   startListening({
     actionCreator: coreEvent,
@@ -76,14 +98,24 @@ export function registerRuns(startListening: AppStartListening): void {
     matcher: coreApi.endpoints.getTranscript.matchFulfilled,
     effect: (action, api) => {
       const arg = { id: action.meta.arg.originalArgs.id }
-      const events = held.get(arg.id)
-      if (events === undefined) return
+      const events = held.get(arg.id) ?? []
+      const context = heldContext.get(arg.id)
       held.delete(arg.id)
+      heldContext.delete(arg.id)
       const data = coreApi.endpoints.getTranscript.select(arg)(api.getState()).data
       if (data === undefined) return
       // Each is still seq-gated: those the new snapshot already holds change nothing.
       const next = events.reduce(applyRunEvent, data)
       if (next !== data) api.dispatch(coreApi.util.updateQueryData('getTranscript', arg, () => next))
+      // Core's newest numbers win over the snapshot's, which may be older.
+      if (context !== undefined) {
+        const { used, size, parts } = context
+        api.dispatch(
+          coreApi.util.updateQueryData('getTranscript', arg, (draft) => {
+            draft.context = { used, size, parts }
+          })
+        )
+      }
     }
   })
 
@@ -93,6 +125,7 @@ export function registerRuns(startListening: AppStartListening): void {
       // A request skipped because one is already on its way is not the answer the held events wait for.
       if (action.meta.condition) return
       held.delete(action.meta.arg.originalArgs.id)
+      heldContext.delete(action.meta.arg.originalArgs.id)
     }
   })
 }
