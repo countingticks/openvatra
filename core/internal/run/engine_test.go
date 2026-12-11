@@ -1312,6 +1312,183 @@ func TestContextUse(t *testing.T) {
 	})
 }
 
+// retainedContext is the bus's retained chat.context for chatID, as a client subscribing now would get it.
+func (f *fixture) retainedContext(chatID string) (event.ChatContext, bool) {
+	f.t.Helper()
+	filter, err := event.ParseFilter("chat:" + chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	retained, _, cancel := f.bus.Subscribe(filter)
+	cancel()
+	for _, e := range retained {
+		if e.Type == "chat.context" {
+			return decodeAs[event.ChatContext](f.t, e), true
+		}
+	}
+	return event.ChatContext{}, false
+}
+
+// contextOf is ContextUse for chatID as the chat.context it publishes.
+func (f *fixture) contextOf(chatID string) event.ChatContext {
+	f.t.Helper()
+	use, err := f.eng.ContextUse(bg, chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return event.ChatContext{ChatID: chatID, Used: use.Used, Size: use.Size, Parts: event.ChatContextParts{
+		System: use.Parts.System, Messages: use.Parts.Messages, MessageCount: use.Parts.MessageCount,
+		Search: use.Parts.Search, Files: use.Parts.Files}}
+}
+
+// checkContext fails unless the retained chat.context of chatID equals ContextUse, and returns it.
+func (f *fixture) checkContext(chatID string) event.ChatContext {
+	f.t.Helper()
+	got, ok := f.retainedContext(chatID)
+	if want := f.contextOf(chatID); !ok || got != want {
+		f.t.Fatalf("retained %+v (%v), want %+v", got, ok, want)
+	}
+	return got
+}
+
+func TestChatContext(t *testing.T) {
+	t.Run("an answer leaves ContextUse retained, published after its message.completed", func(t *testing.T) {
+		f := newFixture(t, answer("Hello there"))
+		ref, _ := f.say("", "hi")
+		f.checkContext(ref.ChatID)
+		completed, last := -1, -1
+		for i, e := range f.seen {
+			switch {
+			case e.Type == "message.completed" && e.Stream == "run:"+ref.RunID:
+				completed = i
+			case e.Type == "chat.context" && e.Stream == "chat:"+ref.ChatID:
+				last = i
+			}
+		}
+		if completed < 0 || last < completed {
+			t.Fatalf("last chat.context at %d, message.completed at %d", last, completed)
+		}
+	})
+
+	t.Run("a send with an attachment is retained before the answer", func(t *testing.T) {
+		f := newFixture(t)
+		text := "the attached notes"
+		f.useFiles(map[string]string{"f1": text}, answer("ok"))
+		release := f.model.holdCall(1)
+		ref := f.start(Spec{Model: "m1", Text: "hi", Attachments: []string{"f1"}, RequestID: "req-1"})
+		got, ok := f.retainedContext(ref.ChatID)
+		if want := budget.EstimateTokens(budget.FileBlock("f1.txt", text)); !ok || got.Parts.MessageCount != 1 ||
+			got.Parts.Files != want {
+			t.Fatalf("retained %+v (%v), want 1 message and %d file tokens", got, ok, want)
+		}
+		release()
+		f.finished(ref.RunID)
+	})
+
+	t.Run("a rewind leaves ContextUse retained", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		first, _ := f.say("", "q1")
+		second, _ := f.say(first.ChatID, "q2")
+		if _, err := f.eng.Rewind(bg, first.ChatID, second.RunID); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.checkContext(first.ChatID); got.Parts.MessageCount != 2 {
+			t.Fatalf("message count %d, want 2", got.Parts.MessageCount)
+		}
+	})
+
+	t.Run("a compaction leaves ContextUse retained, below the value before it", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"), answer(long("a3", 700)), answer("SUMMARY ONE"), answer("a4"))
+		f.size = 2048
+		first, _ := f.say("", long("q1", 700))
+		f.say(first.ChatID, long("q2", 700))
+		f.say(first.ChatID, long("q3", 700))
+		release := f.model.holdCall(4) // the compaction request
+		fourth := f.start(Spec{ChatID: first.ChatID, Text: long("q4", 1200), RequestID: "req-4"})
+		before, ok := f.retainedContext(first.ChatID)
+		if !ok {
+			t.Fatal("nothing retained before the compaction")
+		}
+		release()
+		if fin := f.finished(fourth.RunID); fin.State != "done" || len(f.storedOf("compaction.completed")) != 1 {
+			t.Fatalf("finished %+v", fin)
+		}
+		if got := f.checkContext(first.ChatID); got.Used >= before.Used {
+			t.Fatalf("used %d after the compaction, %d before", got.Used, before.Used)
+		}
+	})
+
+	t.Run("a failed answer leaves ContextUse retained without it", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Text: []string{"half"}, Err: errors.New("connection reset")})
+		ref := f.send("hi", "req-1")
+		if fin := f.finished(ref.RunID); fin.State != "failed" {
+			t.Fatalf("finished %+v", fin)
+		}
+		f.waitFor("chat.context", "") // the run's end publishes after run.finished
+		if got := f.checkContext(ref.ChatID); got.Parts.MessageCount != 1 {
+			t.Fatalf("message count %d, want 1", got.Parts.MessageCount)
+		}
+	})
+
+	t.Run("a stopped answer leaves ContextUse retained with the partial answer", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Text: []string{"par", "tial"}, Hang: true})
+		ref := f.send("hi", "req-1")
+		f.waitFor("message.delta", ref.RunID)
+		f.waitFor("message.delta", ref.RunID)
+		if err := f.eng.Stop(bg, ref.RunID); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.checkContext(ref.ChatID); got.Parts.MessageCount != 2 {
+			t.Fatalf("message count %d, want 2", got.Parts.MessageCount)
+		}
+	})
+
+	t.Run("a web-searched answer's results are not counted", func(t *testing.T) {
+		f := newFixture(t)
+		f.useSearch(&fakeSearch{results: map[string][]web.Result{"a": hits("q", 2)}}, answer(`["a"]`), answer("ok"))
+		ref, _ := f.searchSend("hello")
+		if f.storedAnswers()[0].Stats.SearchTokens == 0 {
+			t.Fatal("the answer had no web results")
+		}
+		if got := f.checkContext(ref.ChatID); got.Parts.Search != 0 {
+			t.Fatalf("search %d, want 0", got.Parts.Search)
+		}
+	})
+
+	t.Run("a model no longer installed publishes size 0", func(t *testing.T) {
+		f := newFixture(t, answer("a"))
+		ref, _ := f.say("", "hi")
+		f.modelErrs["m1"] = provider.ErrUnknownModel
+		f.eng.PublishContext(bg, ref.ChatID)
+		if got := f.checkContext(ref.ChatID); got.Size != 0 {
+			t.Fatalf("size %d, want 0", got.Size)
+		}
+	})
+
+	t.Run("a chat that does not exist publishes nothing", func(t *testing.T) {
+		f := newFixture(t)
+		f.eng.PublishContext(bg, "missing")
+		if got, ok := f.retainedContext("missing"); ok {
+			t.Fatalf("retained %+v", got)
+		}
+	})
+
+	t.Run("publishes racing the answer's end leave the last value", func(t *testing.T) {
+		f := newFixture(t, answer("Hello there"))
+		release := f.model.holdCall(1)
+		ref := f.send("hi", "req-1")
+		f.entered()
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() { f.eng.PublishContext(bg, ref.ChatID) })
+		}
+		release()
+		f.finished(ref.RunID)
+		wg.Wait()
+		f.checkContext(ref.ChatID)
+	})
+}
+
 func TestPrompt(t *testing.T) {
 	t.Run("the prompt leaves out reasoning, failed answers and the inputs queued behind the one being answered", func(t *testing.T) {
 		f := newFixture(t,
