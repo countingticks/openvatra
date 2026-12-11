@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoopCut(t *testing.T) {
@@ -85,6 +86,33 @@ func TestLoopCut(t *testing.T) {
 		cut, ok := loopCut(s)
 		if !ok || cut < len(varied.String()) {
 			t.Fatalf("cut = %d, %t, want after %d", cut, ok, len(varied.String()))
+		}
+	})
+
+	t.Run("a block of several kilobytes is seen", func(t *testing.T) {
+		var block strings.Builder
+		for i := range 120 {
+			block.WriteString("Section line " + strconv.Itoa(i) + " of a long repeated part.\n")
+		}
+		if block.Len() < 4096 {
+			t.Fatalf("block is %d bytes", block.Len())
+		}
+		s := varied.String() + strings.Repeat(block.String(), 5)
+		cut, ok := loopCut(s)
+		if !ok || cut > len(varied.String())+block.Len() {
+			t.Fatalf("cut = %d, %t", cut, ok)
+		}
+	})
+
+	t.Run("text that almost repeats is checked within a few milliseconds", func(t *testing.T) {
+		// Every earlier copy of the end looks like a block length; each fails, at the far end of the span.
+		s := "x" + strings.Repeat("ab", 16<<10) + "c" + strings.Repeat("ab", 900)
+		start := time.Now()
+		for n := loopEvery; n <= len(s); n += loopEvery {
+			loopCut(s[:n])
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Fatalf("checking took %v", d)
 		}
 	})
 

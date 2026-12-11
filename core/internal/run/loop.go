@@ -8,13 +8,15 @@ import (
 // A small model can fall into a loop, writing one block of text over and over until the context is full. The
 // answer is checked every loopEvery bytes: it has looped when its end is loopCycles exact copies of one block that
 // together cover at least loopSpan bytes. Only the last loopWindow bytes are read, so the check costs the same on a
-// long answer, and a block longer than loopWindow/loopCycles is not seen.
+// long answer, and a block longer than loopWindow/loopCycles is not seen. At most loopTries block lengths are tried
+// per check, so text that almost repeats costs no more than text that does.
 const (
 	loopEvery  = 256
 	loopCycles = 4
 	loopSpan   = 2048
-	loopWindow = 16 << 10
+	loopWindow = 32 << 10
 	loopNeedle = 32 // the end of the text, searched for earlier to find the block's length
+	loopTries  = 64
 )
 
 // loopCut is where to cut s when it has looped: before the paragraph where its sentences started repeating (see
@@ -37,7 +39,7 @@ func exactCut(s string) (cut int, ok bool) {
 	n := len(t)
 	needle := t[n-loopNeedle:]
 	// The nearest earlier copy of the needle gives the shortest block; a longer one is tried when it does not repeat.
-	for end := n - 1; ; {
+	for end, try := n-1, 0; try < loopTries; try++ {
 		j := strings.LastIndex(t[:end], needle)
 		if j < 0 {
 			return 0, false
@@ -60,6 +62,7 @@ func exactCut(s string) (cut int, ok bool) {
 		}
 		end = j + loopNeedle - 1
 	}
+	return 0, false
 }
 
 // minSentence is the shortest sentence repeatsFrom compares; shorter ones ("No.", "Okay.") repeat in any text.
