@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // touch creates empty files (and their folders) under root.
@@ -329,5 +330,224 @@ func TestDiscoverSplitCompleteness(t *testing.T) {
 				t.Fatalf("kind %q, error %q, Layers %d; want %q, %q, %d", m.Kind, m.Error, m.Shape.Layers, tt.kind, tt.message, tt.layers)
 			}
 		})
+	}
+}
+
+var (
+	chatHeader = buildHeader(3, strKV("general.architecture", "llama"))
+	bertHeader = buildHeader(3, strKV("general.architecture", "bert"))
+)
+
+// writeModel writes data to root/name (folders included) and sets its modification time.
+func writeModel(t *testing.T, root, name string, data []byte, mtime time.Time) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// discoverCounted is Discover plus how many lists it built (0 = answered from the cache).
+func discoverCounted(t *testing.T, root string) ([]Model, int64) {
+	t.Helper()
+	before := discoverBuilds.Load()
+	got, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got, discoverBuilds.Load() - before
+}
+
+func idsOf(list []Model) []string {
+	ids := []string{}
+	for _, m := range list {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+func kindIn(list []Model, id string) Kind {
+	for _, m := range list {
+		if m.ID == id {
+			return m.Kind
+		}
+	}
+	return ""
+}
+
+func TestDiscoverAnswersAnUnchangedFolderFromMemory(t *testing.T) {
+	root := t.TempDir()
+	t0 := time.Now().Add(-time.Hour)
+	writeModel(t, root, "a.gguf", chatHeader, t0)
+	writeModel(t, root, "sub/b.gguf", bertHeader, t0)
+
+	first, builds := discoverCounted(t, root)
+	if builds != 1 {
+		t.Fatalf("first Discover built %d lists, want 1", builds)
+	}
+	second, builds := discoverCounted(t, root)
+	if builds != 0 {
+		t.Errorf("second Discover built %d lists, want 0", builds)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Errorf("second list = %+v, want %+v", second, first)
+	}
+}
+
+func TestDiscoverSeesEveryModelFileChange(t *testing.T) {
+	root := t.TempDir()
+	t0 := time.Now().Add(-time.Hour)
+	writeModel(t, root, "a.gguf", chatHeader, t0)
+	discoverCounted(t, root)
+
+	steps := []struct {
+		name   string
+		change func()
+		want   []string
+	}{
+		{"added", func() { writeModel(t, root, "b.gguf", chatHeader, t0) }, []string{"a", "b"}},
+		{"removed", func() {
+			if err := os.Remove(filepath.Join(root, "a.gguf")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"b"}},
+		{"renamed", func() {
+			if err := os.Rename(filepath.Join(root, "b.gguf"), filepath.Join(root, "c.gguf")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"c"}},
+		{"added in a new subfolder", func() { writeModel(t, root, "new/d.gguf", chatHeader, t0) }, []string{"c", "d"}},
+	}
+	for _, s := range steps {
+		s.change()
+		got, builds := discoverCounted(t, root)
+		if builds != 1 {
+			t.Errorf("%s: built %d lists, want 1", s.name, builds)
+		}
+		if ids := idsOf(got); !reflect.DeepEqual(ids, s.want) {
+			t.Errorf("%s: ids = %v, want %v", s.name, ids, s.want)
+		}
+	}
+}
+
+func TestDiscoverRereadsARewrittenModel(t *testing.T) {
+	// "bert" is shorter than "llama"; padded, the embedding header has the chat header's size.
+	padded := append(append([]byte(nil), bertHeader...), make([]byte, len(chatHeader)-len(bertHeader))...)
+	t0 := time.Now().Add(-time.Hour)
+	tests := []struct {
+		name  string
+		data  []byte
+		mtime time.Time
+		want  Kind
+	}{
+		{"another size", bertHeader, t0, KindEmbedding},
+		{"same size, new mtime", padded, t0.Add(time.Minute), KindEmbedding},
+		{"same size and mtime", padded, t0, KindChat}, // nothing in the stamp changed: the cached kind stays
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeModel(t, root, "m.gguf", chatHeader, t0)
+			if got, _ := discoverCounted(t, root); kindIn(got, "m") != KindChat {
+				t.Fatalf("kind = %q, want chat", kindIn(got, "m"))
+			}
+			writeModel(t, root, "m.gguf", tt.data, tt.mtime)
+			if got, _ := discoverCounted(t, root); kindIn(got, "m") != tt.want {
+				t.Errorf("kind = %q, want %q", kindIn(got, "m"), tt.want)
+			}
+		})
+	}
+}
+
+func TestDiscoverCachesEachRootApart(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	t0 := time.Now().Add(-time.Hour)
+	writeModel(t, a, "a.gguf", chatHeader, t0)
+	writeModel(t, b, "b.gguf", chatHeader, t0)
+	var total int64
+	for _, root := range []string{a, b, a} {
+		_, n := discoverCounted(t, root)
+		total += n
+	}
+	if total != 2 {
+		t.Errorf("built %d lists, want 2", total)
+	}
+}
+
+func TestDiscoverReturnsACopy(t *testing.T) {
+	root := t.TempDir()
+	tpl := strKV("tokenizer.chat_template", "{{ reasoning_effort }}")
+	writeModel(t, root, "m.gguf", buildHeader(3, strKV("general.architecture", "llama"), tpl), time.Now().Add(-time.Hour))
+
+	first, _ := discoverCounted(t, root)
+	want, _ := discoverCounted(t, root)
+	if len(first) != 1 || len(first[0].Thinking.Efforts) == 0 {
+		t.Fatalf("list = %+v, want one model with efforts", first)
+	}
+	first[0].Vision = true
+	first[0].Parts[0] = "changed"
+	first[0].Thinking.Efforts[0] = "changed"
+
+	got, _ := discoverCounted(t, root)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after changing a returned model the list is %+v, want %+v", got, want)
+	}
+}
+
+func TestDiscoverListsAFolderMadeLater(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "models")
+	if got, err := Discover(root); err != nil || got != nil {
+		t.Fatalf("missing root: got %v, %v; want nil, nil", got, err)
+	}
+	writeModel(t, root, "m.gguf", chatHeader, time.Now().Add(-time.Hour))
+	got, _ := discoverCounted(t, root)
+	if ids := idsOf(got); !reflect.DeepEqual(ids, []string{"m"}) {
+		t.Errorf("ids = %v, want [m]", ids)
+	}
+}
+
+// inspectEntries is how many inspect cache entries are for path.
+func inspectEntries(path string) int {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	n := 0
+	for k := range cache {
+		if k.path == path {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDiscoverPrunesTheInspectCache(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	t0 := time.Now().Add(-time.Hour)
+	gone, kept, outside := filepath.Join(root, "gone.gguf"), filepath.Join(root, "kept.gguf"), filepath.Join(other, "o.gguf")
+	writeModel(t, root, "gone.gguf", chatHeader, t0)
+	writeModel(t, root, "kept.gguf", chatHeader, t0)
+	writeModel(t, other, "o.gguf", chatHeader, t0)
+	discoverCounted(t, root)
+	discoverCounted(t, other)
+
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	writeModel(t, root, "kept.gguf", bertHeader, t0) // another size
+	discoverCounted(t, root)
+
+	if n := inspectEntries(gone); n != 0 {
+		t.Errorf("deleted file has %d cache entries, want 0", n)
+	}
+	if n := inspectEntries(kept); n != 1 {
+		t.Errorf("rewritten file has %d cache entries, want 1", n)
+	}
+	if n := inspectEntries(outside); n != 1 {
+		t.Errorf("file in another root has %d cache entries, want 1", n)
 	}
 }

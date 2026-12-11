@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/countingticks/openvatra/core/internal/engine"
 )
@@ -70,6 +73,57 @@ func ResolveEmbedding(list []Model, chosen string) string {
 // splitPart matches "name-00002-of-00003" (the file name without ".gguf").
 var splitPart = regexp.MustCompile(`^(.+)-(\d{5})-of-(\d{5})$`)
 
+// stampEntry is one .gguf file as the walk saw it; a root's stamp is every such entry in walk order.
+type stampEntry struct {
+	path  string
+	size  int64
+	mtime time.Time
+}
+
+// discovered is the last list built for a root and the stamp it was built from.
+type discovered struct {
+	stamp  []stampEntry
+	models []Model
+}
+
+var (
+	discoverMu sync.Mutex
+	// discoverCache answers Discover while no .gguf file under its root changed: every state event and models screen
+	// runs one, and the list only depends on those files (decision 30).
+	discoverCache = map[string]discovered{}
+	// discoverBuilds counts the lists built rather than answered from discoverCache; read only by tests.
+	discoverBuilds atomic.Int64
+)
+
+func sameStamp(a, b []stampEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].path != b[i].path || a[i].size != b[i].size || !a[i].mtime.Equal(b[i].mtime) {
+			return false
+		}
+	}
+	return true
+}
+
+// cloneModels copies list deeply enough that a caller changing a model never changes the cached one.
+func cloneModels(list []Model) []Model {
+	if list == nil {
+		return nil
+	}
+	out := make([]Model, len(list))
+	for i, m := range list {
+		m.Parts = append([]string(nil), m.Parts...)
+		m.Tags = append([]string(nil), m.Tags...)
+		if m.Thinking.Efforts != nil {
+			m.Thinking.Efforts = append([]string{}, m.Thinking.Efforts...)
+		}
+		out[i] = m
+	}
+	return out
+}
+
 // Discover returns every model under root, subfolders included, sorted by ID.
 // A missing or empty root is not an error: the user simply has no models yet.
 func Discover(root string) ([]Model, error) {
@@ -77,6 +131,8 @@ func Discover(root string) ([]Model, error) {
 		return nil, nil
 	}
 
+	var stamp []stampEntry
+	stampOK, rootMissing := true, false
 	var found []Model
 	projectors := map[string][]string{}  // folder -> mmproj files, in walk order
 	sizes := map[string]int64{}          // folder + id -> bytes, so every part of a split model counts
@@ -88,6 +144,7 @@ func Discover(root string) ([]Model, error) {
 			// The root itself missing is fine; anything unreadable deeper is skipped
 			// so one bad subfolder doesn't hide all the other models.
 			if path == root && errors.Is(err, fs.ErrNotExist) {
+				rootMissing = true
 				return filepath.SkipAll
 			}
 			if d != nil && d.IsDir() {
@@ -97,6 +154,13 @@ func Discover(root string) ([]Model, error) {
 		}
 		if d.IsDir() || !strings.EqualFold(filepath.Ext(d.Name()), ".gguf") {
 			return nil
+		}
+
+		info, infoErr := d.Info()
+		if infoErr == nil {
+			stamp = append(stamp, stampEntry{path, info.Size(), info.ModTime()})
+		} else {
+			stampOK = false
 		}
 
 		stem := d.Name()[:len(d.Name())-len(".gguf")]
@@ -112,7 +176,7 @@ func Discover(root string) ([]Model, error) {
 			id, first = split[1], split[2] == "00001"
 		}
 		key := filepath.Join(filepath.Dir(path), id)
-		if info, err := d.Info(); err == nil {
+		if infoErr == nil {
 			sizes[key] += info.Size()
 		}
 		if split != nil {
@@ -133,7 +197,33 @@ func Discover(root string) ([]Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rootMissing {
+		return nil, nil
+	}
+	cacheable := stampOK
+	if cacheable {
+		discoverMu.Lock()
+		last, ok := discoverCache[root]
+		discoverMu.Unlock()
+		if ok && sameStamp(last.stamp, stamp) {
+			return cloneModels(last.models), nil
+		}
+	}
 
+	list := build(found, projectors, sizes, partCount, parts)
+	discoverBuilds.Add(1)
+	if cacheable {
+		discoverMu.Lock()
+		discoverCache[root] = discovered{stamp, list}
+		discoverMu.Unlock()
+		pruneInspect(root, stamp)
+	}
+	return cloneModels(list), nil
+}
+
+// build turns what the walk found into the listed models: sizes, parts, projectors and each header's facts.
+func build(found []Model, projectors map[string][]string, sizes map[string]int64, partCount map[string]int,
+	parts map[string]map[int]string) []Model {
 	byDir := map[string][]int{} // folder -> indexes into found
 	for i := range found {
 		dir := filepath.Dir(found[i].Path)
@@ -184,7 +274,7 @@ func Discover(root string) ([]Model, error) {
 		}
 		unique = append(unique, m)
 	}
-	return unique, nil
+	return unique
 }
 
 // partsOf is first followed by the other parts of its split model in part order; just first for a single file.
