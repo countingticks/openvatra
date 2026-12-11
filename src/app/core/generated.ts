@@ -1035,6 +1035,22 @@ export type ChatDeletedEvent = {
   type: 'chat.deleted'
   v: number
 }
+export type ChatContextBody = {
+  chatId: string
+  parts: ContextParts
+  /** 0 when the chat's model is not installed */
+  size: number
+  used: number
+}
+export type ChatContextEvent = {
+  data: ChatContextBody
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chat.context'
+  v: number
+}
 export type RunQueued = {
   /** compact: a compact-only run; absent = ask */
   action?: 'compact'
@@ -1328,6 +1344,7 @@ export type Event =
   | ChatBranchedEvent
   | TurnRetractedEvent
   | ChatDeletedEvent
+  | ChatContextEvent
   | RunQueuedEvent
   | InputReceivedEvent
   | RunStartedEvent

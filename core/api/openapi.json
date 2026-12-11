@@ -173,6 +173,64 @@
         ],
         "type": "object"
       },
+      "ChatContextBody": {
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "parts": {
+            "$ref": "#/components/schemas/ContextParts"
+          },
+          "size": {
+            "description": "0 when the chat's model is not installed",
+            "type": "integer"
+          },
+          "used": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chatId",
+          "used",
+          "size",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "ChatContextEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatContextBody"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chat.context"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
       "ChatCreated": {
         "properties": {
           "model": {
@@ -1119,6 +1177,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatContextEvent"
           },
           {
             "$ref": "#/components/schemas/RunQueuedEvent"
