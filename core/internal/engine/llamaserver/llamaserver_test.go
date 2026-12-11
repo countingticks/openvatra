@@ -171,6 +171,27 @@ func TestThreads(t *testing.T) {
 	}
 }
 
+func TestNeedsCountsTheSlidingWindow(t *testing.T) {
+	const mib = 1 << 20
+	shape := engine.Shape{FileBytes: 4000 * mib, Layers: 48, KVHeads: 4, KeyLen: 128, ValueLen: 128, MaxContext: 65536}
+	sliding := shape
+	sliding.SlidingWindow, sliding.SlidingLayers = 1024, 40
+	vram := func(s engine.Shape, context int) int64 {
+		return New(fakeBuild, nil).Needs(engine.Spec{Shape: s, Context: context}).VRAMBytes
+	}
+	// q8_0 keys and values of one KV head cell in one layer, times the heads
+	const perCell = 4 * (128*34 + 128*34) / 32
+	if got, want := vram(sliding, 32768), vram(shape, 1)+(8*32768+40*2048-48)*perCell; got != want {
+		t.Fatalf("at 32768: %d, want %d", got, want)
+	}
+	if got, want := vram(sliding, 1024), vram(shape, 1024); got != want {
+		t.Fatalf("at 1024 every layer holds 1024 cells: %d, want %d", got, want)
+	}
+	if got, want := vram(shape, 32768), vram(shape, 1)+(48*32768-48)*perCell; got != want {
+		t.Fatalf("without sliding fields: %d, want %d", got, want)
+	}
+}
+
 func TestUBatch(t *testing.T) {
 	const gib = 1 << 30
 	for vram, want := range map[uint64]int{0: 512, 8 * gib: 512, 10 * gib: 1024, 12 * gib: 1024, 20 * gib: 2048} {

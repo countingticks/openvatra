@@ -277,7 +277,14 @@ func (e *Engine) Needs(spec engine.Spec) engine.Resources {
 		attn = s.Layers
 	}
 	kNum, vNum := cacheNum(argValue(spec.Args, "-ctk", "--cache-type-k")), cacheNum(argValue(spec.Args, "-ctv", "--cache-type-v"))
-	kv := int64(spec.Context) * int64(attn) * int64(s.KVHeads) * (int64(s.KeyLen)*kNum + int64(s.ValueLen)*vNum) / 32
+	// KV cells over all layers: a sliding layer keeps its window plus a micro-batch, padded to 256, never more than
+	// the context.
+	cells := int64(spec.Context) * int64(attn)
+	if s.SlidingWindow > 0 && s.SlidingLayers > 0 {
+		window := min(int64(spec.Context), int64(s.SlidingWindow+UBatchOf(spec)))
+		cells = int64(spec.Context)*int64(attn-s.SlidingLayers) + int64(s.SlidingLayers)*((window+255)/256*256)
+	}
+	kv := cells * int64(s.KVHeads) * (int64(s.KeyLen)*kNum + int64(s.ValueLen)*vNum) / 32
 	if SpeculativeMode(spec) == ModeMTPNgram {
 		// draft-mtp keeps its own KV cache for the MTP layers, at the draft cache types; ngram-mod takes no memory.
 		kd := cacheNum(argValue(spec.Args, "-ctkd", "--cache-type-k-draft", "--spec-draft-type-k"))

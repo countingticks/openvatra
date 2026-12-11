@@ -230,6 +230,28 @@ func arrKV(k string, vals ...uint32) kv {
 	return kv{k, typeArray, raw}
 }
 
+// boolArrKV is an array of bools.
+func boolArrKV(k string, vals ...bool) kv {
+	raw := append(le32(typeBool), le64(uint64(len(vals)))...)
+	for _, v := range vals {
+		if v {
+			raw = append(raw, 1)
+		} else {
+			raw = append(raw, 0)
+		}
+	}
+	return kv{k, typeArray, raw}
+}
+
+// archKeys are the keys of a model of arch with the given layers and nothing the shape doesn't need.
+func archKeys(arch string, layers uint32, extra ...kv) []kv {
+	return append([]kv{
+		strKV("general.architecture", arch), u32KV(arch+".context_length", 4096), u32KV(arch+".block_count", layers),
+		u32KV(arch+".attention.head_count", 16), u32KV(arch+".attention.head_count_kv", 4),
+		u32KV(arch+".attention.key_length", 128), u32KV(arch+".attention.value_length", 96),
+	}, extra...)
+}
+
 // tableOf writes the tensor table; claimed is the count the header states.
 func tableOf(tensors []tensor) []byte {
 	var b []byte
@@ -360,6 +382,30 @@ func TestShapeFromHeader(t *testing.T) {
 			engine.Shape{MaxContext: 4096, KVHeads: 4, KeyLen: 128, ValueLen: 96},
 		},
 	}
+	// Sliding windows (decision 52): every case has 4096 tokens of context, 4 KV heads and 128/96 key/value lengths.
+	sliding := func(layers, window, slidingLayers int) engine.Shape {
+		return engine.Shape{MaxContext: 4096, Layers: layers, KVHeads: 4, KeyLen: 128, ValueLen: 96,
+			SlidingWindow: window, SlidingLayers: slidingLayers}
+	}
+	tests = append(tests, []struct {
+		name    string
+		pairs   []kv
+		tensors []tensor
+		data    int
+		want    engine.Shape
+	}{
+		{"gemma3 slides 5 of every 6 layers", archKeys("gemma3", 12, u32KV("gemma3.attention.sliding_window", 1024)), nil, 0, sliding(12, 1024, 10)},
+		{"gemma3 without a window has none", archKeys("gemma3", 12), nil, 0, sliding(12, 0, 0)},
+		{"gemma2 has a default window", archKeys("gemma2", 8), nil, 0, sliding(8, 4096, 4)},
+		{"a bool array counts its true entries", archKeys("gemma4", 6, u32KV("gemma4.attention.sliding_window", 512),
+			boolArrKV("gemma4.attention.sliding_window_pattern", true, true, true, true, true, false)), nil, 0, sliding(6, 512, 5)},
+		{"an int pattern", archKeys("cohere2", 8, u32KV("cohere2.attention.sliding_window", 4096),
+			u32KV("cohere2.attention.sliding_window_pattern", 4)), nil, 0, sliding(8, 4096, 6)},
+		{"llama4 always has 8192", archKeys("llama4", 8, u32KV("llama4.attention.sliding_window", 4096)), nil, 0, sliding(8, 8192, 6)},
+		{"exaone4 with 32 layers has none", archKeys("exaone4", 32, u32KV("exaone4.attention.sliding_window", 4096)), nil, 0, sliding(32, 0, 0)},
+		{"exaone4 with 64 layers slides 3 in 4", archKeys("exaone4", 64, u32KV("exaone4.attention.sliding_window", 4096)), nil, 0, sliding(64, 4096, 48)},
+		{"an architecture without a pattern has none", archKeys("llama", 8, u32KV("llama.attention.sliding_window", 4096)), nil, 0, sliding(8, 0, 0)},
+	}...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data := buildFile(3, tt.pairs, tt.tensors, tt.data)

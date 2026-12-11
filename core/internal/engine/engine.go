@@ -56,6 +56,8 @@ type Shape struct {
 	Layers, KVHeads, KeyLen, ValueLen      int
 	MaxContext                             int
 	AttentionLayers                        int // layers that keep a KV cache; 0 = all of Layers
+	SlidingWindow                          int // tokens a sliding-window layer attends to; 0 = none
+	SlidingLayers                          int // attention layers that slide (their KV cache is the window); 0 = none
 	MTPLayers                              int // MTP (next-token prediction) layers the file holds, usable by draft-mtp; 0 = none
 }
 
