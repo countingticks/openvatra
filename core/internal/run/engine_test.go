@@ -148,6 +148,21 @@ type fixture struct {
 	blind        map[string]bool   // models that never see images, whatever vision says
 	search       *fakeSearch       // the engine's Searcher; nil until a test sets one before newEngine
 	logger       *slog.Logger      // the engine's logger; nil = discard
+	log          event.Log         // the engine's Log; nil = f.store.Log()
+}
+
+// readLog is a Log that records the after of each Read.
+type readLog struct {
+	event.Log
+	mu     sync.Mutex
+	afters []int64
+}
+
+func (l *readLog) Read(ctx context.Context, after int64, f event.Filter, limit int) ([]event.Event, error) {
+	l.mu.Lock()
+	l.afters = append(l.afters, after)
+	l.mu.Unlock()
+	return l.Log.Read(ctx, after, f, limit)
 }
 
 // fakeSearch is a Searcher over maps of query to results or error and of URL to page; a URL without a page fails.
@@ -284,8 +299,12 @@ func newFixture(t *testing.T, turns ...providertest.Turn) *fixture {
 func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 	f.model = &gated{Scripted: providertest.NewScripted(turns...), hold: map[int]chan struct{}{}, entered: make(chan int, 64)}
 	f.sched = sched.NewFIFO(nil)
+	log := f.log
+	if log == nil {
+		log = f.store.Log()
+	}
 	f.eng = New(Config{
-		Log:    f.store.Log(),
+		Log:    log,
 		Views:  f.store,
 		Writer: f.writer,
 		Chat:   f.model,
@@ -1451,6 +1470,30 @@ func TestCompaction(t *testing.T) {
 			if (e.Type == "message.delta" || e.Type == "message.partial") && strings.Contains(string(e.Data), "SUMMARY") {
 				t.Fatalf("%s carries the summary: %s", e.Type, e.Data)
 			}
+		}
+	})
+
+	t.Run("the answer after a compaction reads the summary from its row", func(t *testing.T) {
+		f, chatID := longChat(t, answer("a5"))
+		f.eng.Close()
+		rl := &readLog{Log: f.store.Log()}
+		f.log = rl
+		f.eng = f.newEngine(answer("a5"))
+		if _, fin := f.say(chatID, "q5"); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		reqs := f.model.Requests()
+		if len(reqs) != 1 {
+			t.Fatalf("%d requests", len(reqs))
+		}
+		if sys := reqs[0].Messages[0].Parts[0].Text; !strings.HasSuffix(sys, "Summary of the earlier conversation:\nSUMMARY ONE") {
+			t.Fatalf("system %q", sys)
+		}
+		summarySeq := f.storedOf("compaction.completed")[0].Seq
+		rl.mu.Lock()
+		defer rl.mu.Unlock()
+		if slices.Contains(rl.afters, summarySeq-1) {
+			t.Errorf("reads after %v include the summary's %d", rl.afters, summarySeq-1)
 		}
 	})
 
