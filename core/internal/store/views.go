@@ -160,6 +160,7 @@ type ChatHit struct {
 const (
 	searchTerms = 10
 	searchHits  = 50
+	searchScan  = 500
 	matchStart  = "\x02"
 	matchEnd    = "\x03"
 )
@@ -212,13 +213,24 @@ func (s *Store) SearchChats(ctx context.Context, q string) (hits []ChatHit, seq 
 			chatID  string
 			snippet sql.NullString
 		}
-		// Best ranked first, so a chat's first message row is the one its snippet comes from.
+		// Only the searchScan best-ranked rows count, so a common word costs a bounded scan; of those, each chat's
+		// best message row makes its snippet (snippet() needs the match, hence the outer MATCH) and every chat is
+		// listed once more without one, for the chats found only by their title.
 		rows, err := queryAll(ctx, tx, func(r rowScanner) (found, error) {
 			var f found
 			err := r.Scan(&f.chatID, &f.snippet)
 			return f, err
-		}, `SELECT chat_id, CASE WHEN rowid > 0 THEN snippet(messages_fts, 1, char(2), char(3), '…', 12) END
-			FROM messages_fts WHERE messages_fts MATCH ? ORDER BY rank`, match)
+		}, `WITH top AS (
+				SELECT rowid AS id, chat_id, rank AS r FROM messages_fts WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?
+			), best AS (
+				SELECT id FROM (
+					SELECT id, row_number() OVER (PARTITION BY chat_id ORDER BY r) AS n FROM top WHERE id > 0
+				) WHERE n = 1
+			)
+			SELECT chat_id, snippet(messages_fts, 1, char(2), char(3), '…', 12) FROM messages_fts
+				WHERE messages_fts MATCH ? AND rowid IN (SELECT id FROM best)
+			UNION ALL
+			SELECT DISTINCT chat_id, NULL FROM top`, match, searchScan, match)
 		if err != nil {
 			return err
 		}

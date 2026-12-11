@@ -487,6 +487,47 @@ func TestSearchFindsAWordOfAnAnswerAndMarksItInTheSnippet(t *testing.T) {
 	}
 }
 
+func TestSearchScansOnlyTheBestRankedRows(t *testing.T) {
+	s, _ := newEventStore(t)
+	long := strings.Repeat("filler ", 199) + "zebra"
+	b, _ := newChat(t, s, long)
+	a, runA := newChat(t, s, "hi")
+	answers := make([]event.Payload, 500)
+	for i := range answers {
+		answers[i] = answer(a, "zebra zebra", false)
+	}
+	appendTo(t, s, "run:"+runA, answers...)
+
+	if got := hitIDs(search(t, s, "zebra")); !slices.Equal(got, []string{a}) {
+		t.Errorf("hits = %v, want only [%s] (not %s)", got, a, b)
+	}
+}
+
+func TestSearchGivesEachChatTheSnippetOfItsBestMessage(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, runID := newChat(t, s, "hi")
+	appendTo(t, s, "run:"+runID,
+		answer(chatID, "kiwi apple pear plum fig", false),
+		answer(chatID, "kiwi kiwi pear plum fig", false),
+		answer(chatID, "kiwi kiwi kiwi plum fig", false))
+
+	hits := search(t, s, "kiwi")
+	if got := hitIDs(hits); !slices.Equal(got, []string{chatID}) {
+		t.Fatalf("hits = %v, want [%s]", got, chatID)
+	}
+	var text strings.Builder
+	matches := 0
+	for _, p := range hits[0].Snippet {
+		if p.Match {
+			matches++
+		}
+		text.WriteString(p.Text)
+	}
+	if text.String() != "kiwi kiwi kiwi plum fig" || matches != 3 {
+		t.Errorf("snippet = %+v, want the three-kiwi answer", hits[0].Snippet)
+	}
+}
+
 func TestSearchMatchesAPrefixAndAWordWithoutItsDiacritics(t *testing.T) {
 	s, _ := newEventStore(t)
 	chatID, _ := newChat(t, s, "Ce cărți îmi recomanzi?")
