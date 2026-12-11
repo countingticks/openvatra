@@ -37,6 +37,8 @@ export interface FakeCoreHttp {
   setConfig(section: ConfigSection, entry: ConfigEntry): void
   /** Sends one frame to every open /api/events stream. */
   push(frame: { event?: 'hello'; data: unknown }): void
+  /** Sends several frames as one chunk (one read) to every open /api/events stream. */
+  pushChunk(frames: Frame[]): void
   /** Sets GET /api/models and sends model.state (retained, no seq) to open streams; new streams get it after hello. */
   setModels(models: ModelInfo[]): void
   /** Same for GET /api/downloads and download.progress. */
@@ -293,6 +295,16 @@ export function createFakeCoreHttp(): FakeCoreHttp {
     },
     push: (frame) => {
       const bytes = encodeFrame(frame)
+      streams.forEach((stream) => stream.enqueue(bytes))
+    },
+    pushChunk: (frames) => {
+      const parts = frames.map(encodeFrame)
+      const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+      let at = 0
+      for (const part of parts) {
+        bytes.set(part, at)
+        at += part.length
+      }
       streams.forEach((stream) => stream.enqueue(bytes))
     },
     endStreams: () => {

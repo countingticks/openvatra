@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { coreEvent } from '@app/core/events'
+import { coreEvent, isDeltaEvent, liveDeltas, type DeltaEvent } from '@app/core/events'
 import type { Event } from '@app/core/generated'
 import { liveSlice, type LiveState } from '@app/features/runs/liveSlice'
 
@@ -10,13 +10,36 @@ const delta = (text: string, n: number, stream = 'run:r1'): Event =>
   event('message.delta', { text, n }, stream)
 
 const fold = (events: Event[]): LiveState =>
-  events.reduce((state, e) => liveSlice.reducer(state, coreEvent(e)), liveSlice.getInitialState())
+  events.reduce(
+    (state, e) => liveSlice.reducer(state, isDeltaEvent(e) ? liveDeltas([e]) : coreEvent(e)),
+    liveSlice.getInitialState()
+  )
 
 describe('liveSlice', () => {
   it('appends deltas in order and drops one whose n it already has', () => {
     const state = fold([delta('Hel', 1), delta('lo', 2), delta('lo', 2)])
 
     expect(state.runs.r1).toMatchObject({ text: 'Hello', n: 2 })
+  })
+
+  it('a batch skips a delta the entry already holds and applies the rest', () => {
+    const state = [
+      coreEvent(event('message.partial', { text: 'ab', reasoning: '', n: 2 })),
+      liveDeltas([delta('b', 2), delta('c', 3)] as DeltaEvent[])
+    ].reduce((s, a) => liveSlice.reducer(s, a), liveSlice.getInitialState())
+
+    expect(state.runs.r1).toMatchObject({ text: 'abc', n: 3 })
+  })
+
+  it('a batch with a reasoning delta then a message delta sets reasoning, its time and text', () => {
+    const reasoning = event('reasoning.delta', { text: 'hmm', n: 1 })
+    const state = liveSlice.reducer(
+      liveSlice.getInitialState(),
+      liveDeltas([reasoning, delta('hi', 2)] as DeltaEvent[])
+    )
+
+    expect(state.runs.r1).toMatchObject({ reasoning: 'hmm', text: 'hi', n: 2 })
+    expect(state.runs.r1?.reasoningAt).not.toBeNull()
   })
 
   it('a partial replaces the entry; a later delta with its n is dropped, the next one appends', () => {

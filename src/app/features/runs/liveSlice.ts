@@ -1,6 +1,6 @@
 // Live text of every answering run, from core's ephemeral deltas; never patched into the durable transcript.
 import { createSlice, type WithSlice } from '@reduxjs/toolkit'
-import { coreEvent } from '@app/core/events'
+import { coreEvent, liveDeltas } from '@app/core/events'
 import type { SchedState } from '@app/core/generated'
 import type { RootState } from '@app/store/store'
 import { runIdOf, type LiveAnswer } from './runView'
@@ -17,25 +17,26 @@ export const liveSlice = createSlice({
   initialState,
   reducers: {},
   extraReducers: (builder) => {
+    builder.addCase(liveDeltas, (state, action) => {
+      for (const event of action.payload) {
+        const runId = runIdOf(event)
+        if (runId === null) continue
+        const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }
+        // A delta the entry already holds (from a partial, or sent twice) would double its text (decision 11).
+        if (event.data.n <= entry.n) continue
+        if (event.type === 'message.delta') entry.text += event.data.text
+        else {
+          entry.reasoning += event.data.text
+          entry.reasoningAt ??= Date.now()
+        }
+        entry.n = event.data.n
+        state.runs[runId] = entry
+      }
+    })
     builder.addCase(coreEvent, (state, action) => {
       const event = action.payload
       const runId = runIdOf(event)
       switch (event.type) {
-        case 'message.delta':
-        case 'reasoning.delta': {
-          if (runId === null) return
-          const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }
-          // A delta the entry already holds (from a partial, or sent twice) would double its text (decision 11).
-          if (event.data.n <= entry.n) return
-          if (event.type === 'message.delta') entry.text += event.data.text
-          else {
-            entry.reasoning += event.data.text
-            entry.reasoningAt ??= Date.now()
-          }
-          entry.n = event.data.n
-          state.runs[runId] = entry
-          return
-        }
         case 'prompt.progress': {
           if (runId === null) return
           const entry = state.runs[runId] ?? { text: '', reasoning: '', n: 0, reasoningAt: null }

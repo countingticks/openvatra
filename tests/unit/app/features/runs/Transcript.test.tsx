@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { coreEvent } from '@app/core/events'
+import { coreEvent, isDeltaEvent, liveDeltas } from '@app/core/events'
 import type {
   Attachment,
   Event,
@@ -137,7 +137,7 @@ function show(
   )
   const push = (event: Event): void => {
     act(() => {
-      rendered.store.dispatch(coreEvent(event))
+      rendered.store.dispatch(isDeltaEvent(event) ? liveDeltas([event]) : coreEvent(event))
     })
     act(() => vi.advanceTimersToNextFrame())
   }

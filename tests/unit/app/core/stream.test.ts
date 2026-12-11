@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { coreApi } from '@app/core/coreApi'
 import type { Event, Model } from '@app/core/generated'
-import { coreEvent } from '@app/core/events'
+import { coreEvent, liveDeltas, type DeltaEvent } from '@app/core/events'
 import { followCoreState } from '@app/core/followCoreState'
 import { followCoreStream } from '@app/core/stream'
 import { createApp } from '@app/createApp'
@@ -258,5 +258,98 @@ describe('followCoreStream', () => {
     await until(() => changes().length === 2)
     expect(changes()).toEqual([durable(1), durable(2)])
     stop()
+  })
+
+  describe('answer deltas', () => {
+    const delta = (n: number, stream = 'run:r1'): Event =>
+      ({ stream, type: 'message.delta', v: 1, time: 1, data: { text: `t${n}`, n } }) as Event
+    const durable: Event = {
+      seq: 9,
+      time: 1,
+      stream: 'run:r1',
+      type: 'config.changed',
+      v: 1,
+      data: { section: 'models', rev: 9 }
+    }
+
+    /** Opens a stream and records the batches and the other events as { kind, ... } in dispatch order. */
+    async function open(): Promise<{
+      http: FakeCoreHttp
+      seen: unknown[]
+      stop: () => void
+    }> {
+      const http = createFakeCoreHttp()
+      vi.stubGlobal('fetch', http.fetch)
+      const fake = fakePlatform()
+      const { store, startListening } = createAppStore({ platform: fake.platform })
+      const seen: unknown[] = []
+      startListening({
+        actionCreator: liveDeltas,
+        effect: (action) => void seen.push(action.payload.map((e: DeltaEvent) => e.data.n))
+      })
+      startListening({
+        actionCreator: coreEvent,
+        effect: (action) => {
+          if (action.payload.type === 'config.changed') seen.push('durable')
+          else if (action.payload.type.endsWith('.delta')) seen.push('LEAK')
+        }
+      })
+      const stop = followCoreStream({
+        dispatch: store.dispatch,
+        getState: store.getState,
+        subscribe: store.subscribe
+      })
+      followCoreState(fake.platform.core, store.dispatch)
+      fake.core.emit(ready(first))
+      await until(() => http.openStreams() === 1)
+      return { http, seen, stop }
+    }
+
+    it('sends the deltas of one chunk as one liveDeltas, in order, and none as a coreEvent', async () => {
+      const { http, seen, stop } = await open()
+
+      http.pushChunk([1, 2, 3].map((n) => ({ data: delta(n) })))
+
+      await until(() => seen.length === 1)
+      await settle()
+      expect(seen).toEqual([[1, 2, 3]])
+      stop()
+    })
+
+    it('flushes the batch before another type and keeps the order across types', async () => {
+      const { http, seen, stop } = await open()
+
+      http.pushChunk([{ data: delta(1) }, { data: durable }, { data: delta(2) }])
+
+      await until(() => seen.length === 3)
+      expect(seen).toEqual([[1], 'durable', [2]])
+      stop()
+    })
+
+    it('sends the deltas of two runs in one chunk as one liveDeltas', async () => {
+      const { http, seen, stop } = await open()
+
+      http.pushChunk([
+        { data: delta(1, 'run:r1') },
+        { data: delta(1, 'run:r2') },
+        { data: delta(2, 'run:r1') }
+      ])
+
+      await until(() => seen.length === 1)
+      await settle()
+      expect(seen).toEqual([[1, 1, 2]])
+      stop()
+    })
+
+    it('sends one liveDeltas per chunk when each delta arrives in its own chunk', async () => {
+      const { http, seen, stop } = await open()
+
+      http.push({ data: delta(1) })
+      http.push({ data: delta(2) })
+
+      await until(() => seen.length === 2)
+      expect(seen).toEqual([[1], [2]])
+      stop()
+    })
   })
 })

@@ -13,7 +13,7 @@ import {
   type StreamState
 } from './streamMachine'
 import { allTags, coreApi } from './coreApi'
-import { coreEvent } from './events'
+import { coreEvent, isDeltaEvent, liveDeltas, type DeltaEvent } from './events'
 
 export interface StreamDeps {
   dispatch: AppDispatch
@@ -62,6 +62,15 @@ export function followCoreStream({ dispatch, getState, subscribe }: StreamDeps):
   let timer: ReturnType<typeof setTimeout> | undefined
   let seen: CoreConnection | null = null
   let stopped = false
+  // The deltas of the chunk being read: one store update per chunk, not one per token.
+  let batch: DeltaEvent[] = []
+
+  function flush(): void {
+    if (batch.length === 0) return
+    const deltas = batch
+    batch = []
+    dispatch(liveDeltas(deltas))
+  }
 
   function feed(input: StreamInput): void {
     if (stopped) return
@@ -91,6 +100,11 @@ export function followCoreStream({ dispatch, getState, subscribe }: StreamDeps):
         invalidateAll(dispatch)
         return
       case 'apply':
+        if (isDeltaEvent(effect.event)) {
+          batch.push(effect.event)
+          return
+        }
+        flush()
         dispatch(coreEvent(effect.event))
         return
     }
@@ -104,6 +118,7 @@ export function followCoreStream({ dispatch, getState, subscribe }: StreamDeps):
     // A request that was aborted or replaced must not feed the machine any more.
     const current = (): boolean => request === mine && !mine.signal.aborted
     let warned = false
+    batch = []
 
     const receive = (frame: SseFrame): void => {
       if (frame.event !== 'hello' && frame.event !== 'message') return
@@ -139,8 +154,12 @@ export function followCoreStream({ dispatch, getState, subscribe }: StreamDeps):
         buffer = taken.rest
         for (const frame of taken.frames) {
           receive(frame)
-          if (!current()) return
+          if (!current()) {
+            batch = []
+            return
+          }
         }
+        flush()
       }
       feed({ type: 'ended' })
     } catch {

@@ -1,12 +1,11 @@
 import { act, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { coreEvent } from '@app/core/events'
-import type { Event } from '@app/core/generated'
+import { liveDeltas, type DeltaEvent } from '@app/core/events'
 import { useLiveAnswer } from '@app/features/runs'
 import { renderWithStore } from '../../../renderWithStore'
 
-const delta = (text: string, n: number): Event =>
-  ({ type: 'message.delta', stream: 'run:r1', v: 1, time: 0, data: { text, n } }) as Event
+const delta = (text: string, n: number): DeltaEvent =>
+  ({ type: 'message.delta', stream: 'run:r1', v: 1, time: 0, data: { text, n } }) as DeltaEvent
 
 let renders = 0
 
@@ -31,9 +30,9 @@ describe('useLiveAnswer', () => {
     const before = renders
 
     act(() => {
-      store.dispatch(coreEvent(delta('a', 1)))
-      store.dispatch(coreEvent(delta('b', 2)))
-      store.dispatch(coreEvent(delta('c', 3)))
+      store.dispatch(liveDeltas([delta('a', 1)]))
+      store.dispatch(liveDeltas([delta('b', 2)]))
+      store.dispatch(liveDeltas([delta('c', 3)]))
     })
     expect(renders).toBe(before)
     act(() => vi.advanceTimersToNextFrame())
@@ -41,7 +40,7 @@ describe('useLiveAnswer', () => {
     expect(renders).toBe(before + 1)
     expect(screen.getByText('live: abc')).toBeInTheDocument()
 
-    act(() => store.dispatch(coreEvent(delta('d', 4))))
+    act(() => store.dispatch(liveDeltas([delta('d', 4)])))
     act(() => vi.advanceTimersToNextFrame())
     expect(screen.getByText('live: abcd')).toBeInTheDocument()
   })
