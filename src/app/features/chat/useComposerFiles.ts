@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useUploadAttachmentMutation } from '@app/core/attachments'
-import type { Attachment } from '@app/core/generated'
+import { useDeleteAttachmentMutation, type Attachment } from '@app/core/generated'
 import { usePlatform } from '@app/platform/usePlatform'
 import { sendErrorMessage } from './composerMachine'
 import { isImageFile, prepareImage } from './imageFile'
@@ -82,6 +82,9 @@ export function useComposerFiles(chatId: string | undefined): {
 } {
   const { storage } = usePlatform()
   const [upload] = useUploadAttachmentMutation()
+  const [deleteAttachment] = useDeleteAttachmentMutation()
+  // Chips removed while still uploading: their upload is deleted once it answers.
+  const removed = useRef(new Set<string>())
   const key = storeKey(chatId)
   const [shown, setShown] = useState<Shown>(() => ({
     key,
@@ -133,16 +136,26 @@ export function useComposerFiles(chatId: string | undefined): {
       return upload({ file: text, name: file.name, source: 'pdf', ...chat }).unwrap()
     }
     const run = send().then(
-      (result) =>
-        typeof result === 'string'
+      (result) => {
+        if (typeof result !== 'string' && removed.current.delete(fileKey)) {
+          // Fire and forget: a refused or failed delete leaves the file to the 24 h cleanup.
+          void deleteAttachment({ id: result.id })
+          return
+        }
+        removed.current.delete(fileKey)
+        return typeof result === 'string'
           ? patch(fileKey, forKey, { status: 'error', error: result })
           : patch(fileKey, forKey, {
               status: 'done',
               attachment: result,
               size: result.size,
               error: undefined
-            }),
-      (error: unknown) => patch(fileKey, forKey, { status: 'error', error: sendErrorMessage(error) })
+            })
+      },
+      (error: unknown) => {
+        removed.current.delete(fileKey)
+        patch(fileKey, forKey, { status: 'error', error: sendErrorMessage(error) })
+      }
     )
     const set = pending.current.get(forKey) ?? new Set<Promise<void>>()
     pending.current.set(forKey, set)
@@ -178,6 +191,9 @@ export function useComposerFiles(chatId: string | undefined): {
       uploads.forEach((u) => start(u.file, u.key))
     },
     remove(fileKey) {
+      const chip = latest.current.files.find((file) => file.key === fileKey)
+      if (chip?.attachment) void deleteAttachment({ id: chip.attachment.id })
+      else if (chip?.status === 'uploading') removed.current.add(fileKey)
       commit(latest.current.files.filter((file) => file.key !== fileKey))
     },
     fill(forChatId, attachments) {
