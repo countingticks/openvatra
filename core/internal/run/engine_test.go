@@ -3530,6 +3530,22 @@ func TestImagesNeedAVisionModel(t *testing.T) {
 			t.Errorf("chat.model events %v, want only m1", got)
 		}
 	})
+	t.Run("an image sent to an active run is checked against that run's model, not the new one", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("ok"))
+		f.blind = map[string]bool{"m1": true}
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: ref.ChatID, Model: "m2", Text: "look", RequestID: "r2"}))
+		release()
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		f.finished(ref.RunID)
+		if got := f.chatModels(ref.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Errorf("chat.model events %v, want only m1", got)
+		}
+	})
 	t.Run("a model that can't be looked up is not refused here", func(t *testing.T) {
 		f := newVisionFixture(t, false)
 		f.modelErrs["m1"] = provider.ErrUnknownModel

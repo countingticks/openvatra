@@ -281,7 +281,12 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
 			return Ref{}, err
 		}
-		if err := e.checkVision(ctx, model, sent); err != nil {
+		// An input to an active run is answered by that run, on the chat's model before any change.
+		seer := model
+		if chat.ActiveRun != "" {
+			seer = chat.Model
+		}
+		if err := e.checkVision(ctx, seer, sent); err != nil {
 			return Ref{}, err
 		}
 		if chat.ActiveRun != "" {
