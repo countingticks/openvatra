@@ -62,7 +62,7 @@ func measuredNeedsFor(rows *fitRows, needs fit.Needs, logger *slog.Logger) needs
 		// The rows are matched by speculative mode too, so measuredNeeds needs the setting as much as the estimate.
 		withModel := func(answer fit.Needs) fit.Needs {
 			return func(s engine.Spec) engine.Resources {
-				s.Args, s.Speculative = spec.Args, spec.Speculative
+				s.Args, s.Speculative, s.UBatch = spec.Args, spec.Speculative, spec.UBatch
 				return answer(s)
 			}
 		}
@@ -184,7 +184,7 @@ func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding b
 		if !embedding {
 			choice = chosen(c, m, r, needs)
 		}
-		spec := specFor(c, m, embedding, choice)
+		spec := specFor(c, m, embedding, choice, r)
 		if choice != nil {
 			need := choice.RAMBytes
 			if choice.Source == "unknown" {
@@ -294,17 +294,22 @@ func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor,
 	if m.Kind != models.KindChat {
 		return nil
 	}
-	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil)), context, placement)
+	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil, r)), context, placement)
 	return &choice
 }
 
 // specFor is what to start for one model: core's choices, then the user's own arguments. choice is the chat model's
 // size and placement (choiceFor); embedding servers keep llama-server's own.
-func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Choice) engine.Spec {
+func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Choice, r hw.Report) engine.Spec {
 	spec := engine.Spec{Model: m.ID, Path: m.Path, Embedding: embedding, Args: modelArgs(c, m.ID)}
 	if !embedding {
 		spec.Shape = loadShape(c, m)
 		spec.Speculative = c.Speculative(m.ID)
+		var vram uint64
+		if r.GPU != nil {
+			vram = r.GPU.TotalBytes
+		}
+		spec.UBatch = llamaserver.UBatch(vram)
 		if choice != nil {
 			spec.Context, spec.Placement = choice.Context, choice.Spec()
 		}

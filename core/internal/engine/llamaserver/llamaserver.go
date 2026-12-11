@@ -99,7 +99,11 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		} else {
 			args = append(args, "--fit", "off")
 		}
-		args = append(args, "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
+		ubatch := 1024
+		if spec.UBatch > 0 {
+			ubatch = spec.UBatch
+		}
+		args = append(args, "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", strconv.Itoa(ubatch),
 			// Always passed: llama-server's own default is 8192 MiB and 0 turns the cache off.
 			"--cache-ram", strconv.Itoa(spec.CacheRAMMiB))
 		if spec.Threads > 0 {
@@ -131,6 +135,45 @@ func Threads(p engine.Placement, performanceCores, cores int) (threads, batch in
 		}
 	}
 	return 0, 0
+}
+
+// UBatch is the micro-batch for a GPU with vramBytes: a bigger one speeds up prompt processing and costs compute
+// buffer, so it follows the VRAM that pays for it. 0 (no GPU) counts as small.
+func UBatch(vramBytes uint64) int {
+	switch {
+	case vramBytes < 10<<30:
+		return 512
+	case vramBytes < 20<<30:
+		return 1024
+	}
+	return 2048
+}
+
+// UBatchOf is the micro-batch spec starts with: the user's own -ub, else spec.UBatch, else 1024.
+func UBatchOf(spec engine.Spec) int {
+	var user string
+	for i := 0; i < len(spec.Args); i++ {
+		a := spec.Args[i]
+		if a == "-ub" || a == "--ubatch-size" {
+			if i+1 < len(spec.Args) {
+				user = spec.Args[i+1]
+				i++
+			}
+			continue
+		}
+		for _, name := range []string{"-ub=", "--ubatch-size="} {
+			if after, ok := strings.CutPrefix(a, name); ok {
+				user = after
+			}
+		}
+	}
+	if n, err := strconv.Atoi(user); err == nil && n > 0 {
+		return n
+	}
+	if spec.UBatch > 0 {
+		return spec.UBatch
+	}
+	return 1024
 }
 
 // The speculative modes, as stored in fit rows.
@@ -220,7 +263,7 @@ func (e *Engine) start(ctx context.Context, spec engine.Spec, path string) (engi
 const computeAllowance int64 = 512 << 20
 
 // Needs estimates the memory spec takes: the weights and projector, a KV cache for the attention layers at the cache
-// types in spec.Args (q8_0 by default) and a fixed compute allowance, split by the placement. The input tables are in
+// types in spec.Args (q8_0 by default) and a compute allowance that follows the micro-batch, split by the placement. The input tables are in
 // RAM in every placement, as llama.cpp keeps its input layer on the CPU. Unknown (zero
 // Resources) when the shape or context is missing. It leaves out recurrent state; measurements correct it later.
 func (e *Engine) Needs(spec engine.Spec) engine.Resources {
@@ -241,7 +284,8 @@ func (e *Engine) Needs(spec engine.Spec) engine.Resources {
 		vd := cacheNum(argValue(spec.Args, "-ctvd", "--cache-type-v-draft", "--spec-draft-type-v"))
 		kv += int64(spec.Context) * int64(s.MTPLayers) * int64(s.KVHeads) * (int64(s.KeyLen)*kd + int64(s.ValueLen)*vd) / 32
 	}
-	fixed := s.ProjectorBytes + kv + computeAllowance
+	// The compute buffers grow with the micro-batch (decision 49); computeAllowance is the size at 1024.
+	fixed := s.ProjectorBytes + kv + computeAllowance*int64(UBatchOf(spec))/1024
 	r := engine.Resources{Known: true, Source: "estimate"}
 	layered := s.FileBytes - s.InputBytes
 	switch spec.Placement.Kind {

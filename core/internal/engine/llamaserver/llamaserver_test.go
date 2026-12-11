@@ -121,6 +121,7 @@ func TestCommand(t *testing.T) {
 		"a user's -t comes after core's": {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}, Threads: 6, ThreadsBatch: 14, Args: []string{"-t", "4"}},
 			chat([]string{"-ngl", "0", "--fit", "off"}, "-t", "6", "-tb", "14", "-t", "4")},
 		"embedding without threads": {engine.Spec{Path: "P", Embedding: true, Threads: 6, ThreadsBatch: 14}, with("--embeddings")},
+		"a bigger micro-batch":      {engine.Spec{Path: "P", UBatch: 2048}, with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "2048", "--cache-ram", "0")},
 		"auto on a plain model": {engine.Spec{Path: "P", Speculative: "auto"},
 			chat(gpu, ngram...)},
 		"auto with MTP at gpu": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp},
@@ -167,6 +168,47 @@ func TestThreads(t *testing.T) {
 				t.Fatalf("got (%d, %d), want (%d, %d)", threads, batch, tt.threads, tt.batch)
 			}
 		})
+	}
+}
+
+func TestUBatch(t *testing.T) {
+	const gib = 1 << 30
+	for vram, want := range map[uint64]int{0: 512, 8 * gib: 512, 10 * gib: 1024, 12 * gib: 1024, 20 * gib: 2048} {
+		if got := UBatch(vram); got != want {
+			t.Fatalf("UBatch(%d GiB) = %d, want %d", vram/gib, got, want)
+		}
+	}
+	tests := []struct {
+		name string
+		spec engine.Spec
+		want int
+	}{
+		{"the user's -ub wins", engine.Spec{Args: []string{"-ub", "256"}, UBatch: 2048}, 256},
+		{"--ubatch-size=", engine.Spec{Args: []string{"--ubatch-size=4096"}}, 4096},
+		{"an unparsable -ub falls back", engine.Spec{Args: []string{"-ub", "x"}, UBatch: 2048}, 2048},
+		{"nothing", engine.Spec{}, 1024},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := UBatchOf(tt.spec); got != tt.want {
+				t.Fatalf("UBatchOf = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNeedsFollowsTheMicroBatch(t *testing.T) {
+	const mib = 1 << 20
+	shape := engine.Shape{FileBytes: 4000 * mib, Layers: 32, KVHeads: 4, KeyLen: 128, ValueLen: 128, MaxContext: 32768}
+	vram := func(ubatch int, args ...string) int64 {
+		return New(fakeBuild, nil).Needs(engine.Spec{Shape: shape, Context: 8192, UBatch: ubatch, Args: args}).VRAMBytes
+	}
+	base := vram(0)
+	if got := vram(2048) - base; got != 512*mib {
+		t.Fatalf("UBatch 2048 needs %d MiB more, want 512", got/mib)
+	}
+	if got := base - vram(0, "-ub", "512"); got != 256*mib {
+		t.Fatalf("-ub 512 needs %d MiB less, want 256", got/mib)
 	}
 }
 

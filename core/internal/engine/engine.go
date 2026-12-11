@@ -32,6 +32,8 @@ type Spec struct {
 	CacheRAMMiB int
 	// Threads and ThreadsBatch are llama-server's -t and -tb for a chat server; 0 = its own default.
 	Threads, ThreadsBatch int
+	// UBatch is llama-server's -ub for a chat server; 0 = 1024.
+	UBatch int
 }
 
 type PlaceKind int
