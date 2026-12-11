@@ -145,6 +145,72 @@ describe('registerRuns', () => {
     expect(http.requests.some((request) => request.url.includes('/api/chats'))).toBe(false)
   })
 
+  const contextEvent = (used: number, chatId = 'c1'): Event =>
+    ({
+      type: 'chat.context',
+      stream: `chat:${chatId}`,
+      v: 1,
+      time: 0,
+      data: {
+        chatId,
+        used,
+        size: 4096,
+        parts: { system: 1, messages: used - 1, messageCount: 2, search: 0, files: 0 }
+      }
+    }) as Event
+
+  it('replaces the cached context with the numbers of a chat.context', async () => {
+    const { store, http, push, flush } = await connect()
+    http.answer(transcriptPath, snapshot(1))
+    await store.dispatch(coreApi.endpoints.getTranscript.initiate({ id: 'c1' }))
+
+    push(contextEvent(500))
+    await flush()
+
+    expect(cachedTranscript(store)?.context).toEqual({
+      used: 500,
+      size: 4096,
+      parts: { system: 1, messages: 499, messageCount: 2, search: 0, files: 0 }
+    })
+  })
+
+  it('keeps the newest chat.context that arrived while the transcript loaded, after the held events', async () => {
+    const { store, http, push, flush, gate } = await connect({ gated: true })
+    http.answer(transcriptPath, snapshot(7))
+    const loading = store.dispatch(coreApi.endpoints.getTranscript.initiate({ id: 'c1' }))
+
+    push(contextEvent(100), input(8, 'new'), contextEvent(200))
+    await flush()
+    gate.release()
+    await loading
+
+    await vi.waitFor(() => expect(cachedTranscript(store)?.seq).toBe(8))
+    expect(cachedTranscript(store)?.items.map((item) => item.text)).toEqual(['new'])
+    expect(cachedTranscript(store)?.context.used).toBe(200)
+  })
+
+  it('ignores a chat.context for a chat with no cached transcript, without asking core', async () => {
+    const { store, http, push, flush } = await connect()
+
+    push(contextEvent(500))
+    await flush()
+
+    expect(cachedTranscript(store)).toBeUndefined()
+    expect(http.requests.some((request) => request.url.includes('/api/chats'))).toBe(false)
+  })
+
+  it("leaves another chat's cached context as it was", async () => {
+    const { store, http, push, flush } = await connect()
+    http.answer(transcriptPath, snapshot(1))
+    await store.dispatch(coreApi.endpoints.getTranscript.initiate({ id: 'c1' }))
+    const before = cachedTranscript(store)?.context
+
+    push(contextEvent(500, 'c2'))
+    await flush()
+
+    expect(cachedTranscript(store)?.context).toBe(before)
+  })
+
   it('patches a cached getChat with chat.model, run.queued and run.finished', async () => {
     const { store, http, push, flush } = await connect()
     const body: ChatBody = {
