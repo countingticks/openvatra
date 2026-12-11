@@ -1151,6 +1151,7 @@ func TestMeasuredNeeds(t *testing.T) {
 		{FitPlace: store.FitPlace{Context: 8192, Placement: "layers", Layers: 12, Speculative: "off"}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib},
 		{FitPlace: store.FitPlace{Context: 65536, Placement: "experts", Speculative: "off"}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib, GPUExpertLayers: 16},
 		{FitPlace: store.FitPlace{Context: 4096, Placement: "gpu", Speculative: "ngram"}, Memory: true, VRAMBytes: 2 * gib, TokensPerSecond: 40},
+		{FitPlace: store.FitPlace{Context: 2048, Placement: "gpu", Speculative: "off", CacheK: "q4_0", CacheV: "q4_0"}, Memory: true, VRAMBytes: gib},
 	}
 	needs := measuredNeeds(rows, estimateOf(5*gib))
 	layers := func(n int) engine.Placement { return engine.Placement{Kind: engine.PlaceLayers, Layers: n} }
@@ -1174,6 +1175,12 @@ func TestMeasuredNeeds(t *testing.T) {
 			engine.Resources{VRAMBytes: 5 * gib, Known: true, Source: "estimate"}},
 		"an ngram row is used with speculation auto": {engine.Spec{Context: 4096, Speculative: "auto"},
 			engine.Resources{VRAMBytes: 2 * gib, Known: true, Source: "measured", TokensPerSecond: 40}},
+		"a q4_0 row answers a q4_0 spec": {engine.Spec{Context: 2048, CacheK: "q4_0", CacheV: "q4_0"},
+			engine.Resources{VRAMBytes: gib, Known: true, Source: "measured"}},
+		"a q4_0 row does not answer a spec with no pair": {engine.Spec{Context: 2048},
+			engine.Resources{VRAMBytes: 5 * gib, Known: true, Source: "estimate"}},
+		"a row with no pair answers a spec with none": {engine.Spec{Context: 8192, CacheK: "", CacheV: ""},
+			engine.Resources{VRAMBytes: 3 * gib, RAMBytes: 100, Known: true, Source: "measured", TokensPerSecond: 24}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

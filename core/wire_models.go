@@ -22,7 +22,8 @@ import (
 // needsFor gives the Needs for what spec would start: its measurements first, then the engine's estimate.
 type needsFor func(spec engine.Spec) fit.Needs
 
-// measuredNeeds answers from the measured rows where one matches the size, placement and speculative mode asked about,
+// measuredNeeds answers from the measured rows where one matches the size, placement, speculative mode and KV cache
+// types asked about,
 // and from needs otherwise. A row with only a speed keeps the estimate's memory and adds the speed. Another mode's row
 // measured another draft cache and speed, so turning Faster answers off falls back to the estimate (decision 4).
 func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
@@ -32,12 +33,17 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 			layers = s.Placement.Layers
 		}
 		mode := llamaserver.SpeculativeMode(s)
+		k, v, _ := llamaserver.CacheTypes(s)
 		for _, row := range rows {
 			rowMode := row.Speculative
 			if rowMode == "" {
 				rowMode = llamaserver.ModeOff
 			}
 			if row.Context != s.Context || row.Placement != placement || row.Layers != layers || rowMode != mode {
+				continue
+			}
+			// Another cache pair's row measured another KV cache.
+			if rowK, rowV, _ := llamaserver.CacheTypes(engine.Spec{CacheK: row.CacheK, CacheV: row.CacheV}); rowK != k || rowV != v {
 				continue
 			}
 			if row.Memory {
@@ -109,6 +115,8 @@ func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamac
 		if err == nil {
 			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement),
 				Speculative: llamaserver.SpeculativeMode(m.Spec)}
+			// The types the server really ran with, a user's -ctk/-ctv included.
+			place.CacheK, place.CacheV, _ = llamaserver.CacheTypes(m.Spec)
 			if place.Placement == fit.PlaceLayers {
 				place.Layers = m.Spec.Placement.Layers
 			}
