@@ -1,0 +1,375 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+
+	"github.com/countingticks/openvatra/core/internal/config"
+	"github.com/countingticks/openvatra/core/internal/downloads"
+	"github.com/countingticks/openvatra/core/internal/engine"
+	"github.com/countingticks/openvatra/core/internal/engine/llamaserver"
+	"github.com/countingticks/openvatra/core/internal/fit"
+	"github.com/countingticks/openvatra/core/internal/hw"
+	"github.com/countingticks/openvatra/core/internal/models"
+	"github.com/countingticks/openvatra/core/internal/provider"
+	"github.com/countingticks/openvatra/core/internal/provider/llamacpp"
+	"github.com/countingticks/openvatra/core/internal/store"
+)
+
+// needsFor gives the Needs for what spec would start: its measurements first, then the engine's estimate.
+type needsFor func(spec engine.Spec) fit.Needs
+
+// measuredNeeds answers from the measured rows where one matches the size, placement and speculative mode asked about,
+// and from needs otherwise. A row with only a speed keeps the estimate's memory and adds the speed. Another mode's row
+// measured another draft cache and speed, so turning Faster answers off falls back to the estimate (decision 4).
+func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
+	return func(s engine.Spec) engine.Resources {
+		placement, layers := fit.PlacementName(s.Placement), 0
+		if placement == fit.PlaceLayers {
+			layers = s.Placement.Layers
+		}
+		mode := llamaserver.SpeculativeMode(s)
+		for _, row := range rows {
+			rowMode := row.Speculative
+			if rowMode == "" {
+				rowMode = llamaserver.ModeOff
+			}
+			if row.Context != s.Context || row.Placement != placement || row.Layers != layers || rowMode != mode {
+				continue
+			}
+			if row.Memory {
+				return engine.Resources{VRAMBytes: row.VRAMBytes, RAMBytes: row.RAMBytes, Known: true, Source: "measured",
+					TokensPerSecond: row.TokensPerSecond, GPUExpertLayers: row.GPUExpertLayers}
+			}
+			res := needs(s)
+			if res.Known {
+				res.TokensPerSecond = row.TokensPerSecond
+			}
+			return res
+		}
+		return needs(s)
+	}
+}
+
+// measuredNeedsFor takes the measured rows of the model spec starts from rows, once per call. Without a database, or
+// when they can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and
+// speculative setting (the draft cache): fit builds its own specs without them.
+func measuredNeedsFor(rows *fitRows, needs fit.Needs, logger *slog.Logger) needsFor {
+	return func(spec engine.Spec) fit.Needs {
+		// The rows are matched by speculative mode too, so measuredNeeds needs the setting as much as the estimate.
+		withModel := func(answer fit.Needs) fit.Needs {
+			return func(s engine.Spec) engine.Resources {
+				s.Args, s.Speculative = spec.Args, spec.Speculative
+				return answer(s)
+			}
+		}
+		if rows == nil {
+			return withModel(needs)
+		}
+		key, err := fitModelKey(spec)
+		if err != nil {
+			logger.Debug("no measured fits: the model file can't be read", "model", spec.Model, "err", err)
+			return withModel(needs)
+		}
+		measured, err := rows.For(key)
+		if err != nil {
+			logger.Debug("no measured fits: the database can't be read", "model", spec.Model, "err", err)
+			return withModel(needs)
+		}
+		return withModel(measuredNeeds(measured, needs))
+	}
+}
+
+// fitModelKey names the model spec starts as it was measured: a changed file or set of arguments is another key.
+func fitModelKey(spec engine.Spec) (store.FitModel, error) {
+	info, err := os.Stat(spec.Path)
+	if err != nil {
+		return store.FitModel{}, err
+	}
+	return store.FitModel{
+		ModelID: spec.Model, Projector: spec.Projector != "", Args: config.JoinArgs(spec.Args),
+		FileBytes: spec.Shape.FileBytes, FileMtime: info.ModTime(),
+	}, nil
+}
+
+// recordFunc keeps what the provider measured; a failure is a warning and nothing else. Every measurement makes rows
+// read the database again, whether its writes succeeded or not. nil without a database.
+func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamacpp.Measurement) {
+	if db == nil {
+		return nil
+	}
+	return func(m llamacpp.Measurement) {
+		if rows != nil {
+			defer rows.Invalidate()
+		}
+		key, err := fitModelKey(m.Spec)
+		if err == nil {
+			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement),
+				Speculative: llamaserver.SpeculativeMode(m.Spec)}
+			if place.Placement == fit.PlaceLayers {
+				place.Layers = m.Spec.Placement.Layers
+			}
+			if m.Memory.Known {
+				err = db.RecordFitMemory(context.Background(), key, place, m.Memory.VRAMBytes, m.Memory.RAMBytes, m.Memory.GPUExpertLayers)
+			}
+			if err == nil && m.TokensPerSecond > 0 {
+				err = db.RecordFitSpeed(context.Background(), key, place, m.TokensPerSecond)
+			}
+			if err == nil && m.PlainTokensPerSecond > 0 {
+				err = db.RecordFitPlainSpeed(context.Background(), key, place, m.PlainTokensPerSecond)
+			}
+		}
+		if err != nil {
+			logger.Warn("could not keep a measurement", "model", m.Spec.Model, "err", err)
+		}
+	}
+}
+
+// visionOf reports whether chat model m sees images under c: a projector was found and its arguments don't turn it off.
+func visionOf(c llamacpp.Resolved, m models.Model) bool {
+	return m.Kind == models.KindChat && m.MMProj != "" && c.UseMMProj(m.ID)
+}
+
+// toProviderModels is the models folder as the provider seam shows it: readable chat and embedding models, in order.
+// A chat model's Context is the size it loads with under r.
+func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor) []provider.Model {
+	out := make([]provider.Model, 0, len(found))
+	for _, m := range found {
+		switch m.Kind {
+		case models.KindChat:
+			out = append(out, provider.Model{
+				ID: m.ID, Kind: provider.ModelChat, Vision: visionOf(c, m),
+				Context:  chosen(c, m, r, needs).Context,
+				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Efforts: m.Thinking.Efforts},
+			})
+		case models.KindEmbedding:
+			out = append(out, provider.Model{ID: m.ID, Kind: provider.ModelEmbedding})
+		}
+	}
+	return out
+}
+
+// planFunc builds the provider's planner: look the model up on disk and say what to start for it, at the size and
+// placement fit chooses for the hardware (the cached report).
+func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
+	logger *slog.Logger,
+) func(id string, embedding bool) (engine.Spec, error) {
+	return func(id string, embedding bool) (engine.Spec, error) {
+		c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
+		found, err := models.Discover(c.ModelsDir)
+		if err != nil {
+			return engine.Spec{}, err
+		}
+		return planModel(c, found, id, embedding, hardware(), needs, logger)
+	}
+}
+
+// planModel is planFunc's answer over the models already found (as fitModel is fitFunc's). A model that refusal
+// turns down gets no spec, so the provider starts nothing and keeps what is loaded.
+func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding bool, r hw.Report, needs needsFor,
+	logger *slog.Logger,
+) (engine.Spec, error) {
+	for _, m := range found {
+		if m.ID != id {
+			continue
+		}
+		if err := refusal(m, embedding); err != nil {
+			logger.Warn("model refused", "model", id, "reason", err.Error())
+			return engine.Spec{}, err
+		}
+		var choice *fit.Choice
+		if !embedding {
+			choice = chosen(c, m, r, needs)
+		}
+		return specFor(c, m, embedding, choice), nil
+	}
+	logger.Warn("unknown model requested", "model", id)
+	return engine.Spec{}, provider.ErrUnknownModel
+}
+
+// refusal is nil when m may start as asked, else a *provider.RefusedError.
+func refusal(m models.Model, embedding bool) error {
+	reason := ""
+	switch {
+	case m.Kind == models.KindUnreadable:
+		reason = m.Error
+		if reason == "" {
+			reason = "This file can't be read"
+		}
+	case m.Kind == models.KindEmbedding && !embedding:
+		reason = "This file is not a chat model"
+	case m.Kind == models.KindChat && embedding:
+		reason = "This file is not an embedding model"
+	default:
+		return nil
+	}
+	return &provider.RefusedError{Model: m.ID, Reason: reason}
+}
+
+// runModelFunc is lookup, except that a model lookup reports as provider.ErrUnknownModel but list holds as
+// unreadable answers refusal's error: the provider lists only the models it can run, so a chat on a broken file
+// would otherwise say the model is gone.
+func runModelFunc(lookup func(context.Context, string) (provider.Model, error),
+	list func() ([]models.Model, error),
+) func(context.Context, string) (provider.Model, error) {
+	return func(ctx context.Context, id string) (provider.Model, error) {
+		pm, err := lookup(ctx, id)
+		if !errors.Is(err, provider.ErrUnknownModel) {
+			return pm, err
+		}
+		found, listErr := list()
+		if listErr != nil {
+			return pm, err
+		}
+		for _, m := range found {
+			if m.ID == id && m.Kind == models.KindUnreadable {
+				return provider.Model{}, refusal(m, false)
+			}
+		}
+		return pm, err
+	}
+}
+
+// chosen is choiceFor with the size and placement stored for m.
+func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor) *fit.Choice {
+	size, placement := c.Size(m.ID)
+	return choiceFor(c, m, r, needs, size, placement)
+}
+
+// fitFunc answers what a context size (0 = auto) and placement would mean for chat model id, in place of the stored
+// ones. Nothing is loaded, written or published.
+func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
+) func(id string, context int, placement string) (fit.Choice, error) {
+	return func(id string, context int, placement string) (fit.Choice, error) {
+		c := resolve()
+		found, err := models.Discover(c.ModelsDir)
+		if err != nil {
+			return fit.Choice{}, err
+		}
+		return fitModel(c, found, id, hardware(), needs, context, placement)
+	}
+}
+
+// fitModel is fitFunc over the models already found. An id that is not a chat model is an unknown model.
+func fitModel(c llamacpp.Resolved, found []models.Model, id string, r hw.Report, needs needsFor, context int,
+	placement string,
+) (fit.Choice, error) {
+	for _, m := range found {
+		if m.ID != id {
+			continue
+		}
+		if choice := choiceFor(c, m, r, needs, context, placement); choice != nil {
+			return *choice, nil
+		}
+		break
+	}
+	return fit.Choice{}, provider.ErrUnknownModel
+}
+
+// loadShape is m's shape as it loads under c: the projector counts only when it will be passed.
+func loadShape(c llamacpp.Resolved, m models.Model) engine.Shape {
+	shape := m.Shape
+	if m.MMProj == "" || !c.UseMMProj(m.ID) {
+		shape.ProjectorBytes = 0
+	}
+	return shape
+}
+
+// choiceFor is the context size and placement chat model m loads with: the user's own (options.context and
+// options.placement; callers pass c.Size), with fit filling in what is auto (context 0, placement "auto"). nil for a
+// model that is not a chat model.
+func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, context int, placement string) *fit.Choice {
+	if m.Kind != models.KindChat {
+		return nil
+	}
+	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil)), context, placement)
+	return &choice
+}
+
+// specFor is what to start for one model: core's choices, then the user's own arguments. choice is the chat model's
+// size and placement (choiceFor); embedding servers keep llama-server's own.
+func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Choice) engine.Spec {
+	spec := engine.Spec{Model: m.ID, Path: m.Path, Embedding: embedding, Args: modelArgs(c, m.ID)}
+	if !embedding {
+		spec.Shape = loadShape(c, m)
+		spec.Speculative = c.Speculative(m.ID)
+		if choice != nil {
+			spec.Context, spec.Placement = choice.Context, choice.Spec()
+		}
+		// Embedding servers never take images, so a projector would only cost memory there.
+		if c.UseMMProj(m.ID) {
+			spec.Projector = m.MMProj
+		}
+	}
+	return spec
+}
+
+// prepareEngines runs once at start, after the download queue exists. With the pinned CUDA build on disk it removes
+// the older ones; while an older one stands in for a missing pinned build it queues the pinned download by itself
+// (the user chose CUDA once; a pin bump is not a new choice).
+func prepareEngines(s llamaserver.LlamaServerSettings, env llamaserver.Env, startEngine func() error,
+	logger *slog.Logger) {
+	if env.Tag != "" {
+		if info, err := os.Stat(filepath.Join(env.EnginesDir, env.Tag+"-cuda", "llama-server.exe")); err == nil &&
+			info.Mode().IsRegular() {
+			removeOlderEngines(env.EnginesDir, env.Tag, logger)
+			return
+		}
+	}
+	if !s.NeedsUpdate(env) {
+		return
+	}
+	if err := startEngine(); err != nil {
+		logger.Warn("could not queue the CUDA update", "err", err)
+		return
+	}
+	logger.Info("queued the CUDA update", "tag", env.Tag)
+}
+
+func removeOlderEngines(enginesDir, tag string, logger *slog.Logger) {
+	if err := downloads.RemoveOlderEngines(enginesDir, tag); err != nil {
+		logger.Info("older CUDA builds kept until the next start", "err", err)
+	}
+}
+
+// startFunc wraps the engine's start with the two log lines core.log has always had.
+func startFunc(llama *llamaserver.Engine, logger *slog.Logger) func(context.Context, engine.Spec) (engine.Instance, error) {
+	return func(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
+		logger.Info("starting llama-server", "model", spec.Model, "embedding", spec.Embedding)
+		before := llama.Fallback()
+		inst, err := llama.Start(ctx, spec)
+		if fb := llama.Fallback(); before == nil && fb != nil {
+			logger.Warn("older CUDA build failed to start; using the bundled build", "model", spec.Model, "err", fb)
+		}
+		if err != nil {
+			return nil, err
+		}
+		logger.Info("llama-server ready", "model", spec.Model, "url", inst.BaseURL())
+		return inst, nil
+	}
+}
+
+// modelKeyFunc is the provider's settings key: the model's own settings plus the engine build it would start on, so
+// a build switch, a custom path or the pinned CUDA build arriving reloads a loaded model on its next request.
+func modelKeyFunc(resolve func() llamacpp.Resolved, build func() llamaserver.Build) func(id string, embedding bool) string {
+	return func(id string, embedding bool) string {
+		return resolve().Key(id, embedding) + "\x00" + build().Path
+	}
+}
+
+// notifyOnModelSections calls notify after every change to the provider's or the engine's section.
+func notifyOnModelSections(cfg *config.Store, notify func()) (cancel func()) {
+	return cfg.Subscribe(func(section string, _ int) {
+		if section == llamacpp.ID || section == llamaserver.ID {
+			notify()
+		}
+	})
+}
+
+// modelArgs are the user's arguments for one model. A copy, so appending to it never writes into the config.
+func modelArgs(c llamacpp.Resolved, id string) []string {
+	return c.Args(id)
+}
