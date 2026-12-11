@@ -741,6 +741,19 @@ func (f *fixture) checkLog(name string) {
 }
 
 func TestStart(t *testing.T) {
+	t.Run("the answered log line says how many prompt tokens came from the cache", func(t *testing.T) {
+		f := newFixture(t)
+		var buf lockedBuffer
+		f.logger = slog.New(slog.NewTextHandler(&buf, nil))
+		f.eng = f.newEngine(providertest.Turn{Text: []string{"ok"}, Usage: provider.Usage{PromptTokens: 40, Exact: true, CachedPromptTokens: 37}})
+		ref := f.send("hi", "req-1")
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+		if logged := buf.String(); !strings.Contains(logged, "run answered") || !strings.Contains(logged, "cachedPromptTokens=37") {
+			t.Fatalf("log:\n%s", logged)
+		}
+	})
 	t.Run("send → started, deltas numbered from 1, completed with stats, finished done", func(t *testing.T) {
 		usage := provider.Usage{PromptTokens: 40, AnswerTokens: 3, Exact: true, TokensPerSecond: 12.5, FirstTokenMs: 30}
 		f := newFixture(t, providertest.Turn{Reasoning: []string{"think"}, Text: []string{"Hel", "lo"}, Usage: usage})

@@ -180,6 +180,7 @@ type Usage struct {
 	Exact                      bool    // false: the provider sent no counts, both are 0 and the caller estimates
 	TokensPerSecond            float64 // 0 = not reported
 	FirstTokenMs               int64
+	CachedPromptTokens         int // prompt tokens the server reused from its cache; 0 = none or not reported
 }
 
 type Stop int

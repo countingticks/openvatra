@@ -254,7 +254,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	}
 	e.PublishContext(w.ctx, st.ChatID)
 	e.log.Info("run answered", "run", st.ID, "chat", st.ChatID, "promptTokens", stats.PromptTokens,
-		"answerTokens", stats.AnswerTokens, "exact", stats.Exact, "durationMs", stats.DurationMs)
+		"answerTokens", stats.AnswerTokens, "exact", stats.Exact, "durationMs", stats.DurationMs, "cachedPromptTokens", res.Usage.CachedPromptTokens)
 
 	next, err := e.catchUp(w.ctx, st, st.ID)
 	if err != nil {

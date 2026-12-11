@@ -134,6 +134,31 @@ func TestCompleteReportsPromptProgress(t *testing.T) {
 	if !slices.Equal(res.Parts, []provider.Part{{Kind: provider.PartText, Text: "ok"}}) {
 		t.Fatalf("parts = %+v", res.Parts)
 	}
+	if res.Usage.CachedPromptTokens != 5043 {
+		t.Fatalf("cached = %d, want 5043", res.Usage.CachedPromptTokens)
+	}
+}
+
+func TestCompleteReportsCachedPromptTokens(t *testing.T) {
+	progress := `{"choices":[{"delta":{"role":"assistant","content":null}}],"prompt_progress":{"total":50,"cache":30,"processed":50,"time_ms":1}}`
+	timings := `{"choices":[],"timings":{"cache_n":12,"predicted_per_second":9}}`
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+		want   int
+	}{
+		{"timings only", []string{timings, `[DONE]`}, 12},
+		{"progress wins over timings", []string{progress, timings, `[DONE]`}, 30},
+		{"neither", []string{`{"choices":[{"delta":{"content":"a"}}]}`, `[DONE]`}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, tc.chunks...) }}
+			_, res, err := completeWith(t, up, hello())
+			if err != nil || res.Usage.CachedPromptTokens != tc.want {
+				t.Fatalf("cached = %d, err %v; want %d", res.Usage.CachedPromptTokens, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestCompleteWithoutUsageIsNotExact(t *testing.T) {
