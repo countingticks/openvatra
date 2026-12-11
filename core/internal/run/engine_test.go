@@ -130,6 +130,8 @@ type fixture struct {
 	bus          *event.Bus
 	model        *gated
 	sched        *sched.FIFO
+	schedMu      sync.Mutex
+	schedStates  []sched.State // every state f.sched has reported, oldest first
 	modelErrs    map[string]error
 	size         int // the context size the model reports, read at each call
 	counter      *counter
@@ -298,7 +300,10 @@ func newFixture(t *testing.T, turns ...providertest.Turn) *fixture {
 // newEngine replaces the fixture's engine and model with new ones on the same store, as a restarted core would.
 func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 	f.model = &gated{Scripted: providertest.NewScripted(turns...), hold: map[int]chan struct{}{}, entered: make(chan int, 64)}
-	f.sched = sched.NewFIFO(nil)
+	f.schedMu.Lock()
+	f.schedStates = nil
+	f.schedMu.Unlock()
+	f.sched = sched.NewFIFO(f.recordSched)
 	log := f.log
 	if log == nil {
 		log = f.store.Log()
@@ -331,6 +336,27 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		},
 	})
 	return f.eng
+}
+
+// recordSched records a state the scheduler reports.
+func (f *fixture) recordSched(s sched.State) {
+	f.schedMu.Lock()
+	defer f.schedMu.Unlock()
+	f.schedStates = append(f.schedStates, s)
+}
+
+// grants counts the times runID was given the lease: the recorded states where it became the holder.
+func (f *fixture) grants(runID string) int {
+	f.schedMu.Lock()
+	defer f.schedMu.Unlock()
+	n, prev := 0, ""
+	for _, s := range f.schedStates {
+		if s.Holder == runID && prev != runID {
+			n++
+		}
+		prev = s.Holder
+	}
+	return n
 }
 
 // projectorFunc is a func as an event.Projector.

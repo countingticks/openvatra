@@ -11,6 +11,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/budget"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/provider/providertest"
+	"github.com/countingticks/openvatra/core/internal/sched"
 	"github.com/countingticks/openvatra/core/internal/store"
 	"github.com/countingticks/openvatra/core/internal/web"
 )
@@ -291,6 +292,106 @@ func TestSearchStep(t *testing.T) {
 		}
 	})
 
+	t.Run("a second chat answers while the first reads pages, and a later run still gets the lease", func(t *testing.T) {
+		f := newFixture(t)
+		res := hits("q", 2)
+		gate := make(chan struct{})
+		f.useSearch(&fakeSearch{results: map[string][]web.Result{"a": res}, pages: pagesFor(res[0].URL), gate: gate},
+			answer(`["a"]`), answer("b"), answer("ok"), answer("c"))
+		a := f.start(Spec{Model: "m1", Text: "hello", RequestID: "r1", Options: searchOn()})
+		f.untilReading(a.RunID)
+		waitUntil(t, func() bool { return f.sched.State().Holder == "" })
+		b := f.send("other", "r2")
+		if fin := f.finished(b.RunID); fin.State != "done" {
+			t.Fatalf("B finished %+v", fin)
+		}
+		close(gate)
+		if fin := f.finished(a.RunID); fin.State != "done" {
+			t.Fatalf("A finished %+v", fin)
+		}
+		var got *event.MessageCompleted
+		for _, e := range f.storedOf("message.completed") {
+			if e.Stream == "run:"+a.RunID {
+				m := decodeAs[event.MessageCompleted](t, e)
+				got = &m
+			}
+		}
+		if got == nil || len(got.Parts) != 2 || got.Parts[0].Kind != "search" || got.Parts[1].Text != "ok" {
+			t.Errorf("A's answer = %+v", got)
+		}
+		if fin := f.finished(f.send("third", "r3").RunID); fin.State != "done" {
+			t.Errorf("third finished %+v", fin)
+		}
+	})
+
+	t.Run("a run that asked while pages were read answers first", func(t *testing.T) {
+		f, a, b, releaseB := searchWaitingBehind(t)
+		releaseB()
+		if fin := f.finished(b.RunID); fin.State != "done" {
+			t.Fatalf("B finished %+v", fin)
+		}
+		if fin := f.finished(a.RunID); fin.State != "done" {
+			t.Fatalf("A finished %+v", fin)
+		}
+		var answerB, searchA int64
+		for _, e := range f.stored() {
+			switch {
+			case e.Type == "message.completed" && e.Stream == "run:"+b.RunID:
+				answerB = e.Seq
+			case e.Type == "search.completed" && e.Stream == "run:"+a.RunID:
+				searchA = e.Seq
+			}
+		}
+		if answerB == 0 || searchA == 0 || answerB >= searchA {
+			t.Errorf("B's message.completed at %d, A's search.completed at %d", answerB, searchA)
+		}
+	})
+
+	t.Run("a stop while asking for the lease again ends the run with no search event and no answer", func(t *testing.T) {
+		f, a, b, releaseB := searchWaitingBehind(t)
+		if err := f.eng.Stop(bg, a.RunID); err != nil {
+			t.Fatal(err)
+		}
+		if fin := f.finished(a.RunID); fin.State != "stopped" {
+			t.Fatalf("A finished %+v", fin)
+		}
+		releaseB()
+		if fin := f.finished(b.RunID); fin.State != "done" {
+			t.Fatalf("B finished %+v", fin)
+		}
+		answers := f.storedAnswers()
+		if len(f.searchesCompleted())+len(f.searchesFailed()) != 0 || len(answers) != 1 || textOf(answers[0].Parts) != "b" {
+			t.Errorf("search events %d, answers %+v", len(f.searchesCompleted())+len(f.searchesFailed()), answers)
+		}
+	})
+
+	for _, tt := range []struct {
+		name    string
+		queries string
+		errs    map[string]error
+		want    int
+	}{
+		{"a search with results", `["a"]`, nil, 2},
+		{"a search whose query fails", `["a"]`, map[string]error{"a": web.ErrQuota}, 2},
+		{"no search needed", `[]`, nil, 1},
+	} {
+		t.Run("the run takes the lease twice when it searches and once when it does not: "+tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.useSearch(&fakeSearch{results: map[string][]web.Result{"a": hits("q", 1)}, errs: tt.errs},
+				answer(tt.queries), answer("ok"))
+			ref, fin := f.searchSend("hello")
+			if fin.State != "done" || len(f.storedAnswers()) != 1 {
+				t.Fatalf("finished %+v", fin)
+			}
+			if tt.errs != nil && len(f.searchesFailed()) != 1 {
+				t.Errorf("search.failed = %+v", f.searchesFailed())
+			}
+			if got := f.grants(ref.RunID); got != tt.want {
+				t.Errorf("granted %d times, want %d", got, tt.want)
+			}
+		})
+	}
+
 	t.Run("a stop mid-answer stores the partial answer with the search part first", func(t *testing.T) {
 		f := newFixture(t)
 		f.useSearch(&fakeSearch{results: map[string][]web.Result{"a": hits("q", 1)}},
@@ -426,6 +527,36 @@ func TestSearchStep(t *testing.T) {
 			t.Errorf("log:\n%s", logged)
 		}
 	})
+}
+
+// untilReading waits for runID's search to reach the "reading" stage.
+func (f *fixture) untilReading(runID string) {
+	f.t.Helper()
+	for decodeAs[event.SearchProgress](f.t, f.waitFor("search.progress", runID)).Stage != "reading" {
+	}
+}
+
+// searchWaitingBehind has run A read pages while run B, in another chat, asks for the model and holds its answer;
+// once A's pages are in, A waits for the lease behind B. releaseB lets B's answer through.
+func searchWaitingBehind(t *testing.T) (f *fixture, a, b Ref, releaseB func()) {
+	t.Helper()
+	f = newFixture(t)
+	res := hits("q", 2)
+	gate := make(chan struct{})
+	f.useSearch(&fakeSearch{results: map[string][]web.Result{"a": res}, pages: pagesFor(res[0].URL), gate: gate},
+		answer(`["a"]`), answer("b"), answer("ok"))
+	releaseB = f.model.holdCall(2)
+	a = f.start(Spec{Model: "m1", Text: "hello", RequestID: "r1", Options: searchOn()})
+	f.untilReading(a.RunID)
+	b = f.send("other", "r2")
+	for f.entered() < 2 {
+	}
+	close(gate)
+	waitUntil(t, func() bool {
+		s := f.sched.State()
+		return s.Holder == b.RunID && slices.Equal(s.Waiting, []sched.Waiting{{RunID: a.RunID, Why: waitWhy}})
+	})
+	return f, a, b, releaseB
 }
 
 // lockedBuffer is a log sink the engine's goroutines write to while the test reads it.
