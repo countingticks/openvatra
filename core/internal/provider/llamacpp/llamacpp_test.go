@@ -859,3 +859,146 @@ func TestChangedKeyWhosePlanFailsKeepsTheServer(t *testing.T) {
 		t.Fatalf("states = %+v, want a ready", st)
 	}
 }
+
+// blockingPlan is testPlan, except that a plan for id signals on entered and then waits until gate is closed.
+type blockingPlan struct {
+	id      string
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func newBlockingPlan(id string) *blockingPlan {
+	return &blockingPlan{id: id, entered: make(chan struct{}, 8), gate: make(chan struct{})}
+}
+
+func (b *blockingPlan) plan(id string, embedding bool) (engine.Spec, error) {
+	if id == b.id {
+		b.entered <- struct{}{}
+		<-b.gate
+	}
+	return testPlan(id, embedding)
+}
+
+func (b *blockingPlan) provider(events *eventLog) *Provider {
+	return New(Config{
+		Plan:           b.plan,
+		Start:          testStart(events, nil),
+		EmbeddingModel: func() string { return "embed" },
+		LoadTimeout:    time.Second,
+	})
+}
+
+// waitEntered waits until n plans for b.id have started.
+func (b *blockingPlan) waitEntered(t *testing.T, n int) {
+	t.Helper()
+	for i := range n {
+		select {
+		case <-b.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d of %d plans for %s started", i, n, b.id)
+		}
+	}
+}
+
+// within fails the test when f doesn't return within 5 s: it would be waiting on the slot lock.
+func within(t *testing.T, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s did not return while a plan was running", what)
+	}
+}
+
+// acquireAsync acquires model in the background, releases it at once, and sends the URL (or the error) on the result.
+func acquireAsync(r *Provider, model string) chan string {
+	out := make(chan string, 1)
+	go func() {
+		url, release, err := r.Acquire(context.Background(), provider.KindChat, model)
+		if err != nil {
+			out <- err.Error()
+			return
+		}
+		release()
+		out <- url
+	}()
+	return out
+}
+
+func TestPlanRunsWithoutTheSlotLock(t *testing.T) {
+	ev := &eventLog{}
+	b := newBlockingPlan("b")
+	r := b.provider(ev)
+	_, releaseA, err := r.Acquire(context.Background(), provider.KindChat, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseA()
+
+	gotB := acquireAsync(r, "b")
+	b.waitEntered(t, 1)
+	within(t, "a request for the loaded model", func() {
+		url, release, err := r.Acquire(context.Background(), provider.KindChat, "a")
+		if err != nil || url != "http://a" {
+			t.Errorf("Acquire(a) = %q, %v", url, err)
+			return
+		}
+		release()
+	})
+	within(t, "Unload", func() {
+		if !r.Unload("a") {
+			t.Error("Unload(a) = false, want true")
+		}
+	})
+
+	close(b.gate)
+	if url := <-gotB; url != "http://b" {
+		t.Fatalf("Acquire(b) = %q", url)
+	}
+	if got := ev.get(); !equal(got, []string{"start a", "stop a", "start b"}) {
+		t.Fatalf("events = %v", got)
+	}
+}
+
+func TestTwoPlansForOneModelLoadItOnce(t *testing.T) {
+	ev := &eventLog{}
+	b := newBlockingPlan("b")
+	r := b.provider(ev)
+	first, second := acquireAsync(r, "b"), acquireAsync(r, "b")
+	b.waitEntered(t, 2)
+	close(b.gate)
+	for _, got := range []chan string{first, second} {
+		if url := <-got; url != "http://b" {
+			t.Fatalf("Acquire(b) = %q", url)
+		}
+	}
+	if got := ev.get(); !equal(got, []string{"start b"}) {
+		t.Fatalf("events = %v, want b started once", got)
+	}
+}
+
+func TestALatePlanReplacesTheModelLoadedMeanwhile(t *testing.T) {
+	ev := &eventLog{}
+	b := newBlockingPlan("b")
+	r := b.provider(ev)
+	gotB := acquireAsync(r, "b")
+	b.waitEntered(t, 1)
+	within(t, "a request for another model", func() {
+		if url := <-acquireAsync(r, "c"); url != "http://c" {
+			t.Errorf("Acquire(c) = %q", url)
+		}
+	})
+
+	close(b.gate)
+	if url := <-gotB; url != "http://b" {
+		t.Fatalf("Acquire(b) = %q", url)
+	}
+	if got := ev.get(); !equal(got, []string{"start c", "stop c", "start b"}) {
+		t.Fatalf("events = %v", got)
+	}
+}

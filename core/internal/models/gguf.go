@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -690,6 +691,31 @@ func inspect(path string, requireArch bool) fileInfo {
 	cache[key] = e
 	cacheMu.Unlock()
 	return e
+}
+
+// pruneInspect drops the cached reads of files at or below root that keep no longer lists (deleted, renamed or
+// rewritten), so the cache doesn't grow with every file a models folder ever held. Entries outside root stay.
+func pruneInspect(root string, keep []stampEntry) {
+	clean := filepath.Clean(root)
+	prefix := clean
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	live := make(map[string]stampEntry, len(keep))
+	for _, e := range keep {
+		live[e.path] = e
+	}
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	for k := range cache {
+		if k.path != root && k.path != clean && !strings.HasPrefix(k.path, prefix) {
+			continue
+		}
+		if e, ok := live[k.path]; ok && e.size == k.size && e.mtime.Equal(k.mtime) {
+			continue
+		}
+		delete(cache, k)
+	}
 }
 
 // kindOf is the kind of one model file, with the reason when it is unreadable.

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
@@ -72,7 +73,7 @@ func TestModelFitMemoryAndSpeedMakeOneRow(t *testing.T) {
 	m, p := fitFixture()
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
 	must(0, s.RecordFitSpeed(ctx, m, p, 23.6))
-	got := must(s.ModelFits(ctx, m))
+	got := must(fitsOf(ctx, s, m))
 	if len(got) != 1 {
 		t.Fatalf("fits = %+v, want one row", got)
 	}
@@ -87,7 +88,7 @@ func TestModelFitSpeedFirstHasNoMemory(t *testing.T) {
 	s := newStore(t)
 	m, p := fitFixture()
 	must(0, s.RecordFitSpeed(ctx, m, p, 12))
-	sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), TokensPerSecond: 12})
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: off(p), TokensPerSecond: 12})
 }
 
 func TestModelFitLaterWriteKeepsTheOtherMeasurement(t *testing.T) {
@@ -96,13 +97,13 @@ func TestModelFitLaterWriteKeepsTheOtherMeasurement(t *testing.T) {
 		s := newStore(t)
 		must(0, s.RecordFitSpeed(ctx, m, p, 12))
 		must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
-		sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 12})
+		sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 12})
 	})
 	t.Run("speed keeps the memory", func(t *testing.T) {
 		s := newStore(t)
 		must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
 		must(0, s.RecordFitSpeed(ctx, m, p, 15))
-		sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 15})
+		sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 15})
 	})
 }
 
@@ -112,25 +113,65 @@ func TestModelFitNewFileTimeReplacesTheRow(t *testing.T) {
 	must(0, s.RecordFitSpeed(ctx, m, p, 12))
 	m.FileMtime = m.FileMtime.Add(time.Second)
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
-	sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000})
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000})
 }
 
-func TestModelFitsLeaveStaleRowsOut(t *testing.T) {
+func TestAllModelFitsKeepEachRowsModel(t *testing.T) {
 	s := newStore(t)
 	m, p := fitFixture()
-	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
-	other := map[string]func(FitModel) FitModel{
-		"file size": func(m FitModel) FitModel { m.FileBytes++; return m },
-		"file time": func(m FitModel) FitModel { m.FileMtime = m.FileMtime.Add(1); return m },
-		"args":      func(m FitModel) FitModel { m.Args = ""; return m },
-		"projector": func(m FitModel) FitModel { m.Projector = true; return m },
+	other := m
+	other.ModelID, other.Projector, other.Args = "other", true, ""
+	// Two models, each with two file stamps. A new stamp replaces the row at the same place, so the second stamp is
+	// written at another place and both rows stay.
+	newer := func(m FitModel) FitModel { m.FileBytes, m.FileMtime = m.FileBytes+1, m.FileMtime.Add(1); return m }
+	q := FitPlace{Context: 8192, Placement: "cpu"}
+	written := []StoredFit{
+		{Model: m, ModelFit: ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 1, RAMBytes: 2}},
+		{Model: newer(m), ModelFit: ModelFit{FitPlace: off(q), Memory: true, VRAMBytes: 3, RAMBytes: 4}},
+		{Model: other, ModelFit: ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 5, RAMBytes: 6}},
+		{Model: newer(other), ModelFit: ModelFit{FitPlace: off(q), Memory: true, VRAMBytes: 7, RAMBytes: 8}},
 	}
-	for name, change := range other {
-		if got := must(s.ModelFits(ctx, change(m))); len(got) != 0 {
-			t.Fatalf("%s: fits = %+v, want none", name, got)
+	for _, w := range written {
+		must(0, s.RecordFitMemory(ctx, w.Model, w.FitPlace, w.VRAMBytes, w.RAMBytes, 0))
+	}
+
+	got := must(s.AllModelFits(ctx))
+	if len(got) != len(written) {
+		t.Fatalf("rows = %+v, want %d", got, len(written))
+	}
+	for _, w := range written {
+		found := false
+		for _, g := range got {
+			g.MeasuredAt = time.Time{}
+			if sameFitModel(g.Model, w.Model) && g.ModelFit == w.ModelFit {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no row %+v in %+v", w, got)
 		}
 	}
-	sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000})
+}
+
+// sameFitModel is the rule a reader matches rows by: the file time to the nanosecond, whatever its location.
+func sameFitModel(a, b FitModel) bool {
+	return a.ModelID == b.ModelID && a.Projector == b.Projector && a.Args == b.Args && a.FileBytes == b.FileBytes &&
+		a.FileMtime.UnixNano() == b.FileMtime.UnixNano()
+}
+
+// fitsOf is the AllModelFits rows measured for m.
+func fitsOf(ctx context.Context, s *Store, m FitModel) ([]ModelFit, error) {
+	all, err := s.AllModelFits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var fits []ModelFit
+	for _, f := range all {
+		if sameFitModel(f.Model, m) {
+			fits = append(fits, f.ModelFit)
+		}
+	}
+	return fits, nil
 }
 
 func TestModelFitsPerPlaceAndModel(t *testing.T) {
@@ -142,7 +183,7 @@ func TestModelFitsPerPlaceAndModel(t *testing.T) {
 	m2 := m
 	m2.ModelID = "other"
 	must(0, s.RecordFitMemory(ctx, m2, p, 5, 6, 0))
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 1, RAMBytes: 2},
 		ModelFit{FitPlace: off(experts), Memory: true, VRAMBytes: 3, RAMBytes: 4})
 }
@@ -154,7 +195,7 @@ func TestModelFitLayersAreSeparateRows(t *testing.T) {
 	twenty := FitPlace{Context: 8192, Placement: "layers", Layers: 20}
 	must(0, s.RecordFitMemory(ctx, m, twelve, 1, 2, 0))
 	must(0, s.RecordFitMemory(ctx, m, twenty, 3, 4, 0))
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: off(twelve), Memory: true, VRAMBytes: 1, RAMBytes: 2},
 		ModelFit{FitPlace: off(twenty), Memory: true, VRAMBytes: 3, RAMBytes: 4})
 }
@@ -183,7 +224,7 @@ func TestModelFitReadOnlyStoreRefusesWrites(t *testing.T) {
 	if err := s.RecordFitPlainSpeed(ctx, m, p, 1); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("plain speed: %v", err)
 	}
-	if got, err := s.ModelFits(ctx, m); err != nil || len(got) != 0 {
+	if got, err := fitsOf(ctx, s, m); err != nil || len(got) != 0 {
 		t.Fatalf("fits = %+v, %v", got, err)
 	}
 }
@@ -193,12 +234,12 @@ func TestModelFitKeepsTheExpertLayersUntilTheNextMemoryWrite(t *testing.T) {
 	m, _ := fitFixture()
 	p := FitPlace{Context: 65536, Placement: "experts"}
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 16))
-	sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, GPUExpertLayers: 16})
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, GPUExpertLayers: 16})
 	must(0, s.RecordFitSpeed(ctx, m, p, 30))
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 30, GPUExpertLayers: 16})
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 30})
 }
 
@@ -209,7 +250,7 @@ func TestModelFitSpeculativeModesAreSeparateRows(t *testing.T) {
 	ngram.Speculative = "ngram"
 	must(0, s.RecordFitMemory(ctx, m, p, 1, 2, 0))
 	must(0, s.RecordFitMemory(ctx, m, ngram, 3, 4, 0))
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 1, RAMBytes: 2},
 		ModelFit{FitPlace: ngram, Memory: true, VRAMBytes: 3, RAMBytes: 4})
 }
@@ -221,7 +262,7 @@ func TestModelFitPlainSpeedKeepsTheOtherMeasurements(t *testing.T) {
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
 	must(0, s.RecordFitSpeed(ctx, m, p, 40))
 	must(0, s.RecordFitPlainSpeed(ctx, m, p, 25))
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: p, Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 40, PlainTokensPerSecond: 25})
 }
 
@@ -245,7 +286,7 @@ func TestMigration0015KeepsOldRowsAsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	sameFits(t, must(s.ModelFits(ctx, m)),
+	sameFits(t, must(fitsOf(ctx, s, m)),
 		ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 30, GPUExpertLayers: 16})
 }
 
@@ -268,9 +309,9 @@ func TestMigration0008ForgetsFitsMeasuredUnderTheOldFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := must(s.ModelFits(ctx, m)); len(got) != 0 {
+	if got := must(fitsOf(ctx, s, m)); len(got) != 0 {
 		t.Fatalf("fits = %+v, want none after the migration", got)
 	}
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 16))
-	sameFits(t, must(s.ModelFits(ctx, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, GPUExpertLayers: 16})
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: off(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, GPUExpertLayers: 16})
 }

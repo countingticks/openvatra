@@ -27,19 +27,22 @@ const crashedMessage = "The model stopped unexpectedly."
 
 // Config wires the provider to the outside world.
 type Config struct {
-	// Plan turns a model id into what to start, or returns provider.ErrUnknownModel. Called under the slot lock, before
-	// anything is stopped. embedding: the request is for the embedding slot.
+	// Plan turns a model id into what to start, or returns provider.ErrUnknownModel. Called without the slot lock,
+	// before anything is stopped; two requests for the same model may both call it, and a request may find the model
+	// loaded by another meanwhile and drop its spec. embedding: the request is for the embedding slot.
 	Plan func(id string, embedding bool) (engine.Spec, error)
 	// Start starts the planned server and returns once it is healthy. ctx carries the load timeout.
 	Start func(ctx context.Context, spec engine.Spec) (engine.Instance, error)
 	// EmbeddingModel returns the id of the chosen embedding model, "" if none.
-	// A function because the user can change the choice while core runs.
+	// A function because the user can change the choice while core runs. Called on every embedding request, before
+	// the slot lock, so it must not do I/O.
 	EmbeddingModel func() string
 	// LoadTimeout bounds one model load; zero means DefaultLoadTimeout.
 	LoadTimeout time.Duration
 	// IdleTimeout returns how long model id may sit unused before it is unloaded;
 	// zero, or a nil function, means never. A function because the user can change
-	// it while core runs, and per model because each model can have its own.
+	// it while core runs, and per model because each model can have its own. Called under the slot lock, so it must
+	// not do I/O.
 	IdleTimeout func(id string) time.Duration
 	// AfterFunc runs f after d and returns a function that cancels it. Tests swap
 	// in a fake clock; nil means the real one.
@@ -184,26 +187,34 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 		key = r.cfg.Key(model, kind == provider.KindEmbedding)
 	}
 
-	s.mu.Lock()
-	l := s.cur
 	// Changed settings swap like another model. A server that exited by itself counts as absent even before its
 	// watcher empties the slot.
-	if l == nil || l.id != model || l.key != key || exited(l) {
-		// Plan first, so an unknown id fails without unloading what is running.
+	current := func() bool {
+		l := s.cur
+		return l != nil && l.id == model && l.key == key && !exited(l)
+	}
+	s.mu.Lock()
+	if !current() {
+		// Plan without the lock (it reads the disk and the database), and before anything is stopped, so an unknown
+		// id fails without unloading what is running.
+		s.mu.Unlock()
 		spec, err := r.cfg.Plan(model, kind == provider.KindEmbedding)
 		if err != nil {
-			s.mu.Unlock()
 			return nil, nil, err
 		}
-		next := &loaded{id: model, key: key, spec: spec, ready: make(chan struct{})}
-		old := s.cur
-		if old != nil {
-			cancelIdle(old)
+		s.mu.Lock()
+		// Another request may have loaded this model meanwhile: use it and drop the spec.
+		if !current() {
+			next := &loaded{id: model, key: key, spec: spec, ready: make(chan struct{})}
+			old := s.cur
+			if old != nil {
+				cancelIdle(old)
+			}
+			s.cur = next
+			go r.load(s, old, next, s.stopping)
 		}
-		s.cur = next
-		go r.load(s, old, next, s.stopping)
-		l = next
 	}
+	l := s.cur
 	// Add happens under the lock while l is current: a swap only calls Wait after
 	// replacing s.cur under this same lock, so Add never races with Wait.
 	l.users.Add(1)

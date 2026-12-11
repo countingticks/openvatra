@@ -1155,18 +1155,18 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Close() })
 	cases := map[string]struct {
-		db   *store.Store
+		rows *fitRows
 		path string
 	}{
 		"no database":          {nil, ""},
-		"unreadable file":      {db, filepath.Join(t.TempDir(), "missing.gguf")},
-		"a store with no rows": {db, path},
+		"unreadable file":      {newFitRows(db), filepath.Join(t.TempDir(), "missing.gguf")},
+		"a store with no rows": {newFitRows(db), path},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			seen, seenSpeculative = nil, nil
 			spec := engine.Spec{Model: "m", Path: c.path, Args: want, Speculative: "off"}
-			measuredNeedsFor(c.db, rec, logger)(spec)(engine.Spec{Context: 8192})
+			measuredNeedsFor(c.rows, rec, logger)(spec)(engine.Spec{Context: 8192})
 			if len(seen) != 1 || !slices.Equal(seen[0], want) {
 				t.Fatalf("the estimate saw args %v, want [%v]", seen, want)
 			}
@@ -1180,6 +1180,7 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 // measuredFixture is a chat model with a real file, an empty store, and the report of a 24 GiB GPU.
 type measuredFixture struct {
 	db     *store.Store
+	rows   *fitRows
 	m      models.Model
 	report hw.Report
 	needs  needsFor
@@ -1196,17 +1197,19 @@ func newMeasuredFixture(t *testing.T, estimate fit.Needs) *measuredFixture {
 	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	rows := newFitRows(db)
 	return &measuredFixture{
 		db:     db,
+		rows:   rows,
 		m:      models.Model{ID: "qwen", Kind: models.KindChat, Path: path, Shape: engine.Shape{FileBytes: 1000, MaxContext: 131072}},
 		report: hw.Report{GPU: &hw.GPU{TotalBytes: 24 << 30}, RAMBytes: 64 << 30},
-		needs:  measuredNeedsFor(db, estimate, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		needs:  measuredNeedsFor(rows, estimate, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
 }
 
 func (f *measuredFixture) record(t *testing.T, c llamacpp.Resolved, m llamacpp.Measurement) {
 	t.Helper()
-	if rec := recordFunc(f.db, slog.New(slog.NewTextHandler(io.Discard, nil))); rec == nil {
+	if rec := recordFunc(f.db, f.rows, slog.New(slog.NewTextHandler(io.Discard, nil))); rec == nil {
 		t.Fatal("recordFunc is nil with a database")
 	} else {
 		rec(m)
@@ -1302,7 +1305,7 @@ func TestMeasurementsStopCountingWhenTheModelChanges(t *testing.T) {
 
 func TestWithoutADatabaseNothingIsRecordedOrMeasured(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if recordFunc(nil, logger) != nil {
+	if recordFunc(nil, nil, logger) != nil {
 		t.Fatal("recordFunc has a function without a database")
 	}
 	m := models.Model{ID: "qwen", Kind: models.KindChat, Shape: engine.Shape{FileBytes: 1000, MaxContext: 131072}}

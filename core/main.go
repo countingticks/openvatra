@@ -303,7 +303,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// Each model's size and placement are chosen for the hardware report.
 	providerSeam := seam.NewRegistry[provider.Provider]()
 	// Estimates, with what real loads measured taking their place; without a database every choice is an estimate.
-	needs := measuredNeedsFor(chatStore, llama.Needs, logger)
+	fits := newFitRows(chatStore)
+	needs := measuredNeedsFor(fits, llama.Needs, logger)
+	// The serving embedding model, kept current by every model list and every change of the provider's settings.
+	emb := &servingEmbedding{}
+	emb.Refresh(resolve())
 	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
 	var files *attachments.Service
 	lc := llamacpp.New(llamacpp.Config{
@@ -318,23 +322,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return mime, data, err
 		},
 		Plan:           planFunc(resolve, hardware.Get, needs, logger),
-		Record:         recordFunc(chatStore, logger),
+		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
-		EmbeddingModel: func() string { return resolveEmbedding(resolve()) },
+		EmbeddingModel: emb.Get,
 		Key:            modelKeyFunc(resolve, enginePath),
-		IdleTimeout: func(id string) time.Duration {
-			r := resolve()
-			if id == resolveEmbedding(r) {
-				return 0 // the serving embedding model never unloads, whichever way it was chosen
-			}
-			return r.IdleTimeout()
-		},
+		IdleTimeout:    idleTimeoutFunc(resolve, emb),
 		List: func() ([]provider.Model, error) {
 			c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
 			found, err := models.Discover(c.ModelsDir)
 			if err != nil {
 				return nil, err
 			}
+			emb.Update(c, found)
 			return toProviderModels(c, found, hardware.Get(), needs), nil
 		},
 	})
@@ -342,6 +341,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// A new models folder changes the list, and a new build changes what the next load starts, although no model
 	// changed state.
 	notifyOnModelSections(cfg, lc.Notify)
+	refreshEmbeddingOnChange(cfg, resolve, emb)
 	entries, err := catalog.Builtin()
 	if err != nil {
 		return fmt.Errorf("built-in catalog: %w", err) // a build bug; its test keeps it from shipping
@@ -378,6 +378,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	listModels := func() ([]models.Model, error) {
 		c := resolve()
 		found, err := models.Discover(c.ModelsDir)
+		if err == nil {
+			emb.Update(c, found)
+		}
 		described := models.Describe(found, owner)
 		for i := range described {
 			described[i].Vision = visionOf(c, described[i])
@@ -535,16 +538,6 @@ func schedState(st sched.State) event.SchedState {
 	return out
 }
 
-// resolveEmbedding is the id of the embedding model that serves under c: the chosen one if it is an embedding model,
-// else the first one found (Automatic), else "".
-func resolveEmbedding(c llamacpp.Resolved) string {
-	found, err := models.Discover(c.ModelsDir)
-	if err != nil {
-		return ""
-	}
-	return models.ResolveEmbedding(found, c.EmbeddingModel)
-}
-
 // needsFor gives the Needs for what spec would start: its measurements first, then the engine's estimate.
 type needsFor func(spec engine.Spec) fit.Needs
 
@@ -580,10 +573,10 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 	}
 }
 
-// measuredNeedsFor reads the measured rows of the model spec starts, once per call. Without a database, or when they
-// can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and speculative
-// setting (the draft cache): fit builds its own specs without them.
-func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) needsFor {
+// measuredNeedsFor takes the measured rows of the model spec starts from rows, once per call. Without a database, or
+// when they can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and
+// speculative setting (the draft cache): fit builds its own specs without them.
+func measuredNeedsFor(rows *fitRows, needs fit.Needs, logger *slog.Logger) needsFor {
 	return func(spec engine.Spec) fit.Needs {
 		// The rows are matched by speculative mode too, so measuredNeeds needs the setting as much as the estimate.
 		withModel := func(answer fit.Needs) fit.Needs {
@@ -592,7 +585,7 @@ func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) nee
 				return answer(s)
 			}
 		}
-		if db == nil {
+		if rows == nil {
 			return withModel(needs)
 		}
 		key, err := fitModelKey(spec)
@@ -600,12 +593,12 @@ func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) nee
 			logger.Debug("no measured fits: the model file can't be read", "model", spec.Model, "err", err)
 			return withModel(needs)
 		}
-		rows, err := db.ModelFits(context.Background(), key)
+		measured, err := rows.For(key)
 		if err != nil {
 			logger.Debug("no measured fits: the database can't be read", "model", spec.Model, "err", err)
 			return withModel(needs)
 		}
-		return withModel(measuredNeeds(rows, needs))
+		return withModel(measuredNeeds(measured, needs))
 	}
 }
 
@@ -621,12 +614,16 @@ func fitModelKey(spec engine.Spec) (store.FitModel, error) {
 	}, nil
 }
 
-// recordFunc keeps what the provider measured; a failure is a warning and nothing else. nil without a database.
-func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement) {
+// recordFunc keeps what the provider measured; a failure is a warning and nothing else. Every measurement makes rows
+// read the database again, whether its writes succeeded or not. nil without a database.
+func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamacpp.Measurement) {
 	if db == nil {
 		return nil
 	}
 	return func(m llamacpp.Measurement) {
+		if rows != nil {
+			defer rows.Invalidate()
+		}
 		key, err := fitModelKey(m.Spec)
 		if err == nil {
 			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement),
