@@ -14,6 +14,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['tests/unit/**/*.test.{ts,tsx}'],
-    setupFiles: ['tests/setup.ts']
+    setupFiles: ['tests/setup.ts'],
+    // Worker threads start faster than the default child processes, which matters with over a hundred jsdom files.
+    pool: 'threads'
   }
 })

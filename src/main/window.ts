@@ -1,5 +1,5 @@
 // The app window: opened where the user left it (kept on-screen), and its position saved as it moves.
-import { BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 import { join } from 'path'
 import icon from '../../resources/icon.png?asset'
 import { ipcChannels } from '../shared/ipc'
@@ -14,6 +14,16 @@ import { safeWindowBounds } from './windowBounds'
 const saveBoundsDelayMs = 500
 
 /** `show: false` keeps the window hidden (started at login: only the tray icon appears). */
+/** e2e runs only: windows show without being activated, so a local test run never takes the developer's focus. */
+export function isE2eRun(): boolean {
+  return !app.isPackaged && process.env['OPENVATRA_E2E'] === '1'
+}
+
+export function showWindow(window: BrowserWindow): void {
+  if (isE2eRun()) window.showInactive()
+  else window.show()
+}
+
 export function createMainWindow(appUrl: string, store: SettingsStore, show: boolean): BrowserWindow {
   // Displays are read now, not when the bounds were saved: monitors may have changed since.
   const bounds = safeWindowBounds(
@@ -58,7 +68,7 @@ export function createMainWindow(appUrl: string, store: SettingsStore, show: boo
     if (level === 'error') log.error(`Page: ${message} (${sourceId}:${lineNumber})`)
   })
   // Hidden or not, the page loads now, so opening it from the tray later is instant.
-  if (show) window.on('ready-to-show', () => window.show())
+  if (show) window.on('ready-to-show', () => showWindow(window))
 
   void window.loadURL(appUrl)
   return window

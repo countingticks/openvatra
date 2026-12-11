@@ -38,6 +38,18 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
+  # Its own job: the unit tests take longer than every other check together, so they run beside them.
+  unit:
+    name: unit
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up
+        uses: ./.github/actions/setup
+
       - name: Unit tests
         run: npm test
 
@@ -90,7 +102,7 @@ jobs:
       - name: Build
         run: npm run build:core && npx electron-vite build
 
-      # Launches the app built in the previous step (no second build).
+      # Launches the app built in the previous step (no second build); spec files run two at a time (playwright.config.ts).
       - name: End-to-end tests
         run: npx playwright test
 
@@ -107,7 +119,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [checks, go, e2e]
+    needs: [checks, unit, go, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
