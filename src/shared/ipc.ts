@@ -103,7 +103,7 @@ export interface SettingsApi {
   onChange(callback: (settings: Settings) => void): () => void
 }
 
-/** The models service (core.exe). The UI can watch it and ask for a restart; it never learns its token. */
+/** The models service (core.exe). The UI can watch it and ask for a restart; it never learns the shell token. */
 export interface CoreApi {
   getState(): Promise<CoreState>
   /** Calls back with every new state; returns unsubscribe. */
