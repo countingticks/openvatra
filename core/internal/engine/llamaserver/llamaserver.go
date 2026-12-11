@@ -103,7 +103,8 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		if spec.UBatch > 0 {
 			ubatch = spec.UBatch
 		}
-		args = append(args, "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", strconv.Itoa(ubatch),
+		args = append(args, "-lv", "4", "-fa", "on", "-ctk", orQ8(spec.CacheK), "-ctv", orQ8(spec.CacheV), "-np", "1",
+			"-ub", strconv.Itoa(ubatch),
 			// Always passed: llama-server's own default is 8192 MiB and 0 turns the cache off.
 			"--cache-ram", strconv.Itoa(spec.CacheRAMMiB))
 		if spec.Threads > 0 {
@@ -263,7 +264,7 @@ func (e *Engine) start(ctx context.Context, spec engine.Spec, path string) (engi
 const computeAllowance int64 = 512 << 20
 
 // Needs estimates the memory spec takes: the weights and projector, a KV cache for the attention layers at the cache
-// types in spec.Args (q8_0 by default) and a compute allowance that follows the micro-batch, split by the placement. The input tables are in
+// types CacheTypes gives and a compute allowance that follows the micro-batch, split by the placement. The input tables are in
 // RAM in every placement, as llama.cpp keeps its input layer on the CPU. Unknown (zero
 // Resources) when the shape or context is missing. It leaves out recurrent state; measurements correct it later.
 func (e *Engine) Needs(spec engine.Spec) engine.Resources {
@@ -276,7 +277,8 @@ func (e *Engine) Needs(spec engine.Spec) engine.Resources {
 	if attn <= 0 {
 		attn = s.Layers
 	}
-	kNum, vNum := cacheNum(argValue(spec.Args, "-ctk", "--cache-type-k")), cacheNum(argValue(spec.Args, "-ctv", "--cache-type-v"))
+	k, v, _ := CacheTypes(spec)
+	kNum, vNum := cacheNum(k), cacheNum(v)
 	// KV cells over all layers: a sliding layer keeps its window plus a micro-batch, padded to 256, never more than
 	// the context.
 	cells := int64(spec.Context) * int64(attn)
@@ -321,27 +323,55 @@ func cacheNum(t string) int64 {
 	return 64
 }
 
+// CacheTypes are the KV cache types spec's server runs with: the user's last -ctk/-ctv in spec.Args, else
+// spec.CacheK/CacheV, else q8_0. fromArgs is true when the args name either flag, so the user chose the cache.
+func CacheTypes(spec engine.Spec) (k, v string, fromArgs bool) {
+	k, kSet := lastArg(spec.Args, "-ctk", "--cache-type-k")
+	v, vSet := lastArg(spec.Args, "-ctv", "--cache-type-v")
+	if !kSet {
+		k = orQ8(spec.CacheK)
+	}
+	if !vSet {
+		v = orQ8(spec.CacheV)
+	}
+	return k, v, kSet || vSet
+}
+
+func orQ8(t string) string {
+	if t == "" {
+		return "q8_0"
+	}
+	return t
+}
+
 // argValue is the value of the last occurrence of any of the flag's names, as "-f v" or "-f=v"; q8_0 (core's
-// default) when absent. A flag at the end with no value is ignored.
+// default) when absent.
 func argValue(args []string, names ...string) string {
-	v := "q8_0"
+	v, _ := lastArg(args, names...)
+	return orQ8(v)
+}
+
+// lastArg is the value of the last occurrence of any of the flag's names, as "-f v" or "-f=v", and whether one was
+// found. A flag at the end with no value is ignored.
+func lastArg(args []string, names ...string) (string, bool) {
+	v, found := "", false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		for _, name := range names {
 			if a == name {
 				if i+1 < len(args) {
-					v = args[i+1]
+					v, found = args[i+1], true
 					i++
 				}
 				break
 			}
 			if after, ok := strings.CutPrefix(a, name+"="); ok {
-				v = after
+				v, found = after, true
 				break
 			}
 		}
 	}
-	return v
+	return v, found
 }
 
 func (e *Engine) Check(context.Context) seam.Health {
