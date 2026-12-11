@@ -151,6 +151,9 @@ type fixture struct {
 	search       *fakeSearch       // the engine's Searcher; nil until a test sets one before newEngine
 	logger       *slog.Logger      // the engine's logger; nil = discard
 	log          event.Log         // the engine's Log; nil = f.store.Log()
+
+	// deltaTimer is the engine's DeltaTimer; nil = the real one.
+	deltaTimer func(time.Duration, func()) func() bool
 }
 
 // readLog is a Log that records the after of each Read.
@@ -227,6 +230,57 @@ func (f *fixture) useSearch(fs *fakeSearch, turns ...providertest.Turn) *fakeSea
 	f.search = fs
 	f.newEngine(turns...)
 	return fs
+}
+
+// manualTimers is a fake Config.DeltaTimer: a timer it arms fires only when the test calls fire.
+type manualTimers struct {
+	mu     sync.Mutex
+	timers []*manualTimer
+	armed  chan time.Duration // receives each armed timer's duration, after it is recorded
+}
+
+type manualTimer struct {
+	f       func()
+	stopped bool
+}
+
+func (m *manualTimers) arm(d time.Duration, f func()) func() bool {
+	t := &manualTimer{f: f}
+	m.mu.Lock()
+	m.timers = append(m.timers, t)
+	m.mu.Unlock()
+	m.armed <- d
+	return func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		was := !t.stopped
+		t.stopped = true
+		return was
+	}
+}
+
+// fire runs every armed timer that was not stopped, once.
+func (m *manualTimers) fire() {
+	m.mu.Lock()
+	var due []func()
+	for _, t := range m.timers {
+		if !t.stopped {
+			t.stopped = true
+			due = append(due, t.f)
+		}
+	}
+	m.mu.Unlock()
+	for _, f := range due {
+		f()
+	}
+}
+
+// useManualTimers gives the engine a DeltaTimer that fires only on fire, answering with turns.
+func (f *fixture) useManualTimers(turns ...providertest.Turn) *manualTimers {
+	m := &manualTimers{armed: make(chan time.Duration, 64)}
+	f.deltaTimer = m.arm
+	f.newEngine(turns...)
+	return m
 }
 
 // fakeFiles is a Files over a map of id to text, and of id to name for images; Check and Claim record their calls.
@@ -327,6 +381,7 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		Files:        f.filesOrNil(),
 		Search:       f.searchOrNil(),
 		Logger:       f.logger,
+		DeltaTimer:   f.deltaTimer,
 		Now: func() time.Time {
 			f.clockMu.Lock()
 			defer f.clockMu.Unlock()

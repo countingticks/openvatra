@@ -142,23 +142,28 @@ func eventsHandler(log event.Log, partials func(event.Filter) []event.Event, kee
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusOK)
 
-		write := func(frame string) bool {
+		// writeFrame writes without flushing, so the live loop can send the events waiting in one flush.
+		writeFrame := func(frame string, flush bool) bool {
 			if _, err := fmt.Fprint(w, frame); err != nil {
 				return false
 			}
-			flusher.Flush()
+			if flush {
+				flusher.Flush()
+			}
 			return true
 		}
-		writeEvent := func(e event.Event) bool {
+		write := func(frame string) bool { return writeFrame(frame, true) }
+		writeEventFlush := func(e event.Event, flush bool) bool {
 			data, err := json.Marshal(e) // one line: Data was marshalled by encoding/json and is compacted again
 			if err != nil {
 				return false
 			}
 			if e.Seq > 0 {
-				return write(fmt.Sprintf("id: %d\ndata: %s\n\n", e.Seq, data))
+				return writeFrame(fmt.Sprintf("id: %d\ndata: %s\n\n", e.Seq, data), flush)
 			}
-			return write(fmt.Sprintf("data: %s\n\n", data))
+			return writeFrame(fmt.Sprintf("data: %s\n\n", data), flush)
 		}
+		writeEvent := func(e event.Event) bool { return writeEventFlush(e, true) }
 
 		reset := (logID != "" && logID != info.ID) || (hasAfter && after > info.Head)
 		hello, _ := json.Marshal(Hello{info.ID, info.Head, reset})
@@ -204,6 +209,17 @@ func eventsHandler(log event.Log, partials func(event.Filter) []event.Event, kee
 			}
 		}
 
+		// send writes e unflushed unless the dedupe drops it; wrote reports whether it wrote anything.
+		send := func(e event.Event) (wrote, ok bool) {
+			if e.Seq > 0 {
+				if e.Seq <= last {
+					return false, true
+				}
+				last = e.Seq
+			}
+			return true, writeEventFlush(e, false)
+		}
+
 		ticker := time.NewTicker(keepalive)
 		defer ticker.Stop()
 		for {
@@ -212,14 +228,23 @@ func eventsHandler(log event.Log, partials func(event.Filter) []event.Event, kee
 				if !ok {
 					return // fell behind: the client reconnects with its bookmark
 				}
-				if e.Seq > 0 {
-					if e.Seq <= last {
-						continue
+				// The events already waiting go out with this one in a single flush: fewer, larger frames.
+				pending := false
+				for i, waiting := 0, len(events); ; i++ {
+					wrote, ok := send(e)
+					if !ok {
+						return
 					}
-					last = e.Seq
+					pending = pending || wrote
+					if i == waiting {
+						break
+					}
+					if e, ok = <-events; !ok {
+						return
+					}
 				}
-				if !writeEvent(e) {
-					return
+				if pending {
+					flusher.Flush()
 				}
 			case <-ticker.C:
 				if !write(": keepalive\n\n") {

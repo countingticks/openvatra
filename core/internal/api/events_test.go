@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -400,6 +402,104 @@ func TestEventsFellBehindEndsTheResponseAndAReconnectCatchesUp(t *testing.T) {
 	events = openStream(t, eventsServer(t, log), "after="+id, false)
 	nextEvent(t, events) // hello
 	expectSeqs(t, events, 1, 3)
+}
+
+// flushRecorder is a ResponseWriter that keeps what was written between flushes: each Flush sends the frames written
+// since the last one, as one batch, on flushed.
+type flushRecorder struct {
+	mu      sync.Mutex
+	header  http.Header
+	buf     strings.Builder
+	flushed chan []string
+}
+
+func newFlushRecorder() *flushRecorder {
+	return &flushRecorder{header: http.Header{}, flushed: make(chan []string, 64)}
+}
+
+func (r *flushRecorder) Header() http.Header { return r.header }
+func (r *flushRecorder) WriteHeader(int)     {}
+
+func (r *flushRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.Write(p)
+}
+
+func (r *flushRecorder) Flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var frames []string
+	for _, f := range strings.Split(r.buf.String(), "\n\n") {
+		if f != "" {
+			frames = append(frames, strings.ReplaceAll(f, "\n", "|"))
+		}
+	}
+	r.buf.Reset()
+	r.flushed <- frames
+}
+
+func (r *flushRecorder) nextBatch(t *testing.T) []string {
+	t.Helper()
+	select {
+	case b := <-r.flushed:
+		return b
+	case <-time.After(2 * time.Second):
+		t.Fatal("no flush")
+		return nil
+	}
+}
+
+// deltaTexts is each frame's message.delta text and n.
+func deltaTexts(t *testing.T, frames []string) []string {
+	t.Helper()
+	var out []string
+	for _, f := range frames {
+		_, e := logEvent(t, f)
+		var d event.MessageDelta
+		if e.Type != "message.delta" || json.Unmarshal(e.Data, &d) != nil {
+			t.Fatalf("frame %q is not a message.delta", f)
+		}
+		out = append(out, fmt.Sprintf("%s %d", d.Text, d.N))
+	}
+	return out
+}
+
+func TestEventsWaitingOnTheStreamGoOutInOneFlush(t *testing.T) {
+	log := storeLog(t)
+	// Published while the handler writes its partials: all three wait in the channel when the live loop starts.
+	partials := func(event.Filter) []event.Event {
+		for n := 1; n <= 3; n++ {
+			log.Publish("run:r1", event.MessageDelta{Text: fmt.Sprint("t", n), N: n})
+		}
+		return nil
+	}
+	rec := newFlushRecorder()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		eventsHandler(log, partials, time.Hour)(rec, req)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	if hello := rec.nextBatch(t); len(hello) != 1 || !strings.HasPrefix(hello[0], "event: hello|") {
+		t.Fatalf("first batch %q, want hello", hello)
+	}
+	if got, want := deltaTexts(t, rec.nextBatch(t)), []string{"t1 1", "t2 2", "t3 3"}; !slices.Equal(got, want) {
+		t.Fatalf("waiting batch %q, want %q", got, want)
+	}
+
+	t.Run("an event that arrives alone is flushed alone", func(t *testing.T) {
+		log.Publish("run:r1", event.MessageDelta{Text: "t4", N: 4})
+		if got, want := deltaTexts(t, rec.nextBatch(t)), []string{"t4 4"}; !slices.Equal(got, want) {
+			t.Fatalf("batch %q, want %q", got, want)
+		}
+	})
 }
 
 func TestEventsWithMemoryLog(t *testing.T) {
