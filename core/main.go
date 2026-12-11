@@ -303,7 +303,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// Each model's size and placement are chosen for the hardware report.
 	providerSeam := seam.NewRegistry[provider.Provider]()
 	// Estimates, with what real loads measured taking their place; without a database every choice is an estimate.
-	needs := measuredNeedsFor(chatStore, llama.Needs, logger)
+	fits := newFitRows(chatStore)
+	needs := measuredNeedsFor(fits, llama.Needs, logger)
 	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
 	var files *attachments.Service
 	lc := llamacpp.New(llamacpp.Config{
@@ -318,7 +319,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return mime, data, err
 		},
 		Plan:           planFunc(resolve, hardware.Get, needs, logger),
-		Record:         recordFunc(chatStore, logger),
+		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: func() string { return resolveEmbedding(resolve()) },
 		Key:            modelKeyFunc(resolve, enginePath),
@@ -580,10 +581,10 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 	}
 }
 
-// measuredNeedsFor reads the measured rows of the model spec starts, once per call. Without a database, or when they
-// can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and speculative
-// setting (the draft cache): fit builds its own specs without them.
-func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) needsFor {
+// measuredNeedsFor takes the measured rows of the model spec starts from rows, once per call. Without a database, or
+// when they can't be read, it is plain needs. The estimate always sees spec's arguments (the KV cache types) and
+// speculative setting (the draft cache): fit builds its own specs without them.
+func measuredNeedsFor(rows *fitRows, needs fit.Needs, logger *slog.Logger) needsFor {
 	return func(spec engine.Spec) fit.Needs {
 		// The rows are matched by speculative mode too, so measuredNeeds needs the setting as much as the estimate.
 		withModel := func(answer fit.Needs) fit.Needs {
@@ -592,7 +593,7 @@ func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) nee
 				return answer(s)
 			}
 		}
-		if db == nil {
+		if rows == nil {
 			return withModel(needs)
 		}
 		key, err := fitModelKey(spec)
@@ -600,12 +601,12 @@ func measuredNeedsFor(db *store.Store, needs fit.Needs, logger *slog.Logger) nee
 			logger.Debug("no measured fits: the model file can't be read", "model", spec.Model, "err", err)
 			return withModel(needs)
 		}
-		rows, err := db.ModelFits(context.Background(), key)
+		measured, err := rows.For(key)
 		if err != nil {
 			logger.Debug("no measured fits: the database can't be read", "model", spec.Model, "err", err)
 			return withModel(needs)
 		}
-		return withModel(measuredNeeds(rows, needs))
+		return withModel(measuredNeeds(measured, needs))
 	}
 }
 
@@ -621,12 +622,16 @@ func fitModelKey(spec engine.Spec) (store.FitModel, error) {
 	}, nil
 }
 
-// recordFunc keeps what the provider measured; a failure is a warning and nothing else. nil without a database.
-func recordFunc(db *store.Store, logger *slog.Logger) func(llamacpp.Measurement) {
+// recordFunc keeps what the provider measured; a failure is a warning and nothing else. Every measurement makes rows
+// read the database again, whether its writes succeeded or not. nil without a database.
+func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamacpp.Measurement) {
 	if db == nil {
 		return nil
 	}
 	return func(m llamacpp.Measurement) {
+		if rows != nil {
+			defer rows.Invalidate()
+		}
 		key, err := fitModelKey(m.Spec)
 		if err == nil {
 			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement),

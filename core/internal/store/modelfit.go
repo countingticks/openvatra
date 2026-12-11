@@ -99,28 +99,38 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 	return nil
 }
 
-// ModelFits returns what was measured for m, rows of every speculative mode: rows of other args, projector or file
-// are left out (and left in the table). No order is promised.
-func (s *Store) ModelFits(ctx context.Context, m FitModel) ([]ModelFit, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT context, placement, layers, speculative, vram_bytes, ram_bytes,
+// StoredFit is one measured row with the model it was measured for.
+type StoredFit struct {
+	Model FitModel
+	ModelFit
+}
+
+// AllModelFits returns every measured row, rows of another file or args included: the caller keeps them in memory and
+// matches a model's rows itself. No order is promised.
+func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT model_id, projector, args, file_bytes, file_mtime,
+		context, placement, layers, speculative, vram_bytes, ram_bytes,
 		tokens_per_second, plain_tokens_per_second, gpu_expert_layers, measured_at
-		FROM model_fit WHERE model_id = ? AND projector = ? AND args = ? AND file_bytes = ? AND file_mtime = ?`,
-		m.ModelID, boolInt(m.Projector), m.Args, m.FileBytes, m.FileMtime.UnixNano())
+		FROM model_fit`)
 	if err != nil {
 		return nil, fmt.Errorf("model fits: %w", err)
 	}
 	defer rows.Close()
-	var fits []ModelFit
+	var fits []StoredFit
 	for rows.Next() {
-		var f ModelFit
+		var f StoredFit
+		var projector int
+		var mtime int64
 		var vram, ram sql.NullInt64
 		var speed, plain sql.NullFloat64
 		var experts sql.NullInt64
 		var at int64
-		if err := rows.Scan(&f.Context, &f.Placement, &f.Layers, &f.Speculative, &vram, &ram, &speed, &plain, &experts,
-			&at); err != nil {
+		if err := rows.Scan(&f.Model.ModelID, &projector, &f.Model.Args, &f.Model.FileBytes, &mtime,
+			&f.Context, &f.Placement, &f.Layers, &f.Speculative, &vram, &ram, &speed, &plain, &experts, &at); err != nil {
 			return nil, fmt.Errorf("model fits: %w", err)
 		}
+		f.Model.Projector = projector != 0
+		f.Model.FileMtime = time.Unix(0, mtime)
 		f.Memory = vram.Valid && ram.Valid
 		f.VRAMBytes, f.RAMBytes = vram.Int64, ram.Int64
 		f.TokensPerSecond, f.PlainTokensPerSecond = speed.Float64, plain.Float64
