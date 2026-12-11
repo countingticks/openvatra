@@ -216,21 +216,6 @@ export function runView(transcript: Transcript): RunView {
 
 type RunState = RunSnapshot['state']
 
-/** Whether core counts an item as a message of the context: an input, or an answer with text that did not fail. */
-function counted(item: TranscriptItem): boolean {
-  if (item.kind === 'input') return true
-  return (
-    item.kind === 'answer' &&
-    !item.failed &&
-    (item.parts ?? []).some((part) => part.kind === 'text' && part.text !== '')
-  )
-}
-
-/** The transcript's context with its message count changed by `delta` (never below 0) or set. */
-function withMessageCount(context: Transcript['context'], count: number): Transcript['context'] {
-  return { ...context, parts: { ...context.parts, messageCount: Math.max(0, count) } }
-}
-
 /** The transcript with one run's state (and error) changed, in its list and as the active run. */
 function withRunState(
   transcript: Transcript,
@@ -288,8 +273,6 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
     }
     case 'input.received': {
       const files = event.data.attachments ?? []
-      const fileTokens = files.reduce((sum, file) => sum + file.tokens, 0)
-      const counts = withMessageCount(next.context, next.context.parts.messageCount + 1)
       return {
         ...next,
         items: [
@@ -303,13 +286,7 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
             ...(event.data.quotes?.length ? { quotes: event.data.quotes } : {}),
             ...(files.length ? { attachments: files } : {})
           }
-        ],
-        context: {
-          ...counts,
-          used:
-            next.context.used + estimateTokens(quotedInput(event.data.text, event.data.quotes)) + fileTokens,
-          parts: { ...counts.parts, files: counts.parts.files + fileTokens }
-        }
+        ]
       }
     }
     case 'run.started':
@@ -334,12 +311,7 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
       }
       return {
         ...next,
-        items: [...next.items, answer],
-        context: {
-          ...withMessageCount(next.context, next.context.parts.messageCount + (counted(answer) ? 1 : 0)),
-          used: stats.promptTokens + stats.answerTokens,
-          size: stats.contextSize > 0 ? stats.contextSize : next.context.size
-        }
+        items: [...next.items, answer]
       }
     }
     case 'compact.requested':
@@ -376,21 +348,11 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
           firstKeptSeq: event.data.firstKeptSeq
         }
       ]
-      const kept = items.filter((item) => item.seq >= event.data.firstKeptSeq && counted(item)).length
-      return {
-        ...next,
-        items,
-        context: { ...withMessageCount(next.context, kept), used: event.data.tokensAfter }
-      }
+      return { ...next, items }
     }
     case 'turn.retracted': {
       const retracted = event.data.runId
-      const removed = next.items.filter((item) => item.runId === retracted && counted(item)).length
-      return {
-        ...next,
-        items: next.items.filter((item) => item.runId !== retracted),
-        context: withMessageCount(next.context, next.context.parts.messageCount - removed)
-      }
+      return { ...next, items: next.items.filter((item) => item.runId !== retracted) }
     }
     case 'run.finished': {
       const finished = withRunState(next, runId, event.data.state, event.data.error ?? null)
@@ -406,16 +368,8 @@ export function applyRunEvent(transcript: Transcript, event: Event): Transcript 
       const last = finished.items.findLastIndex((item) => item.runId === runId && item.kind === 'answer')
       if (last < 0 || !finished.items[last].partial) return finished
       const items = [...finished.items]
-      const wasCounted = counted(items[last])
       items[last] = { ...items[last], failed: true }
-      return {
-        ...finished,
-        items,
-        context: withMessageCount(
-          finished.context,
-          finished.context.parts.messageCount - (wasCounted ? 1 : 0)
-        )
-      }
+      return { ...finished, items }
     }
     default:
       return next
@@ -457,24 +411,6 @@ export function chatIdOf(event: Event): string | null {
 /** Tokens a text costs, roughly, the way core's budget.EstimateTokens counts them. */
 export function estimateTokens(text: string): number {
   return Math.ceil(Array.from(text).length / 3.5)
-}
-
-/** An input as core's prompt writes it: each quote as a "> " blockquote, its reply under it, a blank line apart, then the text when not blank. */
-export function quotedInput(text: string, quotes: readonly Quote[] | undefined): string {
-  const blocks = (quotes ?? [])
-    .filter((quote) => quote.text !== '')
-    .map((quote) => {
-      const block = quote.text
-        .split('\n')
-        .map((line) => {
-          const bare = line.endsWith('\r') ? line.slice(0, -1) : line
-          return bare === '' ? '>' : `> ${bare}`
-        })
-        .join('\n')
-      return quote.reply ? `${block}\n\n${quote.reply}` : block
-    })
-  if (blocks.length === 0) return text
-  return text.trim() === '' ? blocks.join('\n\n') : `${blocks.join('\n\n')}\n\n${text}`
 }
 
 /** What Ember shows for the open chat: text streaming, thinking (queued, loading, reasoning) or idle. */

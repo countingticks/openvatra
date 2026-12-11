@@ -8,7 +8,6 @@ export {
   firstInputs,
   lastAnswerSeq,
   messagesAfter,
-  quotedInput,
   runIdOf,
   runView,
   waitingLine,

@@ -12,7 +12,6 @@ import {
   firstInputs,
   lastAnswerSeq,
   messagesAfter,
-  quotedInput,
   runIdOf,
   runView,
   waitingLine,
@@ -107,7 +106,7 @@ describe('runView over core replay fixtures', () => {
     expect(view.activeRun?.state).toBe('interrupted')
   })
 
-  it("compact: run4 shows its summary before its input, and the summary sets the context's use", () => {
+  it('compact: run4 shows its summary before its input', () => {
     const events = fixture('compact')
     const view = runView(fold(events))
 
@@ -116,11 +115,18 @@ describe('runView over core replay fixtures', () => {
       'input q4',
       'answer a4'
     ])
-    const compaction = events.findIndex((event) => event.type === 'compaction.completed')
-    expect(fold(events.slice(0, compaction + 1)).context.used).toBe(819)
   })
 
-  it('compact_now: run5 shows "summarising" until its summary arrives, which sets the context use', () => {
+  it.each(['send_done', 'fail_midway', 'compact', 'regenerate', 'stop_partial'])(
+    'the %s events leave the context as it was',
+    (name) => {
+      const from = { ...emptyTranscript, context: { ...emptyTranscript.context, used: 1234 } }
+
+      expect(fold(fixture(name), from).context).toBe(from.context)
+    }
+  )
+
+  it('compact_now: run5 shows "summarising" until its summary arrives', () => {
     const events = fixture('compact_now')
     const started = events.findIndex((event) => event.type === 'run.started' && event.stream === 'run:run5')
     const during = runView(fold(events.slice(0, started + 1)))
@@ -130,7 +136,6 @@ describe('runView over core replay fixtures', () => {
     expect(during.entries.at(-1)).toMatchObject({ kind: 'summarising', runId: 'run5' })
     expect(runView(after).entries.some((entry) => entry.kind === 'summarising')).toBe(false)
     expect(summary).toMatchObject({ tokensBefore: 109, tokensAfter: 87, firstKeptSeq: 14 })
-    expect(after.context.used).toBe(87)
   })
 
   it('overflow_fail: run3 ends with a failed notice and has no answer', () => {
@@ -313,19 +318,7 @@ describe('applyRunEvent', () => {
     expect(quote(fold([at({ chatId: 'c1', requestId: 'x', text: 'B' })]))).toEqual([])
   })
 
-  it("a quoted input.received adds the blockquote's tokens to the live estimate", () => {
-    const at = (data: object): Event =>
-      ({ type: 'input.received', stream: 'run:r1', seq: 4, v: 1, time: 0, data }) as Event
-    const long = 'a'.repeat(70)
-    const plain = fold([at({ chatId: 'c1', requestId: 'x', text: 'B' })]).context.used
-    const quoted = fold([at({ chatId: 'c1', requestId: 'x', text: 'B', quotes: [{ text: long }] })]).context
-      .used
-    expect(plain).toBe(estimateTokens('B'))
-    expect(quoted).toBe(estimateTokens(quotedInput('B', [{ text: long }])))
-    expect(quoted).toBeGreaterThan(plain)
-  })
-
-  it("an input's files come from the item, and from input.received with their tokens in the context", () => {
+  it("an input's files come from the item, and from input.received", () => {
     const files = [
       { id: 'a1', kind: 'text', mime: 'text/plain', name: 'a.txt', size: 10, tokens: 100 },
       { id: 'a2', kind: 'text', mime: 'text/plain', name: 'b.txt', size: 10, tokens: 50 }
@@ -342,8 +335,6 @@ describe('applyRunEvent', () => {
 
     const folded = fold([at({ chatId: 'c1', requestId: 'x', text: 'B', attachments: [...files] })])
     expect(attached(folded)).toEqual(files)
-    expect(folded.context.used).toBe(estimateTokens('B') + 150)
-    expect(folded.context.parts.files).toBe(150)
   })
 
   it("items added from events carry the event's time", () => {
@@ -386,7 +377,7 @@ describe('applyRunEvent', () => {
     expect(applyRunEvent(started, stale)).toBe(started)
   })
 
-  describe('the context message count', () => {
+  describe('search', () => {
     const stats = {
       promptTokens: 10,
       answerTokens: 2,
@@ -397,28 +388,15 @@ describe('applyRunEvent', () => {
       contextSize: 4096,
       reasoningMs: 0
     }
-    const base = (count: number, items = started.items): Transcript => ({
-      ...started,
-      items,
-      context: { ...started.context, parts: { ...started.context.parts, messageCount: count } }
-    })
-    const apply = (
-      from: Transcript,
-      type: string,
-      seq: number,
-      data: object,
-      stream = 'run:r1'
-    ): Transcript => applyRunEvent(from, { type, stream, seq, v: 1, time: 0, data } as Event)
-    const count = (transcript: Transcript): number => transcript.context.parts.messageCount
-
-    it('input.received adds one', () => {
-      expect(count(apply(base(2), 'input.received', 4, { chatId: 'c1', requestId: 'x', text: 'B' }))).toBe(3)
-    })
-
-    describe('search', () => {
-      const search = { queries: ['q'], sources: [] }
-      const done = (partial: boolean): Transcript =>
-        apply(base(1), 'message.completed', 4, {
+    const search = { queries: ['q'], sources: [] }
+    const done = (partial: boolean): Transcript =>
+      applyRunEvent(started, {
+        type: 'message.completed',
+        stream: 'run:r1',
+        seq: 4,
+        v: 1,
+        time: 0,
+        data: {
           chatId: 'c1',
           parts: [
             { kind: 'search', text: '', search },
@@ -426,88 +404,33 @@ describe('applyRunEvent', () => {
           ],
           stats,
           partial
-        })
-
-      it('message.completed moves its search part onto the item, leaving the text part', () => {
-        const item = done(false).items.at(-1)
-
-        expect(item?.search).toEqual(search)
-        expect(item?.parts).toEqual([{ kind: 'text', text: 'Hi' }])
-      })
-
-      it('a stopped answer keeps its search the same way', () => {
-        const item = done(true).items.at(-1)
-
-        expect(item).toMatchObject({ partial: true, search, parts: [{ kind: 'text' }] })
-      })
-
-      it('an answer item with a search gives an entry with it; one without gives null', () => {
-        const items: TranscriptItem[] = [
-          { kind: 'answer', seq: 1, runId: 'r1', time: 0, parts: [], search },
-          { kind: 'answer', seq: 2, runId: 'r2', time: 0, parts: [] }
-        ]
-        const entries = runView({ ...emptyTranscript, items }).entries
-
-        expect(entries).toMatchObject([
-          { kind: 'answer', search },
-          { kind: 'answer', search: null }
-        ])
-      })
-    })
-
-    it('message.completed adds one with text, and none with only reasoning', () => {
-      const completed = (parts: object[]): Transcript =>
-        apply(base(1), 'message.completed', 4, { chatId: 'c1', parts, stats, partial: false })
-
-      expect(count(completed([{ kind: 'text', text: 'Hi' }]))).toBe(2)
-      expect(count(completed([{ kind: 'reasoning', text: 'hmm' }]))).toBe(1)
-    })
-
-    it('a failed run.finished that marks a partial answer with text takes one off', () => {
-      const partial = base(2, [
-        started.items[0],
-        { kind: 'answer', seq: 3, runId: 'r1', time: 0, parts: [{ kind: 'text', text: 'a' }], partial: true }
-      ])
-
-      const failed = apply(partial, 'run.finished', 4, {
-        chatId: 'c1',
-        state: 'failed',
-        error: { code: 'backend_failed', message: 'It stopped.' }
-      })
-
-      expect(count(failed)).toBe(1)
-    })
-
-    it("turn.retracted removes its run's input and answer", () => {
-      expect(count(apply(base(2), 'turn.retracted', 4, { runId: 'r1' }, 'chat:c1'))).toBe(0)
-    })
-
-    it('compaction.completed sets the count to the items kept', () => {
-      const items = [
-        ...started.items,
-        { kind: 'input' as const, seq: 4, runId: 'r2', time: 0, text: 'B' },
-        {
-          kind: 'answer' as const,
-          seq: 5,
-          runId: 'r2',
-          time: 0,
-          parts: [{ kind: 'text' as const, text: 'b' }]
         }
-      ]
+      } as Event)
 
-      const compacted = apply(base(4, items), 'compaction.completed', 6, {
-        chatId: 'c1',
-        firstKeptSeq: 4,
-        summary: 's',
-        tokensBefore: 100,
-        tokensAfter: 20
-      })
+    it('message.completed moves its search part onto the item, leaving the text part', () => {
+      const item = done(false).items.at(-1)
 
-      expect(count(compacted)).toBe(2)
+      expect(item?.search).toEqual(search)
+      expect(item?.parts).toEqual([{ kind: 'text', text: 'Hi' }])
     })
 
-    it('never goes below 0', () => {
-      expect(count(apply(base(0), 'turn.retracted', 4, { runId: 'r1' }, 'chat:c1'))).toBe(0)
+    it('a stopped answer keeps its search the same way', () => {
+      const item = done(true).items.at(-1)
+
+      expect(item).toMatchObject({ partial: true, search, parts: [{ kind: 'text' }] })
+    })
+
+    it('an answer item with a search gives an entry with it; one without gives null', () => {
+      const items: TranscriptItem[] = [
+        { kind: 'answer', seq: 1, runId: 'r1', time: 0, parts: [], search },
+        { kind: 'answer', seq: 2, runId: 'r2', time: 0, parts: [] }
+      ]
+      const entries = runView({ ...emptyTranscript, items }).entries
+
+      expect(entries).toMatchObject([
+        { kind: 'answer', search },
+        { kind: 'answer', search: null }
+      ])
     })
   })
 
@@ -577,26 +500,6 @@ describe('answerState and waitingLine', () => {
   it('a running run without a live entry is idle', () => {
     expect(answerState(run(), live('Hi', ''), false)).toBe('idle')
     expect(answerState(run(), undefined, false)).toBe('idle')
-  })
-})
-
-describe('quotedInput', () => {
-  it('writes each line as a blockquote, an empty line as >, then the text', () => {
-    expect(quotedInput('Explain', [{ text: 'one\n\ntwo\r\nthree' }])).toBe(
-      '> one\n>\n> two\n> three\n\nExplain'
-    )
-    expect(quotedInput('Explain', undefined)).toBe('Explain')
-    expect(quotedInput('Explain', [])).toBe('Explain')
-  })
-
-  it('writes two quotes a blank line apart, then the text', () => {
-    expect(quotedInput('Explain', [{ text: 'a\nb' }, { text: 'c' }])).toBe('> a\n> b\n\n> c\n\nExplain')
-  })
-
-  it('writes a reply under its quote, and no text when blank', () => {
-    const quotes = [{ text: 'a', reply: 'r1' }, { text: 'b' }]
-    expect(quotedInput('why?', quotes)).toBe('> a\n\nr1\n\n> b\n\nwhy?')
-    expect(quotedInput('  ', quotes)).toBe('> a\n\nr1\n\n> b')
   })
 })
 
