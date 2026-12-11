@@ -7,14 +7,15 @@ Guidance for AI coding agents and human contributors working in this repository.
 OpenVatra is an open-source Windows desktop app that brings local AI tools into one window: Chat, Code and
 Automations tabs. It runs everything on the user's own PC. Nothing is hosted.
 
-It controls, but does not replace, these local services (all bound to `127.0.0.1`):
+It is built from these parts; only core and llama-server listen, both on `127.0.0.1` only:
 
-| Service                | Role                                                                             |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| llama-swap + llama.cpp | Runs the chat models; one OpenAI-compatible endpoint that swaps models on demand |
-| Ollama                 | Embedding model for document search (optional engine for chat models)            |
-| Open WebUI backend     | Chats, web search and RAG through its API (git submodule, API only, no frontend) |
-| OpenCode / OpenClaw    | Code and automation agents (later phases)                                        |
+| Part                     | Role                                                                                                                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| core (`core.exe`, Go)    | The local program the window talks to: chats, models, downloads, web search and the HTTP API; keeps running when the window closes                                      |
+| llama-server (llama.cpp) | Runs the GGUF models; core keeps at most one chat model and one embedding model loaded (pinned build in `resources/llama/llama.json`, Vulkan by default, CUDA optional) |
+| SQLite (`openvatra.db`)  | Core's store in its data folder: chats, model settings and fit measurements                                                                                             |
+| Hugging Face             | Model search and downloads over HTTPS                                                                                                                                   |
+| Search providers         | Web search in chats: DuckDuckGo by default; Brave, Serper (Google) and Tavily with a key; a SearXNG the user runs                                                       |
 
 **Status:** early development; the shell, Chat and model management work (see README), Code and Automations are
 placeholders.
@@ -145,6 +146,5 @@ vendor/          git submodules (Open WebUI); never edit files here
 
 - **Always:** keep the renderer sandboxed; add or update tests with every behavior change; keep this file
   current when commands or structure change.
-- **Ask first:** new dependencies; changes to the security rules; changes to the IPC contract shape;
-  updating a submodule.
-- **Never:** edit `vendor/`; disable tests to make CI pass; commit secrets or large binaries; push to `main` directly.
+- **Ask first:** new dependencies; changes to the security rules; changes to the IPC contract shape.
+- **Never:** disable tests to make CI pass; commit secrets or large binaries; push to `main` directly.
