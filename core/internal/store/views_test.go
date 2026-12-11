@@ -238,6 +238,43 @@ func TestAMessageOfOnlyAFileTakesItsTitleFromTheFileName(t *testing.T) {
 	}
 }
 
+func TestAnInputClaimsItsAttachmentsOnce(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, runID := newChat(t, s, "hi")
+	must(0, s.InsertAttachment(ctx, attachmentFixture("a", chatID, 1)))
+	must(0, s.InsertAttachment(ctx, attachmentFixture("b", chatID, 1)))
+	a := event.Attachment{ID: "a", Kind: "text", Name: "a.md"}
+	b := event.Attachment{ID: "b", Kind: "text", Name: "b.md"}
+	claimed := func(id string) int64 { return must(s.Attachment(ctx, id)).ClaimedAt }
+
+	first := appendTo(t, s, "run:"+runID, event.InputReceived{ChatID: chatID, Text: "one", RequestID: NewID(),
+		Attachments: []event.Attachment{a}})[0]
+	if claimed("a") != first.Time || claimed("b") != 0 {
+		t.Fatalf("after the first input: a %d (want %d), b %d", claimed("a"), first.Time, claimed("b"))
+	}
+	second := appendTo(t, s, "run:"+runID, event.InputReceived{ChatID: chatID, Text: "two", RequestID: NewID(),
+		Attachments: []event.Attachment{a, b}})[0]
+	if second.Time == first.Time {
+		t.Fatal("both inputs have one time")
+	}
+	if claimed("a") != first.Time || claimed("b") != second.Time {
+		t.Errorf("after the second input: a %d (want %d), b %d (want %d)", claimed("a"), first.Time, claimed("b"), second.Time)
+	}
+}
+
+func TestAnInputNamingAnUnknownAttachmentStillAppends(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID, runID := newChat(t, s, "hi")
+	e := appendTo(t, s, "run:"+runID, event.InputReceived{ChatID: chatID, Text: "with a lost file", RequestID: NewID(),
+		Attachments: []event.Attachment{{ID: "ghost", Kind: "text", Name: "ghost.md"}}})[0]
+	if got := row(t, s, "SELECT count(*) FROM messages WHERE seq = ?", e.Seq); got != "[1]" {
+		t.Errorf("message rows = %s", got)
+	}
+	if _, err := s.Attachment(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ghost: %v", err)
+	}
+}
+
 func TestRunStatesFollowEventsAndChatActiveFieldsClearOnFinish(t *testing.T) {
 	s, _ := newEventStore(t)
 	chatID, runID := newChat(t, s, "hi")
@@ -672,7 +709,7 @@ func TestVersion6DatabaseWithChatsMigratesTo7AndFindsThemByTitleAndText(t *testi
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 15 {
+	if v, _ := s.Version(); v != 16 {
 		t.Fatalf("version = %d", v)
 	}
 	for q, want := range map[string]int{"cluj": 1, "eat": 1, "the bistro": 1, "zebras": 0, "walrus": 0, "penguin": 0} {
@@ -701,7 +738,7 @@ func TestVersion5DatabaseWithOldChatsMigratesAndHasNoChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 15 {
+	if v, _ := s.Version(); v != 16 {
 		t.Fatalf("version = %d", v)
 	}
 	for _, table := range viewTables {

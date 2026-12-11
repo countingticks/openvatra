@@ -14,19 +14,23 @@ type AttachmentRow struct {
 	Size                                   int64
 	Tokens                                 int
 	CreatedAt                              int64 // Unix ms
+	ClaimedAt                              int64 // Unix ms; 0 = never sent
 }
 
-const attachmentColumns = `id, chat_id, kind, name, mime, size, tokens, text_path, created_at`
+const attachmentColumns = `id, chat_id, kind, name, mime, size, tokens, text_path, created_at, claimed_at`
 
 func scanAttachment(row interface{ Scan(...any) error }) (AttachmentRow, error) {
 	var r AttachmentRow
 	var chatID, textPath sql.NullString
-	err := row.Scan(&r.ID, &chatID, &r.Kind, &r.Name, &r.Mime, &r.Size, &r.Tokens, &textPath, &r.CreatedAt)
-	r.ChatID, r.TextPath = chatID.String, textPath.String
+	var claimedAt sql.NullInt64
+	err := row.Scan(&r.ID, &chatID, &r.Kind, &r.Name, &r.Mime, &r.Size, &r.Tokens, &textPath, &r.CreatedAt, &claimedAt)
+	r.ChatID, r.TextPath, r.ClaimedAt = chatID.String, textPath.String, claimedAt.Int64
 	return r, err
 }
 
 func nullable(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
+
+func nullableInt(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: n != 0} }
 
 // InsertAttachment adds the row.
 func (s *Store) InsertAttachment(ctx context.Context, r AttachmentRow) error {
@@ -34,8 +38,9 @@ func (s *Store) InsertAttachment(ctx context.Context, r AttachmentRow) error {
 		return ErrReadOnly
 	}
 	_, err := s.writer().ExecContext(ctx, `INSERT INTO attachments (`+attachmentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, nullable(r.ChatID), r.Kind, r.Name, r.Mime, r.Size, r.Tokens, nullable(r.TextPath), r.CreatedAt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, nullable(r.ChatID), r.Kind, r.Name, r.Mime, r.Size, r.Tokens, nullable(r.TextPath), r.CreatedAt,
+		nullableInt(r.ClaimedAt))
 	if err != nil {
 		return fmt.Errorf("insert attachment: %w", err)
 	}

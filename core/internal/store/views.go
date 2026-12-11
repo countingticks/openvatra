@@ -610,6 +610,25 @@ func applyRunQueued(tx *sql.Tx, runID string, e event.Event) error {
 	return err
 }
 
+// claimAttachments marks the files an input sends as claimed, in the send's own transaction, so the cleanup and
+// DELETE never take a sent file; the first claim's time stays. An id with no row is skipped.
+func claimAttachments(tx *sql.Tx, as []event.Attachment, at int64) error {
+	if len(as) == 0 {
+		return nil
+	}
+	ids := make([]string, len(as))
+	for i, a := range as {
+		ids[i] = a.ID
+	}
+	idList, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE attachments SET claimed_at = COALESCE(claimed_at, ?)
+		WHERE id IN (SELECT value FROM json_each(?))`, at, string(idList))
+	return err
+}
+
 func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 	p, err := decode[event.InputReceived](e)
 	if err != nil {
@@ -618,6 +637,9 @@ func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 	parts, _ := json.Marshal(event.InputParts(p.Text, p.Quotes, p.Attachments))
 	if _, err := tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
 		VALUES (?, ?, ?, 'user', ?, ?)`, e.Seq, p.ChatID, runID, string(parts), e.Time); err != nil {
+		return err
+	}
+	if err := claimAttachments(tx, p.Attachments, e.Time); err != nil {
 		return err
 	}
 	// A new run's first input repeats its run's request id, which run.queued already mapped.

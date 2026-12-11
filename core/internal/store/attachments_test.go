@@ -5,6 +5,8 @@ import (
 	"os"
 	"reflect"
 	"testing"
+
+	"github.com/countingticks/openvatra/core/internal/event"
 )
 
 func attachmentFixture(id, chatID string, created int64) AttachmentRow {
@@ -39,7 +41,7 @@ func sameIDs(t *testing.T, what string, got []AttachmentRow, want ...string) {
 func TestAttachmentRoundTripsFieldForField(t *testing.T) {
 	s := newStore(t)
 	sent := attachmentFixture("a", "chat-1", 1000)
-	sent.Kind, sent.Mime, sent.Size, sent.Tokens = "image", "image/png", 4096, 300
+	sent.Kind, sent.Mime, sent.Size, sent.Tokens, sent.ClaimedAt = "image", "image/png", 4096, 300, 7
 	pending := attachmentFixture("b", "", 2000)
 	pending.TextPath = ""
 	must(0, s.InsertAttachment(ctx, sent))
@@ -51,6 +53,35 @@ func TestAttachmentRoundTripsFieldForField(t *testing.T) {
 	got := must(s.Attachment(ctx, "b"))
 	if got != pending || got.ChatID != "" || got.TextPath != "" {
 		t.Fatalf("pending = %+v, want %+v", got, pending)
+	}
+}
+
+func TestMigration0016ClaimsEveryAttachmentAnInputNames(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 15), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO attachments (id, chat_id, kind, name, mime, size, tokens, created_at)
+			VALUES ('a', 'c1', 'text', 'a.md', 'text/plain', 1, 1, 100),
+				('b', 'c1', 'text', 'b.md', 'text/plain', 1, 1, 200),
+				('p', NULL, 'text', 'p.md', 'text/plain', 1, 1, 300)`,
+		`INSERT INTO events (seq, time, stream, type, v, data) VALUES (1, 150, 'run:r1', 'input.received', 1,
+			'{"chatId":"c1","text":"hi","requestId":"q1","attachments":[{"id":"a","kind":"text","name":"a.md","size":1,"mime":"text/plain","tokens":1}]}')`,
+	} {
+		if _, err := old.writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s := openPicksStore(t, dir)
+	defer s.Close()
+	for id, want := range map[string]int64{"a": 100, "b": 0, "p": 0} {
+		if got := must(s.Attachment(ctx, id)).ClaimedAt; got != want {
+			t.Errorf("%s claimed at %d, want %d", id, got, want)
+		}
 	}
 }
 
@@ -118,8 +149,10 @@ func TestAttachmentsReadOnlyStoreRefusesWrites(t *testing.T) {
 	}
 	row := attachmentFixture("a", "", 1000)
 	s := readOnlyConfigStore(t, func(s *Store) {
-		if _, err := s.writer().Exec(string(migration)); err != nil {
-			t.Fatal(err)
+		for _, q := range []string{string(migration), "ALTER TABLE attachments ADD COLUMN claimed_at INTEGER"} {
+			if _, err := s.writer().Exec(q); err != nil {
+				t.Fatal(err)
+			}
 		}
 		must(0, s.InsertAttachment(ctx, row))
 	})
