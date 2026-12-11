@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -254,9 +255,10 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 	f.model = &gated{Scripted: providertest.NewScripted(turns...), hold: map[int]chan struct{}{}, entered: make(chan int, 64)}
 	f.sched = sched.NewFIFO(nil)
 	f.eng = New(Config{
-		Log:   f.store.Log(),
-		Views: f.store,
-		Chat:  f.model,
+		Log:    f.store.Log(),
+		Views:  f.store,
+		Writer: f.store,
+		Chat:   f.model,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			if err := f.modelErrs[id]; err != nil {
 				return provider.Model{}, err
@@ -279,6 +281,32 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		},
 	})
 	return f.eng
+}
+
+// projectorFunc is a func as an event.Projector.
+type projectorFunc func(tx *sql.Tx, e event.Event) error
+
+func (p projectorFunc) Apply(tx *sql.Tx, e event.Event) error { return p(tx, e) }
+
+var errProjector = errors.New("projector failed")
+
+// failOn makes every append that holds an event of type typ fail, rolling back its transaction, until disarm.
+func (f *fixture) failOn(typ string) (disarm func()) {
+	var mu sync.Mutex
+	armed := true
+	f.store.AddProjector(projectorFunc(func(_ *sql.Tx, e event.Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if armed && e.Type == typ {
+			return errProjector
+		}
+		return nil
+	}))
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		armed = false
+	}
 }
 
 // filesOrNil is the fixture's fake files as a Files, or a nil interface when there is none.
@@ -1701,6 +1729,34 @@ func TestCompactNow(t *testing.T) {
 		if n := len(f.compactions()); n != 1 {
 			t.Fatalf("%d compaction requests", n)
 		}
+		stopped, queued := f.storedOf("run.finished"), f.storedOf("run.queued")
+		var cutFin event.Event
+		for _, e := range stopped {
+			if e.Stream == "run:"+cut.RunID {
+				cutFin = e
+			}
+		}
+		if q := queued[len(queued)-1]; q.Stream != "run:"+ref.RunID || q.Seq != cutFin.Seq+1 || ref.Seq != q.Seq {
+			t.Fatalf("run.finished seq %d, run.queued %+v, Ref.Seq %d", cutFin.Seq, q, ref.Seq)
+		}
+	})
+
+	t.Run("Compact after a cut-off answer whose run.queued fails keeps that run interrupted", func(t *testing.T) {
+		f, chatID := fourTurns(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
+		cut := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-5"})
+		f.waitFor("message.delta", cut.RunID)
+		f.eng.Close()
+		f.newEngine(answer("SUMMARY"))
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		f.failOn("run.queued")
+		if _, err := f.eng.Compact(bg, chatID, ""); !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if s := f.runState(cut.RunID); s != "interrupted" {
+			t.Fatalf("cut-off run %s", s)
+		}
 	})
 
 	t.Run("Compact on a cut-off run of a three-turn chat is ErrNothingToCompact and the run stays interrupted", func(t *testing.T) {
@@ -2552,6 +2608,47 @@ func TestReplace(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("a replace whose run.queued fails keeps the last turn", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		f.failOn("run.queued")
+		if _, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, RequestID: "re", Replace: true}); !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if got := f.retracted(first.ChatID); len(got) != 0 {
+			t.Fatalf("retracted %v", got)
+		}
+	})
+
+	t.Run("a replace from whose run.queued fails keeps the turns", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		f.failOn("run.queued")
+		_, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, Text: "edited", RequestID: "ed", ReplaceFrom: first.RunID})
+		if !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if got := f.retracted(first.ChatID); len(got) != 0 {
+			t.Fatalf("retracted %v", got)
+		}
+	})
+
+	t.Run("turn.retracted and the new run.queued have consecutive seqs", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a1 again"))
+		first, _ := f.say("", "q1")
+		ref, _ := f.replace(first.ChatID, "")
+		retracted := f.storedOf("turn.retracted")
+		var queued event.Event
+		for _, e := range f.storedOf("run.queued") {
+			if e.Stream == "run:"+ref.RunID {
+				queued = e
+			}
+		}
+		if len(retracted) != 1 || queued.Seq != retracted[0].Seq+1 {
+			t.Fatalf("turn.retracted %+v, run.queued seq %d", retracted, queued.Seq)
+		}
+	})
 }
 
 func TestRewind(t *testing.T) {
@@ -2719,8 +2816,34 @@ func TestNewChatAppendsNonDefaultOptionsWithItsFirstEvents(t *testing.T) {
 					t.Errorf("seqs = %v, want consecutive", seqs[:len(tc.want)])
 				}
 			}
+			queued, input := f.storedOf("run.queued")[0], f.storedOf("input.received")[0]
+			last := seqs[len(tc.want)-1]
+			if queued.Seq != last+1 || input.Seq != last+2 {
+				t.Errorf("run.queued %d, input.received %d, want %d and %d", queued.Seq, input.Seq, last+1, last+2)
+			}
+			if ref.Seq != input.Seq {
+				t.Errorf("Ref.Seq %d, want the input.received seq %d", ref.Seq, input.Seq)
+			}
 		})
 	}
+}
+
+func TestNewChatIsOneTransaction(t *testing.T) {
+	t.Run("a new chat whose run.queued fails stores no chat event", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		disarm := f.failOn("run.queued")
+		if _, err := f.eng.Start(bg, Spec{Model: "m1", Text: "hi", RequestID: "r1"}); !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if n := len(f.storedOf("chat.created")); n != 0 {
+			t.Fatalf("%d chat.created stored", n)
+		}
+		disarm()
+		ref := f.send("hi", "r2")
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+	})
 }
 
 func ptr(v float64) *float64 { return &v }

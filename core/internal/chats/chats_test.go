@@ -77,7 +77,7 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 	}
 	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
 	eng := run.New(run.Config{
-		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
+		Log: st.Log(), Views: st, Writer: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
 		},

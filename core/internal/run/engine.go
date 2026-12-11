@@ -31,10 +31,17 @@ type Views interface {
 	Request(ctx context.Context, requestID string) (store.RequestRef, bool, error)
 }
 
+// Writer is the store writes the engine makes beyond Log.Append; *store.Store implements it.
+type Writer interface {
+	AppendStreams(ctx context.Context, build func(first int64) ([]store.Batch, error)) ([]event.Event, error)
+	DeleteChat(ctx context.Context, chatID string) error
+}
+
 // Config is what an Engine needs.
 type Config struct {
 	Log          event.Log
 	Views        Views
+	Writer       Writer
 	Chat         provider.Chat
 	Model        func(ctx context.Context, id string) (provider.Model, error) // context size; ErrUnknownModel
 	Sched        sched.Scheduler
@@ -233,6 +240,7 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 
 	chatID, model := s.ChatID, s.Model
 	var sent []event.Attachment
+	var created []event.Payload // a new chat's events, appended with its first run
 	if chatID == "" {
 		chatID = store.NewID()
 		var err error
@@ -242,12 +250,9 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		if err := e.checkVision(ctx, model, sent); err != nil {
 			return Ref{}, err
 		}
-		created := []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
+		created = []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
 		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
 			created = append(created, *s.Options)
-		}
-		if _, err := e.c.Log.Append(ctx, "chat:"+chatID, created...); err != nil {
-			return Ref{}, err
 		}
 	} else {
 		chat, _, err := e.c.Views.Chat(ctx, chatID)
@@ -267,16 +272,23 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	}
 
 	runID := store.NewID()
-	events, err := e.c.Log.Append(ctx, "run:"+runID,
-		event.RunQueued{ChatID: chatID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
-		event.InputReceived{ChatID: chatID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID})
+	events, err := e.appendBatches(ctx,
+		store.Batch{Stream: "chat:" + chatID, Payloads: created},
+		store.Batch{Stream: "run:" + runID, Payloads: []event.Payload{
+			event.RunQueued{ChatID: chatID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
+			event.InputReceived{ChatID: chatID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID}}})
 	if err != nil {
 		return Ref{}, err
 	}
 	e.claimFiles(ctx, runID, chatID, s.Attachments)
 	e.log.Info("run queued", "run", runID, "chat", chatID)
 	e.startLocked(runID)
-	return Ref{RunID: runID, ChatID: chatID, Seq: events[1].Seq}, nil
+	return Ref{RunID: runID, ChatID: chatID, Seq: events[len(events)-1].Seq}, nil
+}
+
+// appendBatches appends batches, in order, in one transaction; an empty batch appends nothing.
+func (e *Engine) appendBatches(ctx context.Context, batches ...store.Batch) ([]event.Event, error) {
+	return e.c.Writer.AppendStreams(ctx, func(int64) ([]store.Batch, error) { return batches, nil })
 }
 
 // Compact asks for the chat's earlier messages to be summarised, everything before the last two turns, with an
@@ -322,23 +334,26 @@ func (e *Engine) Compact(ctx context.Context, chatID, focus string) (Ref, error)
 		e.log.Info("compact requested", "run", chat.ActiveRun, "chat", chatID)
 		return Ref{RunID: chat.ActiveRun, ChatID: chatID, Seq: events[0].Seq}, nil
 	}
+	// The cut-off answer keeps its text and is never answered again (decision 48): it finishes stopped in the same
+	// transaction as the compact run, so neither is stored without the other.
+	var cutOff store.Batch
 	if chat.ActiveRun != "" && chat.ActiveState == string(Interrupted) {
-		// The cut-off answer keeps its text and is never answered again (decision 48).
-		if _, err := e.c.Log.Append(ctx, "run:"+chat.ActiveRun,
-			event.RunFinished{ChatID: chatID, State: string(Stopped)}); err != nil {
-			return Ref{}, err
-		}
-		e.log.Info("run finished", "run", chat.ActiveRun, "chat", chatID, "state", Stopped)
+		cutOff = store.Batch{Stream: "run:" + chat.ActiveRun,
+			Payloads: []event.Payload{event.RunFinished{ChatID: chatID, State: string(Stopped)}}}
 	}
 	runID := store.NewID()
-	events, err := e.c.Log.Append(ctx, "run:"+runID, event.RunQueued{ChatID: chatID, Profile: chat.Profile,
-		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID}, request)
+	events, err := e.appendBatches(ctx, cutOff, store.Batch{Stream: "run:" + runID, Payloads: []event.Payload{
+		event.RunQueued{ChatID: chatID, Profile: chat.Profile, Model: chat.Model, Origin: "user", Action: "compact",
+			RequestID: "compact:" + runID}, request}})
 	if err != nil {
 		return Ref{}, err
 	}
+	if cutOff.Payloads != nil {
+		e.log.Info("run finished", "run", chat.ActiveRun, "chat", chatID, "state", Stopped)
+	}
 	e.log.Info("run queued to compact", "run", runID, "chat", chatID)
 	e.startLocked(runID)
-	return Ref{RunID: runID, ChatID: chatID, Seq: events[0].Seq}, nil
+	return Ref{RunID: runID, ChatID: chatID, Seq: events[len(events)-2].Seq}, nil
 }
 
 // replaceLocked retracts the chat's last turn and starts a run with that turn's inputs, the last one replaced by
@@ -360,7 +375,7 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 		}
 		return inputs
 	}
-	r, err := e.retractFrom(ctx, chat, "", func(inputs []userInput) error {
+	r, retracted, err := e.retractFrom(ctx, chat, "", func(inputs []userInput) error {
 		var files [][]event.Attachment
 		for _, in := range resend(inputs) {
 			files = append(files, in.Attachments)
@@ -384,8 +399,8 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 		payloads = append(payloads, event.InputReceived{ChatID: chat.ID, Text: in.Text, Quotes: in.Quotes,
 			Attachments: in.Attachments, RequestID: req})
 	}
-	// If this append fails, the retraction stays: the turn is gone and the user can send again.
-	events, err := e.c.Log.Append(ctx, "run:"+runID, payloads...)
+	events, err := e.appendBatches(ctx, store.Batch{Stream: "chat:" + chat.ID, Payloads: retracted},
+		store.Batch{Stream: "run:" + runID, Payloads: payloads})
 	if err != nil {
 		return Ref{}, err
 	}
@@ -408,22 +423,22 @@ func (e *Engine) replaceFromLocked(ctx context.Context, s Spec) (Ref, error) {
 	if err := e.checkVision(ctx, chat.Model, sent); err != nil {
 		return Ref{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, s.ReplaceFrom, nil)
+	r, retracted, err := e.retractFrom(ctx, chat, s.ReplaceFrom, nil)
 	if err != nil {
 		return Ref{}, err
 	}
 	runID := store.NewID()
-	// If this append fails, the retraction stays, as in replaceLocked.
-	events, err := e.c.Log.Append(ctx, "run:"+runID,
-		event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: chat.Model, Origin: "user", RequestID: s.RequestID},
-		event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID})
+	events, err := e.appendBatches(ctx, store.Batch{Stream: "chat:" + chat.ID, Payloads: retracted},
+		store.Batch{Stream: "run:" + runID, Payloads: []event.Payload{
+			event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: chat.Model, Origin: "user", RequestID: s.RequestID},
+			event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID}}})
 	if err != nil {
 		return Ref{}, err
 	}
 	e.claimFiles(ctx, runID, chat.ID, s.Attachments)
 	e.log.Info("run queued to replace from a run", "run", runID, "chat", chat.ID, "from", s.ReplaceFrom, "retracted", r.Runs)
 	e.startLocked(runID)
-	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[1].Seq}, nil
+	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[len(events)-1].Seq}, nil
 }
 
 // Rewound is a rewind's result: the last turn.retracted's seq and the rewound run's first input.
@@ -445,12 +460,16 @@ func (e *Engine) Rewind(ctx context.Context, chatID, runID string) (Rewound, err
 	if err != nil {
 		return Rewound{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, runID, nil)
+	r, retracted, err := e.retractFrom(ctx, chat, runID, nil)
+	if err != nil {
+		return Rewound{}, err
+	}
+	events, err := e.c.Log.Append(ctx, "chat:"+chat.ID, retracted...)
 	if err != nil {
 		return Rewound{}, err
 	}
 	e.log.Info("chat rewound", "chat", chat.ID, "run", runID, "retracted", r.Runs)
-	return Rewound{Seq: r.Seq, Text: r.Inputs[0].Text, Quotes: r.Inputs[0].Quotes,
+	return Rewound{Seq: events[len(events)-1].Seq, Text: r.Inputs[0].Text, Quotes: r.Inputs[0].Quotes,
 		Attachments: r.Inputs[0].Attachments}, nil
 }
 
@@ -460,26 +479,25 @@ type userInput struct {
 	Attachments []event.Attachment
 }
 
-// retraction is what retractFrom appended: Seq is the last turn.retracted's seq, Inputs the first retracted
-// run's user rows' text and quotes, by seq.
+// retraction is what retractFrom found: Runs is how many runs it retracts, Inputs the first retracted run's user
+// rows' text and quotes, by seq.
 type retraction struct {
-	Seq    int64
 	Runs   int
 	Inputs []userInput
 }
 
 // retractFrom retracts runID and every later run of chat that still has a message; runID "" means only the last
 // run with an input left (a compact-only run has none, so Replace skips it). check, when not nil, is called with the
-// target's inputs after they are read and before anything is appended; its error is returned as is. The caller
-// holds mu.
+// target's inputs after they are read; its error is returned as is. It returns the turn.retracted payloads for the
+// caller to append on the chat's stream; it appends nothing. The caller holds mu.
 func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID string,
-	check func([]userInput) error) (retraction, error) {
+	check func([]userInput) error) (retraction, []event.Payload, error) {
 	if chat.ActiveRun != "" {
-		return retraction{}, ErrChatBusy
+		return retraction{}, nil, ErrChatBusy
 	}
 	msgs, runs, _, err := e.c.Views.Transcript(ctx, chat.ID)
 	if err != nil {
-		return retraction{}, err
+		return retraction{}, nil, err
 	}
 	// A run has a message when one of its rows is not retracted, and an input when one of those is a user row.
 	has, hasInput := map[string]bool{}, map[string]bool{}
@@ -508,9 +526,9 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 	}
 	if from < 0 {
 		if runID == "" {
-			return retraction{}, ErrBadInput
+			return retraction{}, nil, ErrBadInput
 		}
-		return retraction{}, ErrRunNotFound
+		return retraction{}, nil, ErrRunNotFound
 	}
 	// The target's inputs are its user rows, by seq.
 	var inputs []userInput
@@ -520,17 +538,17 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 		}
 		var parts []event.MessagePart
 		if err := json.Unmarshal(m.Parts, &parts); err != nil {
-			return retraction{}, fmt.Errorf("message %d: %w", m.Seq, err)
+			return retraction{}, nil, fmt.Errorf("message %d: %w", m.Seq, err)
 		}
 		inputs = append(inputs, userInput{Text: textOf(parts), Quotes: event.QuotesOf(parts),
 			Attachments: event.AttachmentsOf(parts)})
 	}
 	if len(inputs) == 0 {
-		return retraction{}, ErrBadInput
+		return retraction{}, nil, ErrBadInput
 	}
 	if check != nil {
 		if err := check(inputs); err != nil {
-			return retraction{}, err
+			return retraction{}, nil, err
 		}
 	}
 	var payloads []event.Payload
@@ -539,11 +557,7 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 			payloads = append(payloads, event.TurnRetracted{RunID: r.ID})
 		}
 	}
-	events, err := e.c.Log.Append(ctx, "chat:"+chat.ID, payloads...)
-	if err != nil {
-		return retraction{}, err
-	}
-	return retraction{Seq: events[len(events)-1].Seq, Runs: len(payloads), Inputs: inputs}, nil
+	return retraction{Runs: len(payloads), Inputs: inputs}, payloads, nil
 }
 
 // validIDs is true for at most maxAttachments ids, none empty, none twice.
