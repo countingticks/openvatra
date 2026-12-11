@@ -9,8 +9,9 @@ import { appArgs, createUserDataDir, removeUserDataDir, seedCoreModels } from '.
 
 const run = promisify(execFile)
 
-// About 11,000 characters: one answer outgrows the transcript window, so older turns are not rendered.
-const reply = Array.from({ length: 1700 }, (_, i) => 'word' + (i % 50)).join(' ')
+// About 14,000 characters: one answer outgrows the transcript window, so older turns are not rendered.
+// Numbered words: an answer that repeats one block exactly would be cut as a loop.
+const reply = Array.from({ length: 1700 }, (_, i) => 'word' + i).join(' ')
 
 let app: ElectronApplication
 let mainWindow: Page
