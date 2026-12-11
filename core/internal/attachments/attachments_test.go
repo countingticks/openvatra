@@ -397,6 +397,64 @@ func TestCleanPendingTakesOnlyUploadsNoSendNames(t *testing.T) {
 	})
 }
 
+func TestDelete(t *testing.T) {
+	t.Run("Delete removes a pending upload's row and files", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+		kept := f.put(t, Upload{Name: "b.txt", Data: []byte("b")})
+		if err := f.svc.Delete(ctx, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Attachment(ctx, a.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("row: %v", err)
+		}
+		want := []string{"pending/" + kept.ID, "pending/" + kept.ID + ".txt"}
+		if got := f.files(t); !reflect.DeepEqual(got, want) {
+			t.Fatalf("files = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("Delete removes an unsent chat upload's row and files", func(t *testing.T) {
+		f := newFixture(t)
+		chat := f.newChat(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi"), ChatID: chat})
+		if err := f.svc.Delete(ctx, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Attachment(ctx, a.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("row: %v", err)
+		}
+		if got := f.files(t); len(got) != 0 {
+			t.Fatalf("files = %v", got)
+		}
+	})
+
+	t.Run("Delete of a sent upload is ErrInUse and keeps it", func(t *testing.T) {
+		f := newFixture(t)
+		chat := f.newChat(t)
+		a := f.put(t, Upload{Name: "a.txt", Data: []byte("hi")})
+		f.send(t, chat, a)
+		if err := f.svc.Delete(ctx, a.ID); !errors.Is(err, ErrInUse) {
+			t.Fatalf("err = %v", err)
+		}
+		if got := f.text(t, a.ID); got != "hi" {
+			t.Fatalf("text = %q", got)
+		}
+		if got := f.files(t); len(got) != 2 {
+			t.Fatalf("files = %v", got)
+		}
+	})
+
+	t.Run("Delete of a malformed or unknown id is ErrNotFound", func(t *testing.T) {
+		f := newFixture(t)
+		for _, id := range []string{"../x", store.NewID()} {
+			if err := f.svc.Delete(ctx, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%q: %v", id, err)
+			}
+		}
+	})
+}
+
 func TestImageAndThumbnail(t *testing.T) {
 	f := newFixture(t)
 	data := encodeImage(t, "image/png", 1200, 600, color.NRGBA{9, 9, 9, 255})

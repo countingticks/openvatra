@@ -19,13 +19,20 @@ import (
 // newAttachmentsHandler is the handler with an attachments service over a real store and folder.
 func newAttachmentsHandler(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := newAttachmentsHandlerOn(t)
+	return h
+}
+
+// newAttachmentsHandlerOn is newAttachmentsHandler together with its store.
+func newAttachmentsHandlerOn(t *testing.T) (http.Handler, *store.Store) {
+	t.Helper()
 	st, err := store.Open(t.TempDir(), event.NewBus(16))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
-	return testHandler(t, Deps{Attachments: files, Log: st.Log()})
+	return testHandler(t, Deps{Attachments: files, Log: st.Log()}), st
 }
 
 // multipartBody builds an upload: the file part when name is set, then the other fields.
@@ -197,6 +204,39 @@ func TestAttachmentRoutesWithoutTheServiceAnswer503(t *testing.T) {
 	wantErrorCode(t, uploadTo(t, h, "a.txt", []byte("hi"), nil), 503, "chat_unavailable")
 	wantErrorCode(t, callHandler(h, http.MethodGet, "/api/attachments/"+id, ""), 503, "chat_unavailable")
 	wantErrorCode(t, callHandler(h, http.MethodGet, "/api/attachments/"+id+"/content", ""), 503, "chat_unavailable")
+	wantErrorCode(t, callHandler(h, http.MethodDelete, "/api/attachments/"+id, ""), 503, "chat_unavailable")
+}
+
+func TestDeleteAnUnsentUpload(t *testing.T) {
+	h := newAttachmentsHandler(t)
+	a := uploaded(t, uploadTo(t, h, "notes.md", []byte("hello"), nil))
+	if rec := callHandler(h, http.MethodDelete, "/api/attachments/"+a.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	wantErrorCode(t, callHandler(h, http.MethodGet, "/api/attachments/"+a.ID, ""), 404, "attachment_not_found")
+}
+
+func TestDeleteOfASentUploadIsInUse(t *testing.T) {
+	h, st := newAttachmentsHandlerOn(t)
+	a := uploaded(t, uploadTo(t, h, "notes.md", []byte("hello"), nil))
+	chatID, req := store.NewID(), store.NewID()
+	if _, err := st.Log().Append(t.Context(), "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Log().Append(t.Context(), "run:"+store.NewID(),
+		event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: req},
+		event.InputReceived{ChatID: chatID, Text: "see", RequestID: req, Attachments: []event.Attachment{a}}); err != nil {
+		t.Fatal(err)
+	}
+	wantErrorCode(t, callHandler(h, http.MethodDelete, "/api/attachments/"+a.ID, ""), 409, "attachment_in_use")
+	if rec := callHandler(h, http.MethodGet, "/api/attachments/"+a.ID, ""); rec.Code != http.StatusOK {
+		t.Fatalf("get = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDeleteOfAnUnknownAttachmentIsNotFound(t *testing.T) {
+	h := newAttachmentsHandler(t)
+	wantErrorCode(t, callHandler(h, http.MethodDelete, "/api/attachments/"+store.NewID(), ""), 404, "attachment_not_found")
 }
 
 func TestUploadWithoutATokenIsUnauthorized(t *testing.T) {

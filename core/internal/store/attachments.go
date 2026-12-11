@@ -112,6 +112,29 @@ func (s *Store) TakeUnclaimedAttachments(ctx context.Context, before int64) ([]A
 	return out, nil
 }
 
+// ErrAttachmentClaimed is a delete of a row a sent message names.
+var ErrAttachmentClaimed = errors.New("attachment is part of a sent message")
+
+// DeleteUnclaimedAttachment deletes the row, in one statement, only when no input names it, and returns it; no row
+// → ErrNotFound; claimed → ErrAttachmentClaimed and the row stays.
+func (s *Store) DeleteUnclaimedAttachment(ctx context.Context, id string) (AttachmentRow, error) {
+	if s.readOnly != nil {
+		return AttachmentRow{}, ErrReadOnly
+	}
+	r, err := scanAttachment(s.writer().QueryRowContext(ctx, `DELETE FROM attachments
+		WHERE id = ? AND claimed_at IS NULL RETURNING `+attachmentColumns, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := s.Attachment(ctx, id); err != nil {
+			return AttachmentRow{}, err
+		}
+		return AttachmentRow{}, ErrAttachmentClaimed
+	}
+	if err != nil {
+		return AttachmentRow{}, fmt.Errorf("delete unclaimed attachment: %w", err)
+	}
+	return r, nil
+}
+
 // ChatAttachments lists a chat's rows, oldest first, then by id.
 func (s *Store) ChatAttachments(ctx context.Context, chatID string) ([]AttachmentRow, error) {
 	return attachmentsOf(ctx, s.reader(), "chat attachments", `SELECT `+attachmentColumns+` FROM attachments

@@ -139,6 +139,31 @@ func TestTakeUnclaimedAttachmentsDeletesOnlyOlderUnclaimedRows(t *testing.T) {
 	}
 }
 
+func TestDeleteUnclaimedAttachment(t *testing.T) {
+	s := newStore(t)
+	unclaimed := attachmentFixture("unclaimed", "", 1000)
+	claimed := attachmentFixture("claimed", "chat-1", 1000)
+	claimed.ClaimedAt = 1500
+	must(0, s.InsertAttachment(ctx, unclaimed))
+	must(0, s.InsertAttachment(ctx, claimed))
+
+	if got, err := s.DeleteUnclaimedAttachment(ctx, "unclaimed"); err != nil || got != unclaimed {
+		t.Fatalf("unclaimed = %+v, %v", got, err)
+	}
+	if _, err := s.Attachment(ctx, "unclaimed"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unclaimed still there: %v", err)
+	}
+	if _, err := s.DeleteUnclaimedAttachment(ctx, "claimed"); !errors.Is(err, ErrAttachmentClaimed) {
+		t.Fatalf("claimed: %v", err)
+	}
+	if got := must(s.Attachment(ctx, "claimed")); got != claimed {
+		t.Fatalf("claimed row = %+v", got)
+	}
+	if _, err := s.DeleteUnclaimedAttachment(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
 func TestChatAttachmentsListsOneChatAndDeleteRemovesNamedRows(t *testing.T) {
 	s := newStore(t)
 	must(0, s.InsertAttachment(ctx, attachmentFixture("b", "chat-1", 1000)))
@@ -178,6 +203,7 @@ func TestAttachmentsReadOnlyStoreRefusesWrites(t *testing.T) {
 		"delete":    s.DeleteAttachments(ctx, []string{"a"}),
 	}
 	_, writes["take unclaimed"] = s.TakeUnclaimedAttachments(ctx, 5000)
+	_, writes["delete unclaimed"] = s.DeleteUnclaimedAttachment(ctx, "a")
 	for name, err := range writes {
 		if !errors.Is(err, ErrReadOnly) {
 			t.Errorf("%s: %v", name, err)

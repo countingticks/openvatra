@@ -15,7 +15,7 @@ import (
 // UploadForm documents the multipart body of an upload.
 type UploadForm struct {
 	File   string `json:"file" format:"binary" doc:"the file, at most 20 MB"`
-	ChatID string `json:"chatId,omitempty" doc:"the chat it is for; left out = a message not sent yet (removed after 24 h unless sent)"`
+	ChatID string `json:"chatId,omitempty" doc:"the chat it is for; left out = a message not sent yet. Either way it is removed after 24 h unless a sent message uses it"`
 	Source string `json:"source,omitempty" enum:"pdf" doc:"pdf: the file is text the client extracted from a PDF, named as the PDF"`
 }
 
@@ -75,6 +75,14 @@ func attachmentRoutes(files *attachments.Service) []Route {
 				return files.Get(ctx, in.ID)
 			}).
 			WithErrors("attachment_not_found", "chat_unavailable"),
+		JSON(http.MethodDelete, "/api/attachments/{id}", UI, "deleteAttachment", "Delete an upload no sent message uses",
+			func(ctx context.Context, in AttachmentPath) (NoContent, error) {
+				if err := ready(); err != nil {
+					return NoContent{}, err
+				}
+				return NoContent{}, files.Delete(ctx, in.ID)
+			}).
+			WithErrors("attachment_not_found", "attachment_in_use", "chat_unavailable"),
 		Raw(http.MethodGet, "/api/attachments/{id}/content", UI, "getAttachmentContent",
 			"An attachment's text as the model reads it, or an image's bytes (thumb=1: its thumbnail)",
 			func(w http.ResponseWriter, r *http.Request) {

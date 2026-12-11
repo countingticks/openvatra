@@ -23,6 +23,9 @@ import (
 // ErrNotFound is an attachment id with no row, a malformed one, or one whose text is gone.
 var ErrNotFound = errors.New("no attachment with that id")
 
+// ErrInUse is a delete of an attachment a sent message uses.
+var ErrInUse = errors.New("attachment is part of a sent message")
+
 const (
 	pending = "pending"
 	// pendingAge is how long an upload that was never sent is kept.
@@ -404,6 +407,25 @@ func (s *Service) CleanPending(ctx context.Context) error {
 	if removed > 0 {
 		s.log.Info("removed stale attachments", "count", removed)
 	}
+	return nil
+}
+
+// Delete removes an upload no sent message uses, pending or for a chat: its row, then its files (a file that can't be
+// removed is logged, the delete stands). A malformed or unknown id is ErrNotFound; a sent one is ErrInUse and stays.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	if !validID(id) {
+		return ErrNotFound
+	}
+	row, err := s.store.DeleteUnclaimedAttachment(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, store.ErrAttachmentClaimed):
+		return ErrInUse
+	case err != nil:
+		return err
+	}
+	s.removeFiles(row)
 	return nil
 }
 
