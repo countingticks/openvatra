@@ -57,11 +57,34 @@ func TestEngineContract(t *testing.T) {
 	})
 }
 
+func TestCacheRAM(t *testing.T) {
+	gib := uint64(1) << 30
+	for _, tc := range []struct {
+		name string
+		ram  uint64
+		need int64
+		want int
+	}{
+		{"capped", 64 * gib, int64(gib), 4096},
+		{"no need", 16 * gib, 0, 2867},
+		{"8 GiB needed", 16 * gib, int64(8 * gib), 819},
+		{"under 512 is none", 16 * gib, int64(10 * gib), 0},
+		{"negative", 8 * gib, int64(12 * gib), 0},
+		{"unknown RAM", 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CacheRAM(tc.ram, tc.need); got != tc.want {
+				t.Fatalf("CacheRAM(%d, %d) = %d, want %d", tc.ram, tc.need, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCommand(t *testing.T) {
 	core := []string{"-m", "P", "--host", "127.0.0.1"}
 	with := func(args ...string) []string { return append(slices.Clone(core), args...) }
 	layers := func(n int) engine.Placement { return engine.Placement{Kind: engine.PlaceLayers, Layers: n} }
-	defaults := []string{"-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024"}
+	defaults := []string{"-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024", "--cache-ram", "0"}
 	// with joins core's flags, the placement and fit flags, the fixed defaults and the rest.
 	chat := func(placement []string, rest ...string) []string {
 		return with(append(append(slices.Clone(placement), defaults...), rest...)...)
@@ -85,8 +108,14 @@ func TestCommand(t *testing.T) {
 			chat([]string{"-c", "16384", "-ngl", "all", "--fit", "off"}, "--mmproj", "M", "--temp", "0.7")},
 		"a user's -ctk comes after the default": {engine.Spec{Path: "P", Args: []string{"-ctk", "f16"}},
 			chat([]string{"-ngl", "all", "--fit", "off"}, "-ctk", "f16")},
-		"embedding": {engine.Spec{Path: "P", Embedding: true, Context: 8192, Projector: "M", Placement: layers(3)},
+		"embedding": {engine.Spec{Path: "P", Embedding: true, Context: 8192, Projector: "M", Placement: layers(3), CacheRAMMiB: 2048},
 			with("--embeddings")},
+		"cache size after -ub": {engine.Spec{Path: "P", CacheRAMMiB: 2048},
+			with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
+				"--cache-ram", "2048")},
+		"a user's -cram comes after core's": {engine.Spec{Path: "P", CacheRAMMiB: 2048, Args: []string{"-cram", "0"}},
+			with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
+				"--cache-ram", "2048", "-cram", "0")},
 		"auto on a plain model": {engine.Spec{Path: "P", Speculative: "auto"},
 			chat(gpu, ngram...)},
 		"auto with MTP at gpu": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp},
@@ -100,7 +129,7 @@ func TestCommand(t *testing.T) {
 		"off with MTP": {engine.Spec{Path: "P", Speculative: "off", Shape: mtp}, chat(gpu)},
 		"a user's --spec-type comes after core's": {engine.Spec{Path: "P", Speculative: "auto", Projector: "M", Args: []string{"--spec-type", "none"}},
 			chat(gpu, "--mmproj", "M", "--spec-type", "ngram-mod", "--spec-type", "none")},
-		"embedding with auto": {engine.Spec{Path: "P", Embedding: true, Speculative: "auto", Shape: mtp}, with("--embeddings")},
+		"embedding with auto": {engine.Spec{Path: "P", Embedding: true, Speculative: "auto", Shape: mtp, CacheRAMMiB: 2048}, with("--embeddings")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -165,7 +194,7 @@ func TestStartLogsWithModelPrefix(t *testing.T) {
 	if !strings.HasPrefix(out.String(), "[fake] fake-server listening") {
 		t.Fatalf("log = %q, want the start-up line prefixed [fake] ", out.String())
 	}
-	if !strings.Contains(out.String(), "[fake] fake-server args: -m model.gguf --host 127.0.0.1 -c 8192 --fit on -fitt 384 -lv 4 -fa on -ctk q8_0 -ctv q8_0 -np 1 -ub 1024 --mmproj mmproj.gguf --port ") {
+	if !strings.Contains(out.String(), "[fake] fake-server args: -m model.gguf --host 127.0.0.1 -c 8192 --fit on -fitt 384 -lv 4 -fa on -ctk q8_0 -ctv q8_0 -np 1 -ub 1024 --cache-ram 0 --mmproj mmproj.gguf --port ") {
 		t.Fatalf("log = %q, want the arguments line", out.String())
 	}
 }

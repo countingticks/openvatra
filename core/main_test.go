@@ -572,6 +572,30 @@ func TestPlanModel(t *testing.T) {
 			t.Fatalf("spec %+v, err %v", spec, err)
 		}
 	})
+	t.Run("the prompt cache is sized from the RAM the model leaves", func(t *testing.T) {
+		r := report
+		r.RAMBytes = 16 << 30
+		unknownNeeds := func(engine.Spec) engine.Resources { return engine.Resources{} }
+		big := []models.Model{{ID: "big", Path: "big.gguf", Kind: models.KindChat, Shape: engine.Shape{FileBytes: 8 << 30,
+			Layers: 32, KVHeads: 8, KeyLen: 128, ValueLen: 128, MaxContext: 131072}}}
+		for _, tc := range []struct {
+			name      string
+			models    []models.Model
+			id        string
+			embedding bool
+			needs     needsFor
+			want      int
+		}{
+			{"known needs", found, "qwen", false, plain(needs), 2867},
+			{"unknown needs use the file size", big, "big", false, plain(unknownNeeds), 819},
+			{"an embedding model gets none", found, "nomic", true, plain(needs), 0},
+		} {
+			spec, err := planModel(c, tc.models, tc.id, tc.embedding, r, tc.needs, logger)
+			if err != nil || spec.CacheRAMMiB != tc.want {
+				t.Fatalf("%s: CacheRAMMiB = %d, err %v; want %d", tc.name, spec.CacheRAMMiB, err, tc.want)
+			}
+		}
+	})
 	t.Run("an unknown id is unknown", func(t *testing.T) {
 		if _, err := planModel(c, found, "nope", false, report, plain(needs), logger); !errors.Is(err, provider.ErrUnknownModel) {
 			t.Fatalf("err = %v, want ErrUnknownModel", err)
