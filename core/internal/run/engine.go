@@ -31,10 +31,17 @@ type Views interface {
 	Request(ctx context.Context, requestID string) (store.RequestRef, bool, error)
 }
 
+// Writer is the store writes the engine makes beyond Log.Append; *store.Store implements it.
+type Writer interface {
+	AppendStreams(ctx context.Context, build func(first int64) ([]store.Batch, error)) ([]event.Event, error)
+	DeleteChat(ctx context.Context, chatID string) error
+}
+
 // Config is what an Engine needs.
 type Config struct {
 	Log          event.Log
 	Views        Views
+	Writer       Writer
 	Chat         provider.Chat
 	Model        func(ctx context.Context, id string) (provider.Model, error) // context size; ErrUnknownModel
 	Sched        sched.Scheduler
@@ -61,10 +68,15 @@ const missingFile = "(this file is no longer available)"
 
 // Spec is one send from the user.
 type Spec struct {
-	ChatID  string // "" = a new chat
-	Model   string // required for a new chat, ignored otherwise
-	Profile string // "" = "chat"
-	Text    string
+	ChatID string // "" = a new chat
+	// Model is required for a new chat. For an existing chat it is the model to switch to: appended as chat.model when
+	// it differs from the chat's model; "" = keep the chat's.
+	Model string
+	// Fallback is, for an existing chat with Model "", the model to switch to when the chat has no active run. chats
+	// sets it only when the chat's own model is not installed. Ignored for a new chat.
+	Fallback string
+	Profile  string // "" = "chat"
+	Text     string
 	// Quotes are what the user quoted, each with an optional reply, sent above Text; nil = none. Text may be blank
 	// only when a quote has a reply.
 	Quotes []event.Quote
@@ -118,9 +130,10 @@ type Engine struct {
 	// mu is held while Start, Stop, Resume, Recover and a worker's finish read views and append, so a chat never
 	// gets two runs and no input is appended to a run that is finishing. It is taken before the store's append
 	// lock, never inside a projector or a bus subscriber.
-	mu      sync.Mutex
-	workers map[string]*worker
-	closed  bool
+	mu       sync.Mutex
+	workers  map[string]*worker
+	deleting map[string]bool // chat ids DeleteChat is deleting; they read as not found
+	closed   bool
 
 	livesMu sync.Mutex
 	lives   map[string]*live // the answer streaming in, per run with a worker
@@ -166,7 +179,8 @@ const (
 
 // New returns an engine; call Recover once before serving.
 func New(c Config) *Engine {
-	e := &Engine{c: c, log: c.Logger, now: c.Now, workers: map[string]*worker{}, lives: map[string]*live{}}
+	e := &Engine{c: c, log: c.Logger, now: c.Now, workers: map[string]*worker{}, deleting: map[string]bool{},
+		lives: map[string]*live{}}
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
 	}
@@ -176,8 +190,9 @@ func New(c Config) *Engine {
 	return e
 }
 
-// Start sends a user's input: to a new chat, a new run of an existing chat, or the chat's active run.
-func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
+// CheckSpec is s with the default profile and its quotes trimmed, or ErrBadInput when s can't be sent whatever the
+// chat holds. It reads no store; Start calls it first.
+func (e *Engine) CheckSpec(s Spec) (Spec, error) {
 	if s.Profile == "" {
 		s.Profile = defaultProfile
 	}
@@ -207,10 +222,20 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		bad = bad || s.ChatID == "" || s.Replace
 	}
 	if s.RequestID == "" || bad || (s.ChatID == "" && s.Model == "") {
-		return Ref{}, ErrBadInput
+		return Spec{}, ErrBadInput
 	}
 	if _, ok := e.c.Profiles.Get(s.Profile); !ok {
-		return Ref{}, ErrBadInput
+		return Spec{}, ErrBadInput
+	}
+	return s, nil
+}
+
+// Start sends a user's input: to a new chat, a new run of an existing chat, or the chat's active run. A model change
+// (Spec.Model or Spec.Fallback) is appended with the send, in the same transaction, once every check passed.
+func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
+	s, err := e.CheckSpec(s)
+	if err != nil {
+		return Ref{}, err
 	}
 
 	e.mu.Lock()
@@ -224,59 +249,82 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 		}
 		return Ref{RunID: ref.RunID, ChatID: ref.ChatID, Seq: row.LastSeq}, nil
 	}
-	if s.Replace {
-		return e.replaceLocked(ctx, s)
-	}
-	if s.ReplaceFrom != "" {
-		return e.replaceFromLocked(ctx, s)
-	}
 
 	chatID, model := s.ChatID, s.Model
 	var sent []event.Attachment
+	// The chat's events appended before the run's: a new chat's first events, or an existing chat's model change.
+	var head []event.Payload
 	if chatID == "" {
 		chatID = store.NewID()
-		var err error
 		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
 			return Ref{}, err
 		}
 		if err := e.checkVision(ctx, model, sent); err != nil {
 			return Ref{}, err
 		}
-		created := []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
+		head = []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
 		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
-			created = append(created, *s.Options)
-		}
-		if _, err := e.c.Log.Append(ctx, "chat:"+chatID, created...); err != nil {
-			return Ref{}, err
+			head = append(head, *s.Options)
 		}
 	} else {
-		chat, _, err := e.c.Views.Chat(ctx, chatID)
+		chat, err := e.chatLocked(ctx, chatID)
 		if err != nil {
 			return Ref{}, err
+		}
+		model, head = sendModel(chat, s)
+		if s.Replace {
+			return e.replaceLocked(ctx, chat, s, model, head)
+		}
+		if s.ReplaceFrom != "" {
+			return e.replaceFromLocked(ctx, chat, s, model, head)
 		}
 		if sent, err = e.checkFiles(ctx, chatID, s.Attachments); err != nil {
 			return Ref{}, err
 		}
-		if err := e.checkVision(ctx, chat.Model, sent); err != nil {
+		// An input to an active run is answered by that run, on the chat's model before any change.
+		seer := model
+		if chat.ActiveRun != "" {
+			seer = chat.Model
+		}
+		if err := e.checkVision(ctx, seer, sent); err != nil {
 			return Ref{}, err
 		}
 		if chat.ActiveRun != "" {
-			return e.sendLocked(ctx, chat, s, sent)
+			return e.sendLocked(ctx, chat, s, sent, head)
 		}
-		model = chat.Model
 	}
 
 	runID := store.NewID()
-	events, err := e.c.Log.Append(ctx, "run:"+runID,
-		event.RunQueued{ChatID: chatID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
-		event.InputReceived{ChatID: chatID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID})
+	events, err := e.appendBatches(ctx,
+		store.Batch{Stream: "chat:" + chatID, Payloads: head},
+		store.Batch{Stream: "run:" + runID, Payloads: []event.Payload{
+			event.RunQueued{ChatID: chatID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
+			event.InputReceived{ChatID: chatID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID}}})
 	if err != nil {
 		return Ref{}, err
 	}
 	e.claimFiles(ctx, runID, chatID, s.Attachments)
 	e.log.Info("run queued", "run", runID, "chat", chatID)
 	e.startLocked(runID)
-	return Ref{RunID: runID, ChatID: chatID, Seq: events[1].Seq}, nil
+	return Ref{RunID: runID, ChatID: chatID, Seq: events[len(events)-1].Seq}, nil
+}
+
+// sendModel is the model a send to an existing chat asks with and, when it differs from the chat's, the chat.model to
+// append with the send: Spec.Model when set, else Spec.Fallback while the chat has no active run (decision 22).
+func sendModel(chat store.ChatRow, s Spec) (string, []event.Payload) {
+	to := s.Model
+	if to == "" && chat.ActiveRun == "" {
+		to = s.Fallback
+	}
+	if to == "" || to == chat.Model {
+		return chat.Model, nil
+	}
+	return to, []event.Payload{event.ChatModel{Model: to}}
+}
+
+// appendBatches appends batches, in order, in one transaction; an empty batch appends nothing.
+func (e *Engine) appendBatches(ctx context.Context, batches ...store.Batch) ([]event.Event, error) {
+	return e.c.Writer.AppendStreams(ctx, func(int64) ([]store.Batch, error) { return batches, nil })
 }
 
 // Compact asks for the chat's earlier messages to be summarised, everything before the last two turns, with an
@@ -289,7 +337,7 @@ func (e *Engine) Compact(ctx context.Context, chatID, focus string) (Ref, error)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	chat, _, err := e.c.Views.Chat(ctx, chatID)
+	chat, err := e.chatLocked(ctx, chatID)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -322,32 +370,33 @@ func (e *Engine) Compact(ctx context.Context, chatID, focus string) (Ref, error)
 		e.log.Info("compact requested", "run", chat.ActiveRun, "chat", chatID)
 		return Ref{RunID: chat.ActiveRun, ChatID: chatID, Seq: events[0].Seq}, nil
 	}
+	// The cut-off answer keeps its text and is never answered again (decision 48): it finishes stopped in the same
+	// transaction as the compact run, so neither is stored without the other.
+	var cutOff store.Batch
 	if chat.ActiveRun != "" && chat.ActiveState == string(Interrupted) {
-		// The cut-off answer keeps its text and is never answered again (decision 48).
-		if _, err := e.c.Log.Append(ctx, "run:"+chat.ActiveRun,
-			event.RunFinished{ChatID: chatID, State: string(Stopped)}); err != nil {
-			return Ref{}, err
-		}
-		e.log.Info("run finished", "run", chat.ActiveRun, "chat", chatID, "state", Stopped)
+		cutOff = store.Batch{Stream: "run:" + chat.ActiveRun,
+			Payloads: []event.Payload{event.RunFinished{ChatID: chatID, State: string(Stopped)}}}
 	}
 	runID := store.NewID()
-	events, err := e.c.Log.Append(ctx, "run:"+runID, event.RunQueued{ChatID: chatID, Profile: chat.Profile,
-		Model: chat.Model, Origin: "user", Action: "compact", RequestID: "compact:" + runID}, request)
+	events, err := e.appendBatches(ctx, cutOff, store.Batch{Stream: "run:" + runID, Payloads: []event.Payload{
+		event.RunQueued{ChatID: chatID, Profile: chat.Profile, Model: chat.Model, Origin: "user", Action: "compact",
+			RequestID: "compact:" + runID}, request}})
 	if err != nil {
 		return Ref{}, err
+	}
+	if cutOff.Payloads != nil {
+		e.log.Info("run finished", "run", chat.ActiveRun, "chat", chatID, "state", Stopped)
 	}
 	e.log.Info("run queued to compact", "run", runID, "chat", chatID)
 	e.startLocked(runID)
-	return Ref{RunID: runID, ChatID: chatID, Seq: events[0].Seq}, nil
+	return Ref{RunID: runID, ChatID: chatID, Seq: events[len(events)-2].Seq}, nil
 }
 
-// replaceLocked retracts the chat's last turn and starts a run with that turn's inputs, the last one replaced by
-// s.Text when set (regenerate, retry and edit). The caller holds mu.
-func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
-	chat, _, err := e.c.Views.Chat(ctx, s.ChatID)
-	if err != nil {
-		return Ref{}, err
-	}
+// replaceLocked retracts the chat's last turn and starts a run on model with that turn's inputs, the last one replaced
+// by s.Text when set (regenerate, retry and edit). head (a model change) is appended before the retraction. The caller
+// holds mu.
+func (e *Engine) replaceLocked(ctx context.Context, chat store.ChatRow, s Spec, model string,
+	head []event.Payload) (Ref, error) {
 	sent, err := e.checkFiles(ctx, chat.ID, s.Attachments)
 	if err != nil {
 		return Ref{}, err
@@ -360,12 +409,12 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 		}
 		return inputs
 	}
-	r, err := e.retractFrom(ctx, chat, "", func(inputs []userInput) error {
+	r, retracted, err := e.retractFrom(ctx, chat, "", func(inputs []userInput) error {
 		var files [][]event.Attachment
 		for _, in := range resend(inputs) {
 			files = append(files, in.Attachments)
 		}
-		return e.checkVision(ctx, chat.Model, files...)
+		return e.checkVision(ctx, model, files...)
 	})
 	if err != nil {
 		return Ref{}, err
@@ -374,7 +423,7 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 
 	runID := store.NewID()
 	payloads := []event.Payload{
-		event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: chat.Model, Origin: "user", RequestID: s.RequestID},
+		event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
 	}
 	for i, in := range inputs {
 		req := s.RequestID
@@ -384,8 +433,8 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 		payloads = append(payloads, event.InputReceived{ChatID: chat.ID, Text: in.Text, Quotes: in.Quotes,
 			Attachments: in.Attachments, RequestID: req})
 	}
-	// If this append fails, the retraction stays: the turn is gone and the user can send again.
-	events, err := e.c.Log.Append(ctx, "run:"+runID, payloads...)
+	events, err := e.appendBatches(ctx, store.Batch{Stream: "chat:" + chat.ID, Payloads: append(head, retracted...)},
+		store.Batch{Stream: "run:" + runID, Payloads: payloads})
 	if err != nil {
 		return Ref{}, err
 	}
@@ -395,35 +444,33 @@ func (e *Engine) replaceLocked(ctx context.Context, s Spec) (Ref, error) {
 	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[len(events)-1].Seq}, nil
 }
 
-// replaceFromLocked retracts runID and every later run, then sends s.Text alone as a new run. The caller holds mu.
-func (e *Engine) replaceFromLocked(ctx context.Context, s Spec) (Ref, error) {
-	chat, _, err := e.c.Views.Chat(ctx, s.ChatID)
-	if err != nil {
-		return Ref{}, err
-	}
+// replaceFromLocked retracts s.ReplaceFrom and every later run, then sends s.Text alone as a new run on model. head (a
+// model change) is appended before the retraction. The caller holds mu.
+func (e *Engine) replaceFromLocked(ctx context.Context, chat store.ChatRow, s Spec, model string,
+	head []event.Payload) (Ref, error) {
 	sent, err := e.checkFiles(ctx, chat.ID, s.Attachments)
 	if err != nil {
 		return Ref{}, err
 	}
-	if err := e.checkVision(ctx, chat.Model, sent); err != nil {
+	if err := e.checkVision(ctx, model, sent); err != nil {
 		return Ref{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, s.ReplaceFrom, nil)
+	r, retracted, err := e.retractFrom(ctx, chat, s.ReplaceFrom, nil)
 	if err != nil {
 		return Ref{}, err
 	}
 	runID := store.NewID()
-	// If this append fails, the retraction stays, as in replaceLocked.
-	events, err := e.c.Log.Append(ctx, "run:"+runID,
-		event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: chat.Model, Origin: "user", RequestID: s.RequestID},
-		event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID})
+	events, err := e.appendBatches(ctx, store.Batch{Stream: "chat:" + chat.ID, Payloads: append(head, retracted...)},
+		store.Batch{Stream: "run:" + runID, Payloads: []event.Payload{
+			event.RunQueued{ChatID: chat.ID, Profile: s.Profile, Model: model, Origin: "user", RequestID: s.RequestID},
+			event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent, RequestID: s.RequestID}}})
 	if err != nil {
 		return Ref{}, err
 	}
 	e.claimFiles(ctx, runID, chat.ID, s.Attachments)
 	e.log.Info("run queued to replace from a run", "run", runID, "chat", chat.ID, "from", s.ReplaceFrom, "retracted", r.Runs)
 	e.startLocked(runID)
-	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[1].Seq}, nil
+	return Ref{RunID: runID, ChatID: chat.ID, Seq: events[len(events)-1].Seq}, nil
 }
 
 // Rewound is a rewind's result: the last turn.retracted's seq and the rewound run's first input.
@@ -441,16 +488,20 @@ func (e *Engine) Rewind(ctx context.Context, chatID, runID string) (Rewound, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	chat, _, err := e.c.Views.Chat(ctx, chatID)
+	chat, err := e.chatLocked(ctx, chatID)
 	if err != nil {
 		return Rewound{}, err
 	}
-	r, err := e.retractFrom(ctx, chat, runID, nil)
+	r, retracted, err := e.retractFrom(ctx, chat, runID, nil)
+	if err != nil {
+		return Rewound{}, err
+	}
+	events, err := e.c.Log.Append(ctx, "chat:"+chat.ID, retracted...)
 	if err != nil {
 		return Rewound{}, err
 	}
 	e.log.Info("chat rewound", "chat", chat.ID, "run", runID, "retracted", r.Runs)
-	return Rewound{Seq: r.Seq, Text: r.Inputs[0].Text, Quotes: r.Inputs[0].Quotes,
+	return Rewound{Seq: events[len(events)-1].Seq, Text: r.Inputs[0].Text, Quotes: r.Inputs[0].Quotes,
 		Attachments: r.Inputs[0].Attachments}, nil
 }
 
@@ -460,26 +511,25 @@ type userInput struct {
 	Attachments []event.Attachment
 }
 
-// retraction is what retractFrom appended: Seq is the last turn.retracted's seq, Inputs the first retracted
-// run's user rows' text and quotes, by seq.
+// retraction is what retractFrom found: Runs is how many runs it retracts, Inputs the first retracted run's user
+// rows' text and quotes, by seq.
 type retraction struct {
-	Seq    int64
 	Runs   int
 	Inputs []userInput
 }
 
 // retractFrom retracts runID and every later run of chat that still has a message; runID "" means only the last
 // run with an input left (a compact-only run has none, so Replace skips it). check, when not nil, is called with the
-// target's inputs after they are read and before anything is appended; its error is returned as is. The caller
-// holds mu.
+// target's inputs after they are read; its error is returned as is. It returns the turn.retracted payloads for the
+// caller to append on the chat's stream; it appends nothing. The caller holds mu.
 func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID string,
-	check func([]userInput) error) (retraction, error) {
+	check func([]userInput) error) (retraction, []event.Payload, error) {
 	if chat.ActiveRun != "" {
-		return retraction{}, ErrChatBusy
+		return retraction{}, nil, ErrChatBusy
 	}
 	msgs, runs, _, err := e.c.Views.Transcript(ctx, chat.ID)
 	if err != nil {
-		return retraction{}, err
+		return retraction{}, nil, err
 	}
 	// A run has a message when one of its rows is not retracted, and an input when one of those is a user row.
 	has, hasInput := map[string]bool{}, map[string]bool{}
@@ -508,9 +558,9 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 	}
 	if from < 0 {
 		if runID == "" {
-			return retraction{}, ErrBadInput
+			return retraction{}, nil, ErrBadInput
 		}
-		return retraction{}, ErrRunNotFound
+		return retraction{}, nil, ErrRunNotFound
 	}
 	// The target's inputs are its user rows, by seq.
 	var inputs []userInput
@@ -520,17 +570,17 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 		}
 		var parts []event.MessagePart
 		if err := json.Unmarshal(m.Parts, &parts); err != nil {
-			return retraction{}, fmt.Errorf("message %d: %w", m.Seq, err)
+			return retraction{}, nil, fmt.Errorf("message %d: %w", m.Seq, err)
 		}
 		inputs = append(inputs, userInput{Text: textOf(parts), Quotes: event.QuotesOf(parts),
 			Attachments: event.AttachmentsOf(parts)})
 	}
 	if len(inputs) == 0 {
-		return retraction{}, ErrBadInput
+		return retraction{}, nil, ErrBadInput
 	}
 	if check != nil {
 		if err := check(inputs); err != nil {
-			return retraction{}, err
+			return retraction{}, nil, err
 		}
 	}
 	var payloads []event.Payload
@@ -539,11 +589,7 @@ func (e *Engine) retractFrom(ctx context.Context, chat store.ChatRow, runID stri
 			payloads = append(payloads, event.TurnRetracted{RunID: r.ID})
 		}
 	}
-	events, err := e.c.Log.Append(ctx, "chat:"+chat.ID, payloads...)
-	if err != nil {
-		return retraction{}, err
-	}
-	return retraction{Seq: events[len(events)-1].Seq, Runs: len(payloads), Inputs: inputs}, nil
+	return retraction{Runs: len(payloads), Inputs: inputs}, payloads, nil
 }
 
 // validIDs is true for at most maxAttachments ids, none empty, none twice.
@@ -597,18 +643,22 @@ func (e *Engine) claimFiles(ctx context.Context, runID, chatID string, ids []str
 	}
 }
 
-// sendLocked adds an input to the chat's active run; a cut-off run is resumed by it. The caller holds mu.
-func (e *Engine) sendLocked(ctx context.Context, chat store.ChatRow, s Spec, sent []event.Attachment) (Ref, error) {
+// sendLocked adds an input to the chat's active run; a cut-off run is resumed by it. head (a model change) is appended
+// on the chat's stream in the same transaction; the run keeps its own model. The caller holds mu.
+func (e *Engine) sendLocked(ctx context.Context, chat store.ChatRow, s Spec, sent []event.Attachment,
+	head []event.Payload) (Ref, error) {
 	payloads := []event.Payload{event.InputReceived{ChatID: chat.ID, Text: s.Text, Quotes: s.Quotes, Attachments: sent,
 		RequestID: s.RequestID}}
 	resume := chat.ActiveState == string(Interrupted)
 	if resume {
 		payloads = append(payloads, event.RunResumed{ChatID: chat.ID})
 	}
-	events, err := e.c.Log.Append(ctx, "run:"+chat.ActiveRun, payloads...)
+	events, err := e.appendBatches(ctx, store.Batch{Stream: "chat:" + chat.ID, Payloads: head},
+		store.Batch{Stream: "run:" + chat.ActiveRun, Payloads: payloads})
 	if err != nil {
 		return Ref{}, err
 	}
+	events = events[len(head):]
 	e.claimFiles(ctx, chat.ActiveRun, chat.ID, s.Attachments)
 	if resume {
 		e.log.Info("run resumed by a new input", "run", chat.ActiveRun, "chat", chat.ID)
@@ -650,12 +700,64 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	}
 }
 
+// DeleteChat stops the chat's active run, waits for its worker, then deletes the chat with its runs. While it does,
+// the chat reads as not found. A cancelled ctx while it waits leaves the run stopped and the chat in place.
+func (e *Engine) DeleteChat(ctx context.Context, chatID string) error {
+	e.mu.Lock()
+	chat, err := e.chatLocked(ctx, chatID)
+	if err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	e.deleting[chatID] = true
+	var done chan struct{}
+	if w := e.workers[chat.ActiveRun]; chat.ActiveRun != "" && w != nil {
+		w.stopped = true
+		w.cancel()
+		done = w.done
+	}
+	e.mu.Unlock()
+	unmark := func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.deleting, chatID)
+	}
+
+	// mu is not held while waiting: the worker's finish takes it.
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		if err := ctx.Err(); err != nil {
+			unmark()
+			return err
+		}
+	}
+	// An interrupted run has no worker; it goes with the chat, with no run.finished first.
+	err = e.c.Writer.DeleteChat(ctx, chatID)
+	unmark()
+	if err == nil {
+		e.log.Info("chat deleted", "chat", chatID)
+	}
+	return err
+}
+
+// chatLocked is the chat's row, or store.ErrNotFound while DeleteChat is deleting it. The caller holds mu.
+func (e *Engine) chatLocked(ctx context.Context, id string) (store.ChatRow, error) {
+	if e.deleting[id] {
+		return store.ChatRow{}, store.ErrNotFound
+	}
+	chat, _, err := e.c.Views.Chat(ctx, id)
+	return chat, err
+}
+
 // Resume restarts an interrupted run, which asks again for its unanswered input.
 func (e *Engine) Resume(ctx context.Context, runID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	row, _, err := e.c.Views.Run(ctx, runID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && e.deleting[row.ChatID]) {
 		return ErrRunNotFound
 	}
 	if err != nil {

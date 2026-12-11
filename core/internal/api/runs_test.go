@@ -67,7 +67,7 @@ func newRunsFixtureWith(t *testing.T, list []provider.Model, model provider.Chat
 	config.Register[chats.Settings, struct{}](cfg, chats.ID, chats.DefaultSettings(), nil)
 	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
 	eng := run.New(run.Config{
-		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
+		Log: st.Log(), Views: st, Writer: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
 		},

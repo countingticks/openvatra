@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -94,9 +95,38 @@ func (c *counter) calls() int {
 	return len(c.texts)
 }
 
+// blockingWriter is the store as the engine's Writer; after block, DeleteChat waits until released.
+type blockingWriter struct {
+	*store.Store
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingWriter) DeleteChat(ctx context.Context, chatID string) error {
+	b.mu.Lock()
+	entered, release := b.entered, b.release
+	b.mu.Unlock()
+	if release != nil {
+		entered <- struct{}{}
+		<-release
+	}
+	return b.Store.DeleteChat(ctx, chatID)
+}
+
+// block makes the next DeleteChat calls signal entered, then wait for release before they delete.
+func (b *blockingWriter) block() (entered <-chan struct{}, release func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.entered, b.release = make(chan struct{}, 8), make(chan struct{})
+	ch := b.release
+	return b.entered, func() { close(ch) }
+}
+
 type fixture struct {
 	t            *testing.T
 	store        *store.Store
+	writer       *blockingWriter // the engine's Writer, over store
 	bus          *event.Bus
 	model        *gated
 	sched        *sched.FIFO
@@ -115,6 +145,7 @@ type fixture struct {
 	instructions string            // the user's global instructions; read at each run's first answer
 	files        *fakeFiles        // the engine's Files; nil until a test sets one before newEngine
 	vision       bool              // whether the model reports it sees images, read at each call
+	blind        map[string]bool   // models that never see images, whatever vision says
 	search       *fakeSearch       // the engine's Searcher; nil until a test sets one before newEngine
 	logger       *slog.Logger      // the engine's logger; nil = discard
 }
@@ -238,8 +269,8 @@ func newFixture(t *testing.T, turns ...providertest.Turn) *fixture {
 		t.Fatal(err)
 	}
 	_, events, cancel := bus.Subscribe(event.Filter{})
-	f := &fixture{t: t, store: st, bus: bus, events: events, modelErrs: map[string]error{}, size: contextSize,
-		counter: &counter{}, profiles: noTitles()}
+	f := &fixture{t: t, store: st, writer: &blockingWriter{Store: st}, bus: bus, events: events,
+		modelErrs: map[string]error{}, size: contextSize, counter: &counter{}, profiles: noTitles()}
 	f.eng = f.newEngine(turns...)
 	t.Cleanup(func() {
 		f.eng.Close()
@@ -254,14 +285,16 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 	f.model = &gated{Scripted: providertest.NewScripted(turns...), hold: map[int]chan struct{}{}, entered: make(chan int, 64)}
 	f.sched = sched.NewFIFO(nil)
 	f.eng = New(Config{
-		Log:   f.store.Log(),
-		Views: f.store,
-		Chat:  f.model,
+		Log:    f.store.Log(),
+		Views:  f.store,
+		Writer: f.writer,
+		Chat:   f.model,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			if err := f.modelErrs[id]; err != nil {
 				return provider.Model{}, err
 			}
-			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking, Vision: f.vision}, nil
+			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking,
+				Vision: f.vision && !f.blind[id]}, nil
 		},
 		Sched:        f.sched,
 		Profiles:     f.profiles,
@@ -279,6 +312,49 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 		},
 	})
 	return f.eng
+}
+
+// projectorFunc is a func as an event.Projector.
+type projectorFunc func(tx *sql.Tx, e event.Event) error
+
+func (p projectorFunc) Apply(tx *sql.Tx, e event.Event) error { return p(tx, e) }
+
+var errProjector = errors.New("projector failed")
+
+// failOn makes every append that holds an event of type typ fail, rolling back its transaction, until disarm.
+func (f *fixture) failOn(typ string) (disarm func()) {
+	var mu sync.Mutex
+	armed := true
+	f.store.AddProjector(projectorFunc(func(_ *sql.Tx, e event.Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if armed && e.Type == typ {
+			return errProjector
+		}
+		return nil
+	}))
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		armed = false
+	}
+}
+
+// blockOn makes every append that holds an event of type typ wait inside its transaction until release; entered
+// receives once per such event as it arrives.
+func (f *fixture) blockOn(typ string) (entered <-chan struct{}, release func()) {
+	in, gate := make(chan struct{}, 8), make(chan struct{})
+	f.store.AddProjector(projectorFunc(func(_ *sql.Tx, e event.Event) error {
+		if e.Type == typ {
+			select {
+			case in <- struct{}{}:
+			default:
+			}
+			<-gate
+		}
+		return nil
+	}))
+	return in, func() { close(gate) }
 }
 
 // filesOrNil is the fixture's fake files as a Files, or a nil interface when there is none.
@@ -1701,6 +1777,34 @@ func TestCompactNow(t *testing.T) {
 		if n := len(f.compactions()); n != 1 {
 			t.Fatalf("%d compaction requests", n)
 		}
+		stopped, queued := f.storedOf("run.finished"), f.storedOf("run.queued")
+		var cutFin event.Event
+		for _, e := range stopped {
+			if e.Stream == "run:"+cut.RunID {
+				cutFin = e
+			}
+		}
+		if q := queued[len(queued)-1]; q.Stream != "run:"+ref.RunID || q.Seq != cutFin.Seq+1 || ref.Seq != q.Seq {
+			t.Fatalf("run.finished seq %d, run.queued %+v, Ref.Seq %d", cutFin.Seq, q, ref.Seq)
+		}
+	})
+
+	t.Run("Compact after a cut-off answer whose run.queued fails keeps that run interrupted", func(t *testing.T) {
+		f, chatID := fourTurns(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
+		cut := f.start(Spec{ChatID: chatID, Text: "q5", RequestID: "req-5"})
+		f.waitFor("message.delta", cut.RunID)
+		f.eng.Close()
+		f.newEngine(answer("SUMMARY"))
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		f.failOn("run.queued")
+		if _, err := f.eng.Compact(bg, chatID, ""); !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if s := f.runState(cut.RunID); s != "interrupted" {
+			t.Fatalf("cut-off run %s", s)
+		}
 	})
 
 	t.Run("Compact on a cut-off run of a three-turn chat is ErrNothingToCompact and the run stays interrupted", func(t *testing.T) {
@@ -2552,6 +2656,47 @@ func TestReplace(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("a replace whose run.queued fails keeps the last turn", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		f.failOn("run.queued")
+		if _, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, RequestID: "re", Replace: true}); !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if got := f.retracted(first.ChatID); len(got) != 0 {
+			t.Fatalf("retracted %v", got)
+		}
+	})
+
+	t.Run("a replace from whose run.queued fails keeps the turns", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		f.failOn("run.queued")
+		_, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, Text: "edited", RequestID: "ed", ReplaceFrom: first.RunID})
+		if !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if got := f.retracted(first.ChatID); len(got) != 0 {
+			t.Fatalf("retracted %v", got)
+		}
+	})
+
+	t.Run("turn.retracted and the new run.queued have consecutive seqs", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a1 again"))
+		first, _ := f.say("", "q1")
+		ref, _ := f.replace(first.ChatID, "")
+		retracted := f.storedOf("turn.retracted")
+		var queued event.Event
+		for _, e := range f.storedOf("run.queued") {
+			if e.Stream == "run:"+ref.RunID {
+				queued = e
+			}
+		}
+		if len(retracted) != 1 || queued.Seq != retracted[0].Seq+1 {
+			t.Fatalf("turn.retracted %+v, run.queued seq %d", retracted, queued.Seq)
+		}
+	})
 }
 
 func TestRewind(t *testing.T) {
@@ -2719,8 +2864,283 @@ func TestNewChatAppendsNonDefaultOptionsWithItsFirstEvents(t *testing.T) {
 					t.Errorf("seqs = %v, want consecutive", seqs[:len(tc.want)])
 				}
 			}
+			queued, input := f.storedOf("run.queued")[0], f.storedOf("input.received")[0]
+			last := seqs[len(tc.want)-1]
+			if queued.Seq != last+1 || input.Seq != last+2 {
+				t.Errorf("run.queued %d, input.received %d, want %d and %d", queued.Seq, input.Seq, last+1, last+2)
+			}
+			if ref.Seq != input.Seq {
+				t.Errorf("Ref.Seq %d, want the input.received seq %d", ref.Seq, input.Seq)
+			}
 		})
 	}
+}
+
+func TestNewChatIsOneTransaction(t *testing.T) {
+	t.Run("a new chat whose run.queued fails stores no chat event", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		disarm := f.failOn("run.queued")
+		if _, err := f.eng.Start(bg, Spec{Model: "m1", Text: "hi", RequestID: "r1"}); !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if n := len(f.storedOf("chat.created")); n != 0 {
+			t.Fatalf("%d chat.created stored", n)
+		}
+		disarm()
+		ref := f.send("hi", "r2")
+		if fin := f.finished(ref.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+	})
+}
+
+func TestDeleteChat(t *testing.T) {
+	// deleting starts DeleteChat with the writer blocked and returns once it is inside the store's delete, with the
+	// chat marked; wait gives DeleteChat's result after release.
+	deleting := func(f *fixture, chatID string) (release func(), wait func() error) {
+		f.t.Helper()
+		entered, release := f.writer.block()
+		result := make(chan error, 1)
+		go func() { result <- f.eng.DeleteChat(bg, chatID) }()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			f.t.Fatal("DeleteChat did not reach the store")
+		}
+		return release, func() error {
+			select {
+			case err := <-result:
+				return err
+			case <-time.After(5 * time.Second):
+				f.t.Fatal("DeleteChat did not return")
+				return nil
+			}
+		}
+	}
+
+	t.Run("deleting a chat with an answer streaming finishes it stopped, then removes the chat", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		f.model.holdCall(1)
+		ref := f.send("hi", "r1")
+		f.entered()
+		if err := f.eng.DeleteChat(bg, ref.ChatID); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor("chat.deleted", "")
+		fins := f.seenOf("run.finished", ref.RunID)
+		if len(fins) != 1 || decodeAs[event.RunFinished](t, fins[0]).State != string(Stopped) {
+			t.Fatalf("run.finished before chat.deleted: %+v", fins)
+		}
+		if _, _, err := f.store.Chat(bg, ref.ChatID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("Chat after delete = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("a send while the chat is being deleted is not found and appends nothing", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		release, wait := deleting(f, first.ChatID)
+		before := len(f.storedOf("run.queued"))
+		if _, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, Text: "q2", RequestID: "r2"}); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Start = %v, want ErrNotFound", err)
+		}
+		if after := len(f.storedOf("run.queued")); after != before {
+			t.Errorf("run.queued grew from %d to %d", before, after)
+		}
+		release()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("Compact and Rewind during the delete are not found; a second DeleteChat is not found", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		release, wait := deleting(f, first.ChatID)
+		if _, err := f.eng.Compact(bg, first.ChatID, ""); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Compact = %v, want ErrNotFound", err)
+		}
+		if _, err := f.eng.Rewind(bg, first.ChatID, first.RunID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Rewind = %v, want ErrNotFound", err)
+		}
+		if err := f.eng.DeleteChat(bg, first.ChatID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("second DeleteChat = %v, want ErrNotFound", err)
+		}
+		release()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("an interrupted run is deleted with its chat, and Resume during the delete is not found", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
+		ref := f.send("hi", "r1")
+		f.waitFor("message.delta", ref.RunID)
+		f.eng.Close()
+		f.newEngine()
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		release, wait := deleting(f, ref.ChatID)
+		if err := f.eng.Resume(bg, ref.RunID); !errors.Is(err, ErrRunNotFound) {
+			t.Errorf("Resume = %v, want ErrRunNotFound", err)
+		}
+		release()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor("chat.deleted", "")
+		if fins := f.seenOf("run.finished", ref.RunID); len(fins) != 0 {
+			t.Fatalf("run.finished stored before chat.deleted: %+v", fins)
+		}
+	})
+
+	t.Run("a cancelled wait keeps the chat", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		f.model.holdCall(1)
+		ref := f.send("hi", "r1")
+		f.entered()
+		finishing, release := f.blockOn("run.finished")
+		ctx, cancel := context.WithCancel(bg)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- f.eng.DeleteChat(ctx, ref.ChatID) }()
+		select {
+		case <-finishing: // the worker is finishing and holds mu
+		case <-time.After(5 * time.Second):
+			t.Fatal("the run did not start finishing")
+		}
+		cancel()
+		release()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("DeleteChat = %v, want context.Canceled", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("DeleteChat did not return")
+		}
+		if _, _, err := f.store.Chat(bg, ref.ChatID); err != nil {
+			t.Fatalf("Chat after a cancelled delete = %v", err)
+		}
+		next := f.start(Spec{ChatID: ref.ChatID, Text: "again", RequestID: "r2"})
+		if fin := f.finished(next.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+	})
+
+	t.Run("a chat that does not exist is not found", func(t *testing.T) {
+		f := newFixture(t)
+		if err := f.eng.DeleteChat(bg, "missing"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("DeleteChat = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+// chatModels is the model of each chat.model event of the chat, in log order.
+func (f *fixture) chatModels(chatID string) []string {
+	f.t.Helper()
+	var out []string
+	for _, e := range f.storedOf("chat.model") {
+		if e.Stream == "chat:"+chatID {
+			out = append(out, decodeAs[event.ChatModel](f.t, e).Model)
+		}
+	}
+	return out
+}
+
+func TestModelChangeOnSend(t *testing.T) {
+	runRow := func(f *fixture, runID string) store.RunRow {
+		f.t.Helper()
+		row, _, err := f.store.Run(bg, runID)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		return row
+	}
+
+	t.Run("an existing chat's Model appends chat.model first and the run uses it", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		first, _ := f.say("", "q1")
+		ref := f.start(Spec{ChatID: first.ChatID, Model: "m2", Text: "q2", RequestID: "r2"})
+		var types []string
+		for _, e := range f.stored() {
+			if e.Stream == "chat:"+first.ChatID {
+				types = append(types, e.Type)
+			}
+		}
+		if types[len(types)-1] != "chat.model" || !slices.Equal(f.chatModels(first.ChatID), []string{"m1", "m2"}) {
+			t.Fatalf("chat events %v, models %v", types, f.chatModels(first.ChatID))
+		}
+		if m := runRow(f, ref.RunID).Model; m != "m2" {
+			t.Fatalf("run model %q, want m2", m)
+		}
+	})
+
+	t.Run("a Model sent to an active run appends chat.model with the input and the run keeps its model", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		joined := f.start(Spec{ChatID: ref.ChatID, Model: "m2", Text: "two", RequestID: "r2"})
+		release()
+		if joined.RunID != ref.RunID {
+			t.Fatalf("joined %+v, want run %s", joined, ref.RunID)
+		}
+		models := f.storedOf("chat.model")
+		inputs := f.storedOf("input.received")
+		last, input := models[len(models)-1], inputs[len(inputs)-1]
+		if decodeAs[event.ChatModel](t, last).Model != "m2" || input.Seq != last.Seq+1 || joined.Seq != input.Seq {
+			t.Fatalf("chat.model %+v, input.received seq %d, Ref.Seq %d", last, input.Seq, joined.Seq)
+		}
+		f.finished(ref.RunID)
+		if m := runRow(f, ref.RunID).Model; m != "m1" {
+			t.Fatalf("run model %q, want m1", m)
+		}
+	})
+
+	t.Run("a Fallback is ignored while the chat has an active run", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		joined := f.start(Spec{ChatID: ref.ChatID, Fallback: "m2", Text: "two", RequestID: "r2"})
+		release()
+		if joined.RunID != ref.RunID {
+			t.Fatalf("joined %+v, want run %s", joined, ref.RunID)
+		}
+		f.finished(ref.RunID)
+		if got := f.chatModels(ref.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Fatalf("chat.model events %v, want only m1", got)
+		}
+	})
+
+	t.Run("Model equal to the chat's appends nothing", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		first, _ := f.say("", "q1")
+		ref := f.start(Spec{ChatID: first.ChatID, Model: "m1", Text: "q2", RequestID: "r2"})
+		f.finished(ref.RunID)
+		if got := f.chatModels(first.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Fatalf("chat.model events %v, want only m1", got)
+		}
+	})
+
+	t.Run("a model change with a failing run.queued stores neither", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		before := len(f.storedOf("run.queued"))
+		f.failOn("run.queued")
+		_, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, Model: "m2", Text: "q2", RequestID: "r2"})
+		if !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if got := f.chatModels(first.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Fatalf("chat.model events %v, want only m1", got)
+		}
+		if after := len(f.storedOf("run.queued")); after != before {
+			t.Fatalf("run.queued grew from %d to %d", before, after)
+		}
+	})
 }
 
 func ptr(v float64) *float64 { return &v }
@@ -3096,6 +3516,35 @@ func TestImagesNeedAVisionModel(t *testing.T) {
 		f.finished(first.RunID)
 		next := f.start(Spec{ChatID: first.ChatID, Text: "file", RequestID: "r2", Attachments: []string{"a"}})
 		f.finished(next.RunID)
+	})
+	t.Run("an image sent with a switch to a blind model is refused and stores no chat.model", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("ok"))
+		f.blind = map[string]bool{"m2": true}
+		first := f.send("hi", "r1")
+		f.finished(first.RunID)
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: first.ChatID, Model: "m2", Text: "look", RequestID: "r2"}))
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		if got := f.chatModels(first.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Errorf("chat.model events %v, want only m1", got)
+		}
+	})
+	t.Run("an image sent to an active run is checked against that run's model, not the new one", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("ok"))
+		f.blind = map[string]bool{"m1": true}
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: ref.ChatID, Model: "m2", Text: "look", RequestID: "r2"}))
+		release()
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		f.finished(ref.RunID)
+		if got := f.chatModels(ref.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Errorf("chat.model events %v, want only m1", got)
+		}
 	})
 	t.Run("a model that can't be looked up is not refused here", func(t *testing.T) {
 		f := newVisionFixture(t, false)

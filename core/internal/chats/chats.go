@@ -108,14 +108,8 @@ type Service struct {
 	log *slog.Logger
 }
 
-// The engine checks these too; they are checked here first so a bad send never appends a chat.model.
 const (
-	maxInputRunes  = 200_000
-	maxQuoteRunes  = 4_000
-	maxReplyRunes  = 4_000
-	maxTitleRunes  = 200
-	maxAttachments = 10
-
+	maxTitleRunes       = 200
 	maxInstructionRunes = 4_000
 )
 
@@ -129,46 +123,29 @@ func New(c Config) *Service {
 
 // Send starts a run for the input, or adds it to the chat's active run.
 func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
-	quotesBad, replied := false, false
-	for _, q := range in.Quotes {
-		n := utf8.RuneCountInString(strings.TrimSpace(q.Text))
-		quotesBad = quotesBad || n < 1 || n > maxQuoteRunes ||
-			utf8.RuneCountInString(strings.TrimSpace(q.Reply)) > maxReplyRunes
-		replied = replied || strings.TrimSpace(q.Reply) != ""
-	}
-	// The text may be blank only when a quote has a reply or there are attachments.
-	blank := strings.TrimSpace(in.Text) == ""
-	files := len(in.Attachments) > 0
-	bad := (blank && !replied && !files) || utf8.RuneCountInString(in.Text) > maxInputRunes || quotesBad ||
-		!attachmentIDsOK(in.Attachments)
-	if in.Replace {
-		bad = (in.Text != "" && (blank || utf8.RuneCountInString(in.Text) > maxInputRunes)) || in.ChatID == "" ||
-			(in.Text == "" && (len(in.Quotes) > 0 || files)) || quotesBad || !attachmentIDsOK(in.Attachments)
-	}
-	if in.ReplaceFrom != "" {
-		bad = bad || in.ChatID == "" || in.Replace
-	}
-	if in.RequestID == "" || bad {
-		return run.Ref{}, run.ErrBadInput
-	}
 	spec := run.Spec{ChatID: in.ChatID, Text: in.Text, Quotes: in.Quotes, Attachments: in.Attachments,
 		RequestID: in.RequestID, Replace: in.Replace, ReplaceFrom: in.ReplaceFrom}
+	// A new chat's model is picked below; a placeholder lets the engine check the rest of the send first.
+	check := spec
+	if check.ChatID == "" {
+		check.Model = "-"
+	}
+	if _, err := s.c.Engine.CheckSpec(check); err != nil {
+		return run.Ref{}, err
+	}
 	if in.ChatID != "" {
+		// The engine appends the model change with the send, under its lock and only once the send is accepted.
 		chat, _, err := s.c.Store.Chat(ctx, in.ChatID)
 		if err != nil {
 			return run.Ref{}, err
 		}
-		if in.Model != "" && in.Model != chat.Model {
+		if in.Model != "" {
 			if err := s.checkModel(ctx, in.Model); err != nil {
 				return run.Ref{}, err
 			}
-			if _, err := s.c.Store.Log().Append(ctx, "chat:"+chat.ID, event.ChatModel{Model: in.Model}); err != nil {
-				return run.Ref{}, err
-			}
-		} else if in.Model == "" && chat.ActiveRun == "" {
-			if err := s.moveOffRemovedModel(ctx, chat); err != nil {
-				return run.Ref{}, err
-			}
+			spec.Model = in.Model
+		} else if chat.ActiveRun == "" {
+			spec.Fallback = s.fallbackModel(ctx, chat)
 		}
 		return s.c.Engine.Start(ctx, spec)
 	}
@@ -203,21 +180,6 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 	return ref, err
 }
 
-// attachmentIDsOK is true for at most maxAttachments ids, none empty, none twice.
-func attachmentIDsOK(ids []string) bool {
-	if len(ids) > maxAttachments {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
-}
-
 // newChatModel is the model a new chat starts on: the one named, else lastModel, else the first chat model installed.
 func (s *Service) newChatModel(ctx context.Context, named string) (string, error) {
 	list, err := s.c.Models(ctx)
@@ -250,23 +212,19 @@ func (s *Service) defaultModel(list []provider.Model) string {
 	return ""
 }
 
-// moveOffRemovedModel appends chat.model with the default model when the chat's own is no longer installed, so the
-// run that follows uses it. It does not remember the fallback as lastModel: the user did not pick it.
-func (s *Service) moveOffRemovedModel(ctx context.Context, chat store.ChatRow) error {
+// fallbackModel is the default model when the chat's own is no longer an installed chat model, so the send moves the
+// chat onto it; "" when the chat's model is installed, the list fails or no chat model is installed. It appends
+// nothing and does not remember the fallback as lastModel: the user did not pick it.
+func (s *Service) fallbackModel(ctx context.Context, chat store.ChatRow) string {
 	list, err := s.c.Models(ctx)
 	if err != nil {
 		s.log.Warn("could not list models for the chat's fallback", "chat", chat.ID, "err", err)
-		return nil
+		return ""
 	}
 	if hasChatModel(list, chat.Model) {
-		return nil
+		return ""
 	}
-	fallback := s.defaultModel(list)
-	if fallback == "" {
-		return nil
-	}
-	_, err = s.c.Store.Log().Append(ctx, "chat:"+chat.ID, event.ChatModel{Model: fallback})
-	return err
+	return s.defaultModel(list)
 }
 
 // checkModel is provider.ErrUnknownModel unless id is an installed chat model.
@@ -759,16 +717,7 @@ func isDigits(s string) bool {
 
 // Delete stops the chat's active run, waiting for it to end, then deletes the chat with its runs.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	chat, _, err := s.c.Store.Chat(ctx, id)
-	if err != nil {
-		return err
-	}
-	if chat.ActiveRun != "" {
-		if err := s.c.Engine.Stop(ctx, chat.ActiveRun); err != nil {
-			return err
-		}
-	}
-	if err := s.c.Store.DeleteChat(ctx, id); err != nil {
+	if err := s.c.Engine.DeleteChat(ctx, id); err != nil {
 		return err
 	}
 	if s.c.Files != nil {

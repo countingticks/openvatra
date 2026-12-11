@@ -77,7 +77,7 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 	}
 	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
 	eng := run.New(run.Config{
-		Log: st.Log(), Views: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
+		Log: st.Log(), Views: st, Writer: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
 		},
@@ -377,6 +377,52 @@ func TestABadQuoteIsCheckedBeforeAnythingIsWritten(t *testing.T) {
 	if after := f.chatModelEvents(first.ChatID); len(after) != len(before) {
 		t.Errorf("chat.model events grew from %d to %d", len(before), len(after))
 	}
+}
+
+func TestTheModelChangeGoesWithTheSend(t *testing.T) {
+	t.Run("a repeated request id with a new model appends no chat.model", func(t *testing.T) {
+		f := newFixture(t, installed, answer, answer)
+		first := f.firstOnM1()
+		second := f.send(SendInput{RequestID: "r2", ChatID: first.ChatID, Model: "m2", Text: "again"})
+		f.waitFor("run.finished", "run:"+second.RunID)
+		again := f.send(SendInput{RequestID: "r2", ChatID: first.ChatID, Model: "m1", Text: "again"})
+		if again.RunID != second.RunID {
+			t.Fatalf("again %+v, first %+v", again, second)
+		}
+		if got, want := f.chatModelEvents(first.ChatID), []string{`{"model":"m2"}`}; !slices.Equal(got, want) {
+			t.Fatalf("chat.model events %v, want %v", got, want)
+		}
+	})
+
+	t.Run("a bad send with no chat model installed is ErrBadInput", func(t *testing.T) {
+		f := newFixture(t, installed)
+		f.setModels(nil)
+		if _, err := f.svc.Send(bg, SendInput{RequestID: "r1", Text: "  "}); !errors.Is(err, run.ErrBadInput) {
+			t.Fatalf("Send = %v, want ErrBadInput", err)
+		}
+	})
+
+	t.Run("a model change and its run have consecutive seqs", func(t *testing.T) {
+		f := newFixture(t, installed, answer, answer)
+		first := f.firstOnM1()
+		second := f.send(SendInput{RequestID: "r2", ChatID: first.ChatID, Model: "m2", Text: "again"})
+		events, err := f.store.Log().Read(bg, 0, event.Filter{}, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var modelSeq, queuedSeq int64
+		for _, e := range events {
+			switch {
+			case e.Type == "chat.model" && e.Stream == "chat:"+first.ChatID:
+				modelSeq = e.Seq
+			case e.Type == "run.queued" && e.Stream == "run:"+second.RunID:
+				queuedSeq = e.Seq
+			}
+		}
+		if queuedSeq != modelSeq+1 {
+			t.Fatalf("chat.model at %d, run.queued at %d: want consecutive", modelSeq, queuedSeq)
+		}
+	})
 }
 
 func TestSevenQuotesAreAccepted(t *testing.T) {
@@ -1451,6 +1497,27 @@ func TestDeleteStillDeletesTheChatWhenItsFilesFail(t *testing.T) {
 	}
 	if _, _, err := f.svc.Get(bg, src); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
+	}
+}
+
+// countingDelete counts DeleteChat calls and deletes nothing.
+type countingDelete struct {
+	ChatFiles
+	n *int
+}
+
+func (c countingDelete) DeleteChat(context.Context, string) error { *c.n++; return nil }
+
+func TestDeletingAnUnknownChatIsErrNotFoundAndDeletesNoFiles(t *testing.T) {
+	f := newFixture(t, installed)
+	var deletes int
+	f.svc = New(Config{Store: f.store, Engine: f.eng, Config: f.cfg, Files: countingDelete{f.files, &deletes},
+		Models: func(context.Context) ([]provider.Model, error) { return installed, nil }})
+	if err := f.svc.Delete(bg, "missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Delete = %v, want ErrNotFound", err)
+	}
+	if deletes != 0 {
+		t.Errorf("Files.DeleteChat called %d times, want none", deletes)
 	}
 }
 
