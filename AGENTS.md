@@ -26,9 +26,9 @@ owned by its package (`core/internal/engine/llamaserver`, `core/internal/provide
 
 ## Stack
 
-Electron · React 19 · TypeScript (strict) · Redux Toolkit + RTK Query · Tailwind CSS + shadcn/ui ·
-Fontsource (Geist, Geist Mono, Source Serif 4; bundled, never loaded from the web) · pdfjs-dist (PDF text, in the renderer) ·
-electron-vite · Vitest + React Testing Library · Playwright (Electron) · GitHub Actions ·
+Electron · React 19 · TypeScript (strict) · Redux Toolkit + RTK Query · zod · Tailwind CSS + shadcn/ui · Base UI · lucide-react ·
+Fontsource (Geist, Geist Mono, Source Serif 4; bundled, never loaded from the web) · pdfjs-dist (PDF text, in the renderer) · react-markdown + remark-gfm/remark-math + rehype-katex/rehype-highlight (KaTeX) ·
+electron-vite · electron-builder · electron-log · Vitest + React Testing Library · Playwright (Electron) · GitHub Actions ·
 Go (standard library plus `golang.org/x/sys`, `golang.org/x/net/html` and the SQLite driver `modernc.org/sqlite`) for `core/`, the local program that will own the services.
 Do not add dependencies outside this list without asking.
 
@@ -36,7 +36,9 @@ Do not add dependencies outside this list without asking.
 
 ```
 npm ci               # install exact dependencies from package-lock.json (Node 26, see .nvmrc)
-npm run dev          # run the app; the UI hot-reloads, main/preload changes restart Electron
+npm run dev          # run the app (builds core and fetches llama.cpp first); the UI hot-reloads,
+                     # main/preload changes restart Electron
+npm start            # run the last production build (electron-vite preview)
 npm run typecheck    # TypeScript checks for main/preload (tsconfig.node) and renderer (tsconfig.web)
 npm run lint         # ESLint incl. accessibility rules; zero warnings allowed
 npm run format       # format everything with Prettier (format:check only verifies)
@@ -48,9 +50,10 @@ npm run eval:search  # replay recorded web searches (private/eval/search) and pr
                      # the answer (-- --record needs a local model and the network)
 npm run perf         # build unminified, run the perf scenarios (tests/perf), print frame times and load as a table
 npm run fetch:llama  # download the pinned llama.cpp build (resources/llama/llama.json) into resources/llama/bin
+                     # (dev, build and test:e2e run it)
 npm run build:core   # stop a core running on the default data folder, then go build -C core → resources/core/core.exe
                      # (dev and build run it; needs Go, see core/go.mod)
-npm run build        # build core, typecheck, production build to out/
+npm run build        # build core, fetch llama.cpp, typecheck, production build to out/
 npm run build:win    # build + Windows installer (electron-builder)
 npm run gen:api      # regenerate core/api/openapi.json and src/app/core/generated.ts from core's routes
 npm run test:e2e     # build, then launch the real app with Playwright (tests/e2e); full output
@@ -75,7 +78,7 @@ src/app/         the UI, host-independent; imported as @app/* (and @shared/* for
   platform/      the Platform type (what the UI needs from its host) and its provider
   core/          generated core client (RTK Query), base query and the event stream
   store/         the Redux store and its slices
-  features/<name>/  one folder per feature (models, settings, chat, code, automations), flat, imported only
+  features/<name>/  one folder per feature (models, settings, chat, runs, code, automations), flat, imported only
                  through its index.ts
   shell/         title bar, sidebar, tab routing, dialog host and shortcuts
 core/api/        openapi.json, the committed contract of core's HTTP API
@@ -86,6 +89,7 @@ core/            Go module (`core.exe`): listens on 127.0.0.1 only, every reques
 core/internal/   engine/ and provider/ are seams with one package per implementation below them;
                  layers_test.go fails when a package imports across its layer
 core/cmd/        searcheval: dev tool behind `npm run eval:search`; not bundled, not run by CI
+core/testdata/   fake-server: a stand-in llama-server the Go tests build
 tests/unit/      Vitest + Testing Library in jsdom (config: vitest.config.mts, setup: tests/setup.ts);
                  query by role or label, the way a user finds things — not by class names;
                  tests/unit/app/ mirrors src/app
@@ -93,7 +97,7 @@ tests/e2e/       Playwright; each run gets a temporary user-data folder (testPro
                  holds that run's own engines folder
 tests/perf/      perf scenarios run by `npm run perf` (Playwright, own config); they measure and print, never assert
 resources/llama/ pinned llama.cpp release (llama.json, licence); the Vulkan build is fetched into bin/ (git-ignored)
-vendor/          git submodules (Open WebUI); never edit files here
+scripts/         Node helpers behind the npm scripts (check, inspect, perf, build:core, fetch:llama, gen:api)
 ```
 
 ## Code style
