@@ -379,6 +379,52 @@ func TestABadQuoteIsCheckedBeforeAnythingIsWritten(t *testing.T) {
 	}
 }
 
+func TestTheModelChangeGoesWithTheSend(t *testing.T) {
+	t.Run("a repeated request id with a new model appends no chat.model", func(t *testing.T) {
+		f := newFixture(t, installed, answer, answer)
+		first := f.firstOnM1()
+		second := f.send(SendInput{RequestID: "r2", ChatID: first.ChatID, Model: "m2", Text: "again"})
+		f.waitFor("run.finished", "run:"+second.RunID)
+		again := f.send(SendInput{RequestID: "r2", ChatID: first.ChatID, Model: "m1", Text: "again"})
+		if again.RunID != second.RunID {
+			t.Fatalf("again %+v, first %+v", again, second)
+		}
+		if got, want := f.chatModelEvents(first.ChatID), []string{`{"model":"m2"}`}; !slices.Equal(got, want) {
+			t.Fatalf("chat.model events %v, want %v", got, want)
+		}
+	})
+
+	t.Run("a bad send with no chat model installed is ErrBadInput", func(t *testing.T) {
+		f := newFixture(t, installed)
+		f.setModels(nil)
+		if _, err := f.svc.Send(bg, SendInput{RequestID: "r1", Text: "  "}); !errors.Is(err, run.ErrBadInput) {
+			t.Fatalf("Send = %v, want ErrBadInput", err)
+		}
+	})
+
+	t.Run("a model change and its run have consecutive seqs", func(t *testing.T) {
+		f := newFixture(t, installed, answer, answer)
+		first := f.firstOnM1()
+		second := f.send(SendInput{RequestID: "r2", ChatID: first.ChatID, Model: "m2", Text: "again"})
+		events, err := f.store.Log().Read(bg, 0, event.Filter{}, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var modelSeq, queuedSeq int64
+		for _, e := range events {
+			switch {
+			case e.Type == "chat.model" && e.Stream == "chat:"+first.ChatID:
+				modelSeq = e.Seq
+			case e.Type == "run.queued" && e.Stream == "run:"+second.RunID:
+				queuedSeq = e.Seq
+			}
+		}
+		if queuedSeq != modelSeq+1 {
+			t.Fatalf("chat.model at %d, run.queued at %d: want consecutive", modelSeq, queuedSeq)
+		}
+	})
+}
+
 func TestSevenQuotesAreAccepted(t *testing.T) {
 	f := newFixture(t, installed, answer, answer)
 	first := f.firstOnM1()

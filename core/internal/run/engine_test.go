@@ -116,6 +116,7 @@ type fixture struct {
 	instructions string            // the user's global instructions; read at each run's first answer
 	files        *fakeFiles        // the engine's Files; nil until a test sets one before newEngine
 	vision       bool              // whether the model reports it sees images, read at each call
+	blind        map[string]bool   // models that never see images, whatever vision says
 	search       *fakeSearch       // the engine's Searcher; nil until a test sets one before newEngine
 	logger       *slog.Logger      // the engine's logger; nil = discard
 }
@@ -263,7 +264,8 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 			if err := f.modelErrs[id]; err != nil {
 				return provider.Model{}, err
 			}
-			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking, Vision: f.vision}, nil
+			return provider.Model{ID: id, Kind: provider.ModelChat, Context: f.size, Thinking: f.thinking,
+				Vision: f.vision && !f.blind[id]}, nil
 		},
 		Sched:        f.sched,
 		Profiles:     f.profiles,
@@ -2846,6 +2848,112 @@ func TestNewChatIsOneTransaction(t *testing.T) {
 	})
 }
 
+// chatModels is the model of each chat.model event of the chat, in log order.
+func (f *fixture) chatModels(chatID string) []string {
+	f.t.Helper()
+	var out []string
+	for _, e := range f.storedOf("chat.model") {
+		if e.Stream == "chat:"+chatID {
+			out = append(out, decodeAs[event.ChatModel](f.t, e).Model)
+		}
+	}
+	return out
+}
+
+func TestModelChangeOnSend(t *testing.T) {
+	runRow := func(f *fixture, runID string) store.RunRow {
+		f.t.Helper()
+		row, _, err := f.store.Run(bg, runID)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		return row
+	}
+
+	t.Run("an existing chat's Model appends chat.model first and the run uses it", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		first, _ := f.say("", "q1")
+		ref := f.start(Spec{ChatID: first.ChatID, Model: "m2", Text: "q2", RequestID: "r2"})
+		var types []string
+		for _, e := range f.stored() {
+			if e.Stream == "chat:"+first.ChatID {
+				types = append(types, e.Type)
+			}
+		}
+		if types[len(types)-1] != "chat.model" || !slices.Equal(f.chatModels(first.ChatID), []string{"m1", "m2"}) {
+			t.Fatalf("chat events %v, models %v", types, f.chatModels(first.ChatID))
+		}
+		if m := runRow(f, ref.RunID).Model; m != "m2" {
+			t.Fatalf("run model %q, want m2", m)
+		}
+	})
+
+	t.Run("a Model sent to an active run appends chat.model with the input and the run keeps its model", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		joined := f.start(Spec{ChatID: ref.ChatID, Model: "m2", Text: "two", RequestID: "r2"})
+		release()
+		if joined.RunID != ref.RunID {
+			t.Fatalf("joined %+v, want run %s", joined, ref.RunID)
+		}
+		models := f.storedOf("chat.model")
+		inputs := f.storedOf("input.received")
+		last, input := models[len(models)-1], inputs[len(inputs)-1]
+		if decodeAs[event.ChatModel](t, last).Model != "m2" || input.Seq != last.Seq+1 || joined.Seq != input.Seq {
+			t.Fatalf("chat.model %+v, input.received seq %d, Ref.Seq %d", last, input.Seq, joined.Seq)
+		}
+		f.finished(ref.RunID)
+		if m := runRow(f, ref.RunID).Model; m != "m1" {
+			t.Fatalf("run model %q, want m1", m)
+		}
+	})
+
+	t.Run("a Fallback is ignored while the chat has an active run", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		release := f.model.holdCall(1)
+		ref := f.send("one", "r1")
+		f.entered()
+		joined := f.start(Spec{ChatID: ref.ChatID, Fallback: "m2", Text: "two", RequestID: "r2"})
+		release()
+		if joined.RunID != ref.RunID {
+			t.Fatalf("joined %+v, want run %s", joined, ref.RunID)
+		}
+		f.finished(ref.RunID)
+		if got := f.chatModels(ref.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Fatalf("chat.model events %v, want only m1", got)
+		}
+	})
+
+	t.Run("Model equal to the chat's appends nothing", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		first, _ := f.say("", "q1")
+		ref := f.start(Spec{ChatID: first.ChatID, Model: "m1", Text: "q2", RequestID: "r2"})
+		f.finished(ref.RunID)
+		if got := f.chatModels(first.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Fatalf("chat.model events %v, want only m1", got)
+		}
+	})
+
+	t.Run("a model change with a failing run.queued stores neither", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		before := len(f.storedOf("run.queued"))
+		f.failOn("run.queued")
+		_, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, Model: "m2", Text: "q2", RequestID: "r2"})
+		if !errors.Is(err, errProjector) {
+			t.Fatalf("err = %v, want the append's error", err)
+		}
+		if got := f.chatModels(first.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Fatalf("chat.model events %v, want only m1", got)
+		}
+		if after := len(f.storedOf("run.queued")); after != before {
+			t.Fatalf("run.queued grew from %d to %d", before, after)
+		}
+	})
+}
+
 func ptr(v float64) *float64 { return &v }
 
 func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
@@ -3219,6 +3327,19 @@ func TestImagesNeedAVisionModel(t *testing.T) {
 		f.finished(first.RunID)
 		next := f.start(Spec{ChatID: first.ChatID, Text: "file", RequestID: "r2", Attachments: []string{"a"}})
 		f.finished(next.RunID)
+	})
+	t.Run("an image sent with a switch to a blind model is refused and stores no chat.model", func(t *testing.T) {
+		f := newVisionFixture(t, true, answer("ok"))
+		f.blind = map[string]bool{"m2": true}
+		first := f.send("hi", "r1")
+		f.finished(first.RunID)
+		_, err := f.eng.Start(bg, withImage(Spec{ChatID: first.ChatID, Model: "m2", Text: "look", RequestID: "r2"}))
+		if !errors.Is(err, ErrNoVision) {
+			t.Fatalf("Start = %v, want ErrNoVision", err)
+		}
+		if got := f.chatModels(first.ChatID); !slices.Equal(got, []string{"m1"}) {
+			t.Errorf("chat.model events %v, want only m1", got)
+		}
 	})
 	t.Run("a model that can't be looked up is not refused here", func(t *testing.T) {
 		f := newVisionFixture(t, false)
