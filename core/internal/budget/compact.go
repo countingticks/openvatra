@@ -90,7 +90,7 @@ func NowCut(msgs []Message) (cutAt int64, ok bool) {
 
 // CompactRequest is one compaction call: the previous summary ("" = none), one piece, and what the summary should
 // focus on ("" = none).
-func CompactRequest(model, system, prev, focus string, piece []Message, w Window) provider.Request {
+func CompactRequest(model, cacheKey, system, prev, focus string, piece []Message, w Window) provider.Request {
 	if prev == "" {
 		prev = "none"
 	}
@@ -110,5 +110,6 @@ func CompactRequest(model, system, prev, focus string, piece []Message, w Window
 		Messages:   []provider.Message{provider.TextMessage("system", system), provider.TextMessage("user", user)},
 		MaxOut:     SummaryMax(w),
 		NoThinking: true,
+		CacheKey:   cacheKey,
 	}
 }

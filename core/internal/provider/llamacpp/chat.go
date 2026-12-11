@@ -97,6 +97,9 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 		"model": req.Model, "messages": msgs, "stream": true,
 		"stream_options": map[string]bool{"include_usage": true}, "return_progress": true,
 	}
+	if req.CacheKey == "" {
+		body["cache_prompt"] = false // one-off calls would push the chats' prompts out of the server's cache
+	}
 	if req.MaxOut > 0 {
 		body["max_tokens"] = req.MaxOut
 	}

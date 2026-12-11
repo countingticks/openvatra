@@ -169,12 +169,24 @@ func TestCompletePlainRequestBody(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	if !slices.Equal(keys, []string{"messages", "model", "return_progress", "stream", "stream_options"}) {
+	if !slices.Equal(keys, []string{"cache_prompt", "messages", "model", "return_progress", "stream", "stream_options"}) {
 		t.Fatalf("keys = %v", keys)
 	}
 	if string(m["model"]) != `"qwen"` || string(m["messages"]) != `[{"role":"user","content":"hi"}]` ||
-		string(m["stream"]) != "true" || string(m["return_progress"]) != "true" || string(m["stream_options"]) != `{"include_usage":true}` {
+		string(m["cache_prompt"]) != "false" || string(m["stream"]) != "true" || string(m["return_progress"]) != "true" || string(m["stream_options"]) != `{"include_usage":true}` {
 		t.Fatalf("body = %s", up.bodies()[0])
+	}
+}
+
+func TestCompleteWithACacheKeyLeavesCachingOn(t *testing.T) {
+	up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
+	req := hello()
+	req.CacheKey = "c1"
+	if _, _, err := completeWith(t, up, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := requestKeys(t, up.bodies()[0])["cache_prompt"]; ok {
+		t.Fatalf("cache_prompt sent with a cache key: %s", up.bodies()[0])
 	}
 }
 

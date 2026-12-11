@@ -1693,9 +1693,9 @@ func TestCompaction(t *testing.T) {
 	}
 
 	t.Run("a long chat compacts before answering and keeps the last two turns", func(t *testing.T) {
-		f, _ := longChat(t)
+		f, chatID := longChat(t)
 		reqs := f.model.Requests()
-		if len(reqs) != 5 || !reqs[3].NoThinking || reqs[3].CacheKey != "" {
+		if len(reqs) != 5 || !reqs[3].NoThinking || reqs[3].CacheKey != chatID {
 			t.Fatalf("requests %+v", reqs)
 		}
 		comp := f.compactions()[0]

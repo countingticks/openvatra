@@ -120,6 +120,16 @@ func TestSearchStep(t *testing.T) {
 		}
 	})
 
+	t.Run("only the queries call stays out of the prompt cache", func(t *testing.T) {
+		f := newFixture(t)
+		f.useSearch(&fakeSearch{results: map[string][]web.Result{"q": hits("q", 1)}}, answer(`["q"]`), answer("ok"))
+		ref, _ := f.searchSend("hello")
+		reqs := f.model.Requests()
+		if reqs[0].CacheKey != "" || reqs[len(reqs)-1].CacheKey != ref.ChatID {
+			t.Fatalf("cache keys = %q first, %q last; want \"\" and %q", reqs[0].CacheKey, reqs[len(reqs)-1].CacheKey, ref.ChatID)
+		}
+	})
+
 	t.Run("the queries request has no thinking, its own prompt, and publishes no deltas", func(t *testing.T) {
 		f := newFixture(t)
 		f.useSearch(&fakeSearch{results: map[string][]web.Result{"q1": hits("q", 1)}}, answer(`["q1"]`), answer("ok"))
