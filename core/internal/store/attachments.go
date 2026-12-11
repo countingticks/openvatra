@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -90,20 +91,35 @@ func (s *Store) updateAttachment(ctx context.Context, verb, query string, args .
 	return nil
 }
 
-// StalePendingAttachments lists the pending rows created before the given Unix ms, oldest first.
-func (s *Store) StalePendingAttachments(ctx context.Context, before int64) ([]AttachmentRow, error) {
-	return s.attachments(ctx, "stale pending attachments", `SELECT `+attachmentColumns+` FROM attachments
-		WHERE chat_id IS NULL AND created_at < ? ORDER BY created_at, id`, before)
+// TakeUnclaimedAttachments deletes every row no input names that was created before the given Unix ms, pending and
+// chat ones alike, and returns them oldest first, then by id. Picking and deleting is one statement, so a claim
+// committed first always keeps its row.
+func (s *Store) TakeUnclaimedAttachments(ctx context.Context, before int64) ([]AttachmentRow, error) {
+	if s.readOnly != nil {
+		return nil, ErrReadOnly
+	}
+	out, err := attachmentsOf(ctx, s.writer(), "take unclaimed attachments", `DELETE FROM attachments
+		WHERE claimed_at IS NULL AND created_at < ? RETURNING `+attachmentColumns, before)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
 }
 
 // ChatAttachments lists a chat's rows, oldest first, then by id.
 func (s *Store) ChatAttachments(ctx context.Context, chatID string) ([]AttachmentRow, error) {
-	return s.attachments(ctx, "chat attachments", `SELECT `+attachmentColumns+` FROM attachments
+	return attachmentsOf(ctx, s.reader(), "chat attachments", `SELECT `+attachmentColumns+` FROM attachments
 		WHERE chat_id = ? ORDER BY created_at, id`, chatID)
 }
 
-func (s *Store) attachments(ctx context.Context, verb, query string, args ...any) ([]AttachmentRow, error) {
-	rows, err := s.reader().QueryContext(ctx, query, args...)
+func attachmentsOf(ctx context.Context, db *sql.DB, verb, query string, args ...any) ([]AttachmentRow, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", verb, err)
 	}

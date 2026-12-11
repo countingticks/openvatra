@@ -837,6 +837,53 @@ func TestTrimSystemEventsRunsAtOnceThenOnSchedule(t *testing.T) {
 	}
 }
 
+// fakeCleaner sends on calls at each CleanPending and fails its first one.
+type fakeCleaner struct {
+	t     *testing.T
+	calls chan struct{}
+	n     int
+}
+
+func (f *fakeCleaner) CleanPending(ctx context.Context) error {
+	if ctx.Err() != nil {
+		f.t.Error("clean called after the context ended")
+	}
+	f.calls <- struct{}{}
+	f.n++
+	if f.n == 1 {
+		return errors.New("disk busy")
+	}
+	return nil
+}
+
+func TestCleanAttachmentsRunsAtOnceThenOnSchedule(t *testing.T) {
+	f := &fakeCleaner{t: t, calls: make(chan struct{}, 1000)}
+	var log bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		cleanAttachments(ctx, f, 10*time.Millisecond, slog.New(slog.NewTextHandler(&log, nil)))
+		close(done)
+	}()
+
+	for i := range 2 {
+		select {
+		case <-f.calls:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no call %d", i+1)
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("clean loop did not stop")
+	}
+	if got := log.String(); strings.Count(got, "clean attachments") != 1 || !strings.Contains(got, "disk busy") {
+		t.Fatalf("log = %q", got)
+	}
+}
+
 var update = flag.Bool("update", false, "rewrite api/openapi.json")
 
 func TestRunRequiresADataFolder(t *testing.T) {

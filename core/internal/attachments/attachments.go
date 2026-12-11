@@ -27,6 +27,8 @@ const (
 	pending = "pending"
 	// pendingAge is how long an upload that was never sent is kept.
 	pendingAge = 24 * time.Hour
+	// orphanAge is how old a file in pending/ with no row must be before the cleanup removes it.
+	orphanAge = time.Hour
 	// maxNameRunes caps the stored file name.
 	maxNameRunes = 255
 )
@@ -193,9 +195,9 @@ func (s *Service) Check(ctx context.Context, chatID string, ids []string) ([]eve
 	return out, nil
 }
 
-// Claim moves pending attachments under chatID. The row's chat is set before the files move, so the pending cleanup
-// never takes a sent file; a failed move leaves the text where Text finds it, and the first error is returned once
-// the rest are done.
+// Claim moves pending attachments under chatID. The claim itself is the send's input.received, which store marks in
+// its own transaction, so the cleanup never takes a sent file; Claim only moves the files. A failed move leaves the
+// text where Text finds it, and the first error is returned once the rest are done.
 func (s *Service) Claim(ctx context.Context, chatID string, ids []string) error {
 	if !validID(chatID) {
 		return store.ErrNotFound
@@ -361,29 +363,24 @@ func (s *Service) DeleteChat(ctx context.Context, chatID string) error {
 	return nil
 }
 
-// CleanPending removes uploads never sent within 24 h, and files in pending/ that have no row.
+// CleanPending removes uploads no sent message uses within 24 h, pending and chat ones alike, and files in pending/
+// that have no row and are over an hour old.
 func (s *Service) CleanPending(ctx context.Context) error {
-	stale, err := s.store.StalePendingAttachments(ctx, s.now().Add(-pendingAge).UnixMilli())
+	// The rows go first, in one statement that skips any row a send has claimed; a file left behind is only logged.
+	stale, err := s.store.TakeUnclaimedAttachments(ctx, s.now().Add(-pendingAge).UnixMilli())
 	if err != nil {
 		return err
 	}
-	ids := make([]string, len(stale))
-	for i, r := range stale {
-		ids[i] = r.ID
-		s.remove(s.path(pending, r.ID))
-		if r.TextPath != "" {
-			s.remove(s.path(r.TextPath))
-		}
+	for _, r := range stale {
+		s.removeFiles(r)
 	}
-	if err := s.store.DeleteAttachments(ctx, ids); err != nil {
-		return err
-	}
-	removed := len(ids)
+	removed := len(stale)
 
 	entries, err := os.ReadDir(s.path(pending))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		s.log.Warn("read pending attachments", "err", err)
 	}
+	cutoff := s.now().Add(-orphanAge)
 	orphans := map[string]bool{}
 	for _, e := range entries {
 		id := strings.TrimSuffix(e.Name(), ".txt")
@@ -395,6 +392,11 @@ func (s *Service) CleanPending(ctx context.Context) error {
 				continue
 			}
 		}
+		// An upload writes its files before its row, so a young file without a row may be one still arriving.
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
 		s.remove(s.path(pending, e.Name()))
 		orphans[id] = true
 	}
@@ -403,6 +405,14 @@ func (s *Service) CleanPending(ctx context.Context) error {
 		s.log.Info("removed stale attachments", "count", removed)
 	}
 	return nil
+}
+
+// removeFiles deletes a row's data and text files, after its row is gone.
+func (s *Service) removeFiles(r store.AttachmentRow) {
+	s.remove(s.path(dataFolder(r), r.ID))
+	if r.TextPath != "" {
+		s.remove(s.path(r.TextPath))
+	}
 }
 
 // remove deletes a file; a missing one is fine, any other failure is logged without the name and skipped.
