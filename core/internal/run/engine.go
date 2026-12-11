@@ -1106,15 +1106,18 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 		return st, out
 	}
 	lease, model, contextSize, in, win := prep.lease, prep.model, prep.contextSize, prep.in, prep.win
-	defer lease.Release()
+	// The search may swap the lease for a new one: release whichever the run holds at return.
+	defer func() { lease.Release() }()
 	var err error
 
 	// The search runs once per input answered, before the plan; its block stays on in through a compaction.
 	var found searched
 	if input, ok := answering(st, in); ok && w.options.Search && e.c.Search != nil {
-		if found, err = e.webSearch(w, lease, st, in, input.Seq, textOf(input.Parts), win); err != nil {
+		var held sched.Lease
+		if found, held, err = e.webSearch(w, lease, st, in, input.Seq, textOf(input.Parts), win); err != nil {
 			return st, stepOutcome{end: true, err: w.ctxErr(err)}
 		}
+		lease = held
 		in.Search = found.block
 	}
 	withSearch := func(parts []event.MessagePart) []event.MessagePart {

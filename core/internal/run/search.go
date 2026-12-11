@@ -43,9 +43,13 @@ type searched struct {
 
 // webSearch searches the web for the input being answered: the model writes the queries, each is searched, the
 // results are merged and the first pages read. Its outcome is appended as search.completed or search.failed; a
-// failure lets the answer go ahead without results. Page text is kept only in the returned block (decision 7). An
-// error ends the run: a stop, or an append that failed.
-func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, in budget.Input, inputSeq int64, text string, win budget.Window) (searched, error) {
+// failure lets the answer go ahead without results. Page text is kept only in the returned block (decision 7).
+//
+// The lease is released while the pages are searched and read, so another chat can use the model meanwhile, and
+// asked for again before the outcome is recorded (audit decision 5). The returned lease is the one the caller holds
+// from then on: lease itself when the search never got that far, a new one when it did. An error ends the run: a
+// stop, or an append that failed; the returned lease is then nil, and lease is released or still the caller's.
+func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, in budget.Input, inputSeq int64, text string, win budget.Window) (searched, sched.Lease, error) {
 	stream := "run:" + st.ID
 	fail := func(queries []string, reason string) (searched, error) {
 		if _, err := e.c.Log.Append(w.ctx, stream, event.SearchFailed{ChatID: st.ChatID, InputSeq: inputSeq,
@@ -60,37 +64,53 @@ func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, in budget.Inp
 			Queries: queries, Sources: []event.SearchSource{}, Failed: reason}}}, nil
 	}
 	if strings.TrimSpace(text) == "" {
-		return fail(nil, noTextReason)
+		found, err := fail(nil, noTextReason)
+		if err != nil {
+			return searched{}, nil, err
+		}
+		return found, lease, nil
 	}
 
 	e.c.Log.Publish(stream, event.SearchProgress{ChatID: st.ChatID, Stage: "queries"})
 	queries := e.searchQueries(lease, st, historyOf(in), text)
 	if err := w.ctx.Err(); err != nil {
-		return searched{}, err
+		return searched{}, nil, err
 	}
 	if len(queries) == 0 { // the model judged that nothing is needed from the web
 		if _, err := e.c.Log.Append(w.ctx, stream, event.SearchCompleted{ChatID: st.ChatID, InputSeq: inputSeq,
 			Queries: []string{}, Sources: []event.SearchSource{}, Skipped: true}); err != nil {
-			return searched{}, err
+			return searched{}, nil, err
 		}
 		e.log.Info("run search skipped", "run", st.ID, "chat", st.ChatID)
-		return searched{}, nil
+		return searched{}, lease, nil
 	}
 
 	e.c.Log.Publish(stream, event.SearchProgress{ChatID: st.ChatID, Stage: "searching"})
-	c := search.Collect(lease.Context(), e.c.Search, queries, text, win.SearchCap, func(pages int) {
+	lease.Release()
+	c := search.Collect(w.ctx, e.c.Search, queries, text, win.SearchCap, func(pages int) {
 		e.c.Log.Publish(stream, event.SearchProgress{ChatID: st.ChatID, Stage: "reading", Pages: pages})
 	})
 	if err := w.ctx.Err(); err != nil {
-		return searched{}, err
+		return searched{}, nil, err
+	}
+	// The same request prepare makes: it queues behind any run that asked while the pages were read.
+	lease, err := e.c.Sched.Acquire(w.ctx, sched.Request{RunID: st.ID, Model: st.Model, Class: sched.Interactive, Why: waitWhy})
+	if err != nil {
+		return searched{}, nil, err
 	}
 	if c.Err != nil {
-		return fail(queries, search.Reason(c.Err))
+		found, err := fail(queries, search.Reason(c.Err))
+		if err != nil {
+			lease.Release()
+			return searched{}, nil, err
+		}
+		return found, lease, nil
 	}
 
 	if _, err := e.c.Log.Append(w.ctx, stream, event.SearchCompleted{ChatID: st.ChatID, InputSeq: inputSeq,
 		Queries: queries, Sources: c.Sources}); err != nil {
-		return searched{}, err
+		lease.Release()
+		return searched{}, nil, err
 	}
 	fetched := 0
 	for _, s := range c.Sources {
@@ -103,7 +123,7 @@ func (e *Engine) webSearch(w *worker, lease sched.Lease, st State, in budget.Inp
 	return searched{
 		part:  &event.MessagePart{Kind: "search", Search: &event.WebSearch{Queries: queries, Sources: c.Sources}},
 		block: c.Block,
-	}, nil
+	}, lease, nil
 }
 
 // answering is the input at the head of the inbox as the prompt holds it: the last message, when it is that input.
