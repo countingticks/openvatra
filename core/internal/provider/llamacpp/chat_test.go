@@ -232,6 +232,28 @@ func TestCompleteSendsMaxOutAndTemperature(t *testing.T) {
 	}
 }
 
+func TestCompleteSendsDRYOnlyWhenAsked(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
+		req := hello()
+		req.Sampling.DRY = dry
+		if _, _, err := completeWith(t, up, req); err != nil {
+			t.Fatal(err)
+		}
+		m := requestKeys(t, up.bodies()[0])
+		if !dry {
+			if _, ok := m["dry_multiplier"]; ok {
+				t.Fatalf("DRY sent though not asked: %s", up.bodies()[0])
+			}
+			continue
+		}
+		if string(m["dry_multiplier"]) != "0.8" || string(m["dry_base"]) != "1.75" ||
+			string(m["dry_allowed_length"]) != "2" || string(m["dry_penalty_last_n"]) != "4096" {
+			t.Fatalf("body = %s", up.bodies()[0])
+		}
+	}
+}
+
 func TestCompleteLeavesReasoningOutOfHistory(t *testing.T) {
 	up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
 	req := provider.Request{Messages: []provider.Message{

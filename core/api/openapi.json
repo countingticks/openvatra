@@ -1867,6 +1867,10 @@
           "firstTokenMs": {
             "type": "integer"
           },
+          "looped": {
+            "description": "the model repeated itself; the repeats were cut and it was asked once more to go on",
+            "type": "boolean"
+          },
           "promptTokens": {
             "type": "integer"
           },
