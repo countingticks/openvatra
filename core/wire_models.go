@@ -184,7 +184,15 @@ func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding b
 		if !embedding {
 			choice = chosen(c, m, r, needs)
 		}
-		return specFor(c, m, embedding, choice), nil
+		spec := specFor(c, m, embedding, choice)
+		if choice != nil {
+			need := choice.RAMBytes
+			if choice.Source == "unknown" {
+				need = m.Shape.FileBytes
+			}
+			spec.CacheRAMMiB = llamaserver.CacheRAM(r.RAMBytes, need)
+		}
+		return spec, nil
 	}
 	logger.Warn("unknown model requested", "model", id)
 	return engine.Spec{}, provider.ErrUnknownModel

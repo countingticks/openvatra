@@ -254,7 +254,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	}
 	e.PublishContext(w.ctx, st.ChatID)
 	e.log.Info("run answered", "run", st.ID, "chat", st.ChatID, "promptTokens", stats.PromptTokens,
-		"answerTokens", stats.AnswerTokens, "exact", stats.Exact, "durationMs", stats.DurationMs)
+		"answerTokens", stats.AnswerTokens, "exact", stats.Exact, "durationMs", stats.DurationMs, "cachedPromptTokens", res.Usage.CachedPromptTokens)
 
 	next, err := e.catchUp(w.ctx, st, st.ID)
 	if err != nil {
@@ -501,7 +501,7 @@ func (e *Engine) compact(w *worker, lease sched.Lease, st State, in budget.Input
 		summary = in.Summary.Text
 	}
 	for i, piece := range pieces {
-		res, err := e.c.Chat.Complete(lease.Context(), budget.CompactRequest(st.Model, system, summary, focus, piece, win),
+		res, err := e.c.Chat.Complete(lease.Context(), budget.CompactRequest(st.Model, st.ChatID, system, summary, focus, piece, win),
 			func(provider.Delta) {})
 		if err != nil {
 			return in, fmt.Errorf("piece %d: %w", i+1, err)

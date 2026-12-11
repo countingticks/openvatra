@@ -28,6 +28,8 @@ type Spec struct {
 	Shape     Shape     // zero until slice 4
 	// Speculative is "auto" or "off"; "" = off, so specs built by tests and fit stay unchanged (decision 19).
 	Speculative string
+	// CacheRAMMiB is llama-server's RAM prompt cache in MiB for a chat server; 0 = none; ignored for an embedding spec.
+	CacheRAMMiB int
 }
 
 type PlaceKind int

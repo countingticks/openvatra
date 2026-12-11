@@ -62,6 +62,18 @@ func (e *Engine) Describe() seam.Descriptor {
 // FitMarginMiB is the free VRAM llama.cpp's fit leaves on each GPU (decision 43 Q1).
 const FitMarginMiB = 384
 
+// CacheRAM is the RAM prompt cache, in MiB, for a chat model that needs needBytes of RAM: a quarter of the RAM the
+// model leaves under 70% of the machine's, at most 4 GiB, and none when that is under 512 MiB. llama.cpp's own
+// default is a fixed 8 GiB, which would swap a small machine.
+func CacheRAM(ramBytes uint64, needBytes int64) int {
+	avail := int64(float64(ramBytes)*0.7) - needBytes
+	n := min(avail/4/(1<<20), 4096)
+	if n < 512 {
+		return 0
+	}
+	return int(n)
+}
+
 // Command is llama-server's command line for spec: core's own flags first, then the user's. llama.cpp keeps the last
 // value of a repeated flag, so a model's own -ctk, -ub, -np or -fitt win over core's defaults.
 func (e *Engine) Command(spec engine.Spec) engine.Command {
@@ -87,7 +99,9 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		} else {
 			args = append(args, "--fit", "off")
 		}
-		args = append(args, "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024")
+		args = append(args, "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
+			// Always passed: llama-server's own default is 8192 MiB and 0 turns the cache off.
+			"--cache-ram", strconv.Itoa(spec.CacheRAMMiB))
 		if spec.Projector != "" {
 			args = append(args, "--mmproj", longPath(spec.Projector))
 		}

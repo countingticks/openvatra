@@ -43,6 +43,7 @@ type wireUsage struct {
 type wireTimings struct {
 	PredictedPerSecond float64 `json:"predicted_per_second"`
 	DraftN             int     `json:"draft_n"` // tokens drafted for this answer; absent = 0
+	CacheN             int     `json:"cache_n"` // prompt tokens read from the server's cache
 }
 
 type wireToolCall struct {
@@ -96,6 +97,9 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	body := map[string]any{
 		"model": req.Model, "messages": msgs, "stream": true,
 		"stream_options": map[string]bool{"include_usage": true}, "return_progress": true,
+	}
+	if req.CacheKey == "" {
+		body["cache_prompt"] = false // one-off calls would push the chats' prompts out of the server's cache
 	}
 	if req.MaxOut > 0 {
 		body["max_tokens"] = req.MaxOut
@@ -207,9 +211,13 @@ type stream struct {
 	usage  *wireUsage
 	tps    float64
 	drafts int // the last timings' draft_n: tokens drafted for this answer
-	finish string
-	calls  map[int]*provider.ToolCall
-	args   map[int]*strings.Builder
+	// cachedProgress is the last prompt_progress' cache (progress says whether one came); cachedTimings the last
+	// timings' cache_n.
+	cachedProgress, cachedTimings int
+	progress                      bool
+	finish                        string
+	calls                         map[int]*provider.ToolCall
+	args                          map[int]*strings.Builder
 }
 
 func (s *stream) send(d provider.Delta) {
@@ -260,9 +268,10 @@ func (s *stream) read(client *http.Client, req *http.Request) error {
 			s.usage = c.Usage
 		}
 		if c.Timings != nil {
-			s.tps, s.drafts = c.Timings.PredictedPerSecond, c.Timings.DraftN
+			s.tps, s.drafts, s.cachedTimings = c.Timings.PredictedPerSecond, c.Timings.DraftN, c.Timings.CacheN
 		}
 		if pp := c.PromptProgress; pp != nil {
+			s.cachedProgress, s.progress = pp.Cache, true
 			// Not s.send: a report is neither the first token nor a part of the answer.
 			s.emit(provider.Delta{Progress: &provider.Progress{Processed: pp.Processed, Total: pp.Total, Cached: pp.Cache}})
 		}
@@ -324,6 +333,10 @@ func (s *stream) flushCalls() {
 
 func (s *stream) result() provider.Result {
 	res := provider.Result{Parts: s.parts, Usage: provider.Usage{TokensPerSecond: s.tps}}
+	res.Usage.CachedPromptTokens = s.cachedTimings
+	if s.progress {
+		res.Usage.CachedPromptTokens = s.cachedProgress
+	}
 	if s.usage != nil {
 		res.Usage.PromptTokens, res.Usage.AnswerTokens, res.Usage.Exact = s.usage.PromptTokens, s.usage.CompletionTokens, true
 	}

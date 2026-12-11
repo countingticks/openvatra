@@ -114,7 +114,7 @@ type Request struct {
 	Tools      []ToolSchema // empty: no tools offered
 	Sampling   Sampling
 	MaxOut     int    // 0 = the provider's default
-	CacheKey   string // ignored by llamacpp in this step
+	CacheKey   string // the chat whose prompt this is, so the provider may reuse its cached prefix; "" = a one-off call (queries, titles) that must not be cached
 	NoThinking bool   // true: ask the model not to think first (compaction, titles)
 	Effort     string // "low" | "medium" | "high"; "" = not sent
 }
@@ -180,6 +180,7 @@ type Usage struct {
 	Exact                      bool    // false: the provider sent no counts, both are 0 and the caller estimates
 	TokensPerSecond            float64 // 0 = not reported
 	FirstTokenMs               int64
+	CachedPromptTokens         int // prompt tokens the server reused from its cache; 0 = none or not reported
 }
 
 type Stop int
