@@ -116,6 +116,11 @@ func TestCommand(t *testing.T) {
 		"a user's -cram comes after core's": {engine.Spec{Path: "P", CacheRAMMiB: 2048, Args: []string{"-cram", "0"}},
 			with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
 				"--cache-ram", "2048", "-cram", "0")},
+		"threads right after the defaults": {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}, Threads: 6, ThreadsBatch: 14},
+			chat([]string{"-ngl", "0", "--fit", "off"}, "-t", "6", "-tb", "14")},
+		"a user's -t comes after core's": {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}, Threads: 6, ThreadsBatch: 14, Args: []string{"-t", "4"}},
+			chat([]string{"-ngl", "0", "--fit", "off"}, "-t", "6", "-tb", "14", "-t", "4")},
+		"embedding without threads": {engine.Spec{Path: "P", Embedding: true, Threads: 6, ThreadsBatch: 14}, with("--embeddings")},
 		"auto on a plain model": {engine.Spec{Path: "P", Speculative: "auto"},
 			chat(gpu, ngram...)},
 		"auto with MTP at gpu": {engine.Spec{Path: "P", Speculative: "auto", Shape: mtp},
@@ -137,6 +142,29 @@ func TestCommand(t *testing.T) {
 			want := engine.Command{Path: fakeServer, Args: tc.want, PortFlag: "--port", Health: "/health"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("command = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestThreads(t *testing.T) {
+	tests := []struct {
+		name             string
+		kind             engine.PlaceKind
+		performance, all int
+		threads, batch   int
+	}{
+		{"layers", engine.PlaceLayers, 6, 14, 6, 14},
+		{"experts", engine.PlaceExperts, 6, 14, 6, 14},
+		{"cpu", engine.PlaceCPU, 6, 14, 6, 14},
+		{"gpu keeps the default", engine.PlaceGPU, 6, 14, 0, 0},
+		{"a CPU that isn't hybrid keeps the default", engine.PlaceCPU, 0, 8, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			threads, batch := Threads(engine.Placement{Kind: tt.kind}, tt.performance, tt.all)
+			if threads != tt.threads || batch != tt.batch {
+				t.Fatalf("got (%d, %d), want (%d, %d)", threads, batch, tt.threads, tt.batch)
 			}
 		})
 	}

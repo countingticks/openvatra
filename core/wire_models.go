@@ -191,6 +191,7 @@ func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding b
 				need = m.Shape.FileBytes
 			}
 			spec.CacheRAMMiB = llamaserver.CacheRAM(r.RAMBytes, need)
+			spec.Threads, spec.ThreadsBatch = llamaserver.Threads(spec.Placement, r.CPU.PerformanceCores, r.CPU.Cores)
 		}
 		return spec, nil
 	}

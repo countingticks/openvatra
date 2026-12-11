@@ -596,6 +596,31 @@ func TestPlanModel(t *testing.T) {
 			}
 		}
 	})
+	t.Run("threads follow the performance cores when the CPU does the work", func(t *testing.T) {
+		cpuNeeds := func(engine.Spec) engine.Resources {
+			return engine.Resources{VRAMBytes: 40 << 30, Known: true, Source: "estimate"}
+		}
+		hybrid := report
+		hybrid.CPU = hw.CPU{Cores: 14, PerformanceCores: 6}
+		plain8 := report
+		plain8.CPU = hw.CPU{Cores: 8}
+		for _, tc := range []struct {
+			name           string
+			r              hw.Report
+			needs          needsFor
+			threads, batch int
+		}{
+			{"cpu on a hybrid CPU", hybrid, plain(cpuNeeds), 6, 14},
+			{"gpu placement", hybrid, plain(needs), 0, 0},
+			{"cpu on a CPU that isn't hybrid", plain8, plain(cpuNeeds), 0, 0},
+		} {
+			spec, err := planModel(c, found, "qwen", false, tc.r, tc.needs, logger)
+			if err != nil || spec.Threads != tc.threads || spec.ThreadsBatch != tc.batch {
+				t.Fatalf("%s: threads %d/%d (placement %+v), err %v; want %d/%d", tc.name, spec.Threads, spec.ThreadsBatch,
+					spec.Placement, err, tc.threads, tc.batch)
+			}
+		}
+	})
 	t.Run("an unknown id is unknown", func(t *testing.T) {
 		if _, err := planModel(c, found, "nope", false, report, plain(needs), logger); !errors.Is(err, provider.ErrUnknownModel) {
 			t.Fatalf("err = %v, want ErrUnknownModel", err)

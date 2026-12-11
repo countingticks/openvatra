@@ -30,6 +30,8 @@ type Spec struct {
 	Speculative string
 	// CacheRAMMiB is llama-server's RAM prompt cache in MiB for a chat server; 0 = none; ignored for an embedding spec.
 	CacheRAMMiB int
+	// Threads and ThreadsBatch are llama-server's -t and -tb for a chat server; 0 = its own default.
+	Threads, ThreadsBatch int
 }
 
 type PlaceKind int

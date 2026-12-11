@@ -102,6 +102,12 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		args = append(args, "-lv", "4", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "-ub", "1024",
 			// Always passed: llama-server's own default is 8192 MiB and 0 turns the cache off.
 			"--cache-ram", strconv.Itoa(spec.CacheRAMMiB))
+		if spec.Threads > 0 {
+			args = append(args, "-t", strconv.Itoa(spec.Threads))
+		}
+		if spec.ThreadsBatch > 0 {
+			args = append(args, "-tb", strconv.Itoa(spec.ThreadsBatch))
+		}
 		if spec.Projector != "" {
 			args = append(args, "--mmproj", longPath(spec.Projector))
 		}
@@ -113,6 +119,18 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		PortFlag: "--port",
 		Health:   "/health",
 	}
+}
+
+// Threads is the -t and -tb a chat server gets: on a hybrid CPU, generation runs on the performance cores and prompt
+// processing on all of them. A GPU placement or a CPU that isn't hybrid keeps llama.cpp's default, (0, 0).
+func Threads(p engine.Placement, performanceCores, cores int) (threads, batch int) {
+	switch p.Kind {
+	case engine.PlaceExperts, engine.PlaceLayers, engine.PlaceCPU:
+		if performanceCores > 0 && cores > 0 {
+			return performanceCores, cores
+		}
+	}
+	return 0, 0
 }
 
 // The speculative modes, as stored in fit rows.
