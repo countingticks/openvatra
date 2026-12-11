@@ -1500,6 +1500,27 @@ func TestDeleteStillDeletesTheChatWhenItsFilesFail(t *testing.T) {
 	}
 }
 
+// countingDelete counts DeleteChat calls and deletes nothing.
+type countingDelete struct {
+	ChatFiles
+	n *int
+}
+
+func (c countingDelete) DeleteChat(context.Context, string) error { *c.n++; return nil }
+
+func TestDeletingAnUnknownChatIsErrNotFoundAndDeletesNoFiles(t *testing.T) {
+	f := newFixture(t, installed)
+	var deletes int
+	f.svc = New(Config{Store: f.store, Engine: f.eng, Config: f.cfg, Files: countingDelete{f.files, &deletes},
+		Models: func(context.Context) ([]provider.Model, error) { return installed, nil }})
+	if err := f.svc.Delete(bg, "missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Delete = %v, want ErrNotFound", err)
+	}
+	if deletes != 0 {
+		t.Errorf("Files.DeleteChat called %d times, want none", deletes)
+	}
+}
+
 func TestBranchCopiesTheAttachmentsUnderNewIDs(t *testing.T) {
 	f := newFixture(t, installed)
 	src := f.seedChat("Trip")

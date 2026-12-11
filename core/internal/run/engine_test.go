@@ -95,9 +95,38 @@ func (c *counter) calls() int {
 	return len(c.texts)
 }
 
+// blockingWriter is the store as the engine's Writer; after block, DeleteChat waits until released.
+type blockingWriter struct {
+	*store.Store
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingWriter) DeleteChat(ctx context.Context, chatID string) error {
+	b.mu.Lock()
+	entered, release := b.entered, b.release
+	b.mu.Unlock()
+	if release != nil {
+		entered <- struct{}{}
+		<-release
+	}
+	return b.Store.DeleteChat(ctx, chatID)
+}
+
+// block makes the next DeleteChat calls signal entered, then wait for release before they delete.
+func (b *blockingWriter) block() (entered <-chan struct{}, release func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.entered, b.release = make(chan struct{}, 8), make(chan struct{})
+	ch := b.release
+	return b.entered, func() { close(ch) }
+}
+
 type fixture struct {
 	t            *testing.T
 	store        *store.Store
+	writer       *blockingWriter // the engine's Writer, over store
 	bus          *event.Bus
 	model        *gated
 	sched        *sched.FIFO
@@ -240,8 +269,8 @@ func newFixture(t *testing.T, turns ...providertest.Turn) *fixture {
 		t.Fatal(err)
 	}
 	_, events, cancel := bus.Subscribe(event.Filter{})
-	f := &fixture{t: t, store: st, bus: bus, events: events, modelErrs: map[string]error{}, size: contextSize,
-		counter: &counter{}, profiles: noTitles()}
+	f := &fixture{t: t, store: st, writer: &blockingWriter{Store: st}, bus: bus, events: events,
+		modelErrs: map[string]error{}, size: contextSize, counter: &counter{}, profiles: noTitles()}
 	f.eng = f.newEngine(turns...)
 	t.Cleanup(func() {
 		f.eng.Close()
@@ -258,7 +287,7 @@ func (f *fixture) newEngine(turns ...providertest.Turn) *Engine {
 	f.eng = New(Config{
 		Log:    f.store.Log(),
 		Views:  f.store,
-		Writer: f.store,
+		Writer: f.writer,
 		Chat:   f.model,
 		Model: func(_ context.Context, id string) (provider.Model, error) {
 			if err := f.modelErrs[id]; err != nil {
@@ -309,6 +338,23 @@ func (f *fixture) failOn(typ string) (disarm func()) {
 		defer mu.Unlock()
 		armed = false
 	}
+}
+
+// blockOn makes every append that holds an event of type typ wait inside its transaction until release; entered
+// receives once per such event as it arrives.
+func (f *fixture) blockOn(typ string) (entered <-chan struct{}, release func()) {
+	in, gate := make(chan struct{}, 8), make(chan struct{})
+	f.store.AddProjector(projectorFunc(func(_ *sql.Tx, e event.Event) error {
+		if e.Type == typ {
+			select {
+			case in <- struct{}{}:
+			default:
+			}
+			<-gate
+		}
+		return nil
+	}))
+	return in, func() { close(gate) }
 }
 
 // filesOrNil is the fixture's fake files as a Files, or a nil interface when there is none.
@@ -2844,6 +2890,149 @@ func TestNewChatIsOneTransaction(t *testing.T) {
 		ref := f.send("hi", "r2")
 		if fin := f.finished(ref.RunID); fin.State != "done" {
 			t.Fatalf("finished %+v", fin)
+		}
+	})
+}
+
+func TestDeleteChat(t *testing.T) {
+	// deleting starts DeleteChat with the writer blocked and returns once it is inside the store's delete, with the
+	// chat marked; wait gives DeleteChat's result after release.
+	deleting := func(f *fixture, chatID string) (release func(), wait func() error) {
+		f.t.Helper()
+		entered, release := f.writer.block()
+		result := make(chan error, 1)
+		go func() { result <- f.eng.DeleteChat(bg, chatID) }()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			f.t.Fatal("DeleteChat did not reach the store")
+		}
+		return release, func() error {
+			select {
+			case err := <-result:
+				return err
+			case <-time.After(5 * time.Second):
+				f.t.Fatal("DeleteChat did not return")
+				return nil
+			}
+		}
+	}
+
+	t.Run("deleting a chat with an answer streaming finishes it stopped, then removes the chat", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		f.model.holdCall(1)
+		ref := f.send("hi", "r1")
+		f.entered()
+		if err := f.eng.DeleteChat(bg, ref.ChatID); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor("chat.deleted", "")
+		fins := f.seenOf("run.finished", ref.RunID)
+		if len(fins) != 1 || decodeAs[event.RunFinished](t, fins[0]).State != string(Stopped) {
+			t.Fatalf("run.finished before chat.deleted: %+v", fins)
+		}
+		if _, _, err := f.store.Chat(bg, ref.ChatID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("Chat after delete = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("a send while the chat is being deleted is not found and appends nothing", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		release, wait := deleting(f, first.ChatID)
+		before := len(f.storedOf("run.queued"))
+		if _, err := f.eng.Start(bg, Spec{ChatID: first.ChatID, Text: "q2", RequestID: "r2"}); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Start = %v, want ErrNotFound", err)
+		}
+		if after := len(f.storedOf("run.queued")); after != before {
+			t.Errorf("run.queued grew from %d to %d", before, after)
+		}
+		release()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("Compact and Rewind during the delete are not found; a second DeleteChat is not found", func(t *testing.T) {
+		f := newFixture(t, answer("a1"))
+		first, _ := f.say("", "q1")
+		release, wait := deleting(f, first.ChatID)
+		if _, err := f.eng.Compact(bg, first.ChatID, ""); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Compact = %v, want ErrNotFound", err)
+		}
+		if _, err := f.eng.Rewind(bg, first.ChatID, first.RunID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("Rewind = %v, want ErrNotFound", err)
+		}
+		if err := f.eng.DeleteChat(bg, first.ChatID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("second DeleteChat = %v, want ErrNotFound", err)
+		}
+		release()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("an interrupted run is deleted with its chat, and Resume during the delete is not found", func(t *testing.T) {
+		f := newFixture(t, providertest.Turn{Text: []string{"cut"}, Hang: true})
+		ref := f.send("hi", "r1")
+		f.waitFor("message.delta", ref.RunID)
+		f.eng.Close()
+		f.newEngine()
+		if err := f.eng.Recover(bg); err != nil {
+			t.Fatal(err)
+		}
+		release, wait := deleting(f, ref.ChatID)
+		if err := f.eng.Resume(bg, ref.RunID); !errors.Is(err, ErrRunNotFound) {
+			t.Errorf("Resume = %v, want ErrRunNotFound", err)
+		}
+		release()
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor("chat.deleted", "")
+		if fins := f.seenOf("run.finished", ref.RunID); len(fins) != 0 {
+			t.Fatalf("run.finished stored before chat.deleted: %+v", fins)
+		}
+	})
+
+	t.Run("a cancelled wait keeps the chat", func(t *testing.T) {
+		f := newFixture(t, answer("a1"), answer("a2"))
+		f.model.holdCall(1)
+		ref := f.send("hi", "r1")
+		f.entered()
+		finishing, release := f.blockOn("run.finished")
+		ctx, cancel := context.WithCancel(bg)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- f.eng.DeleteChat(ctx, ref.ChatID) }()
+		select {
+		case <-finishing: // the worker is finishing and holds mu
+		case <-time.After(5 * time.Second):
+			t.Fatal("the run did not start finishing")
+		}
+		cancel()
+		release()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("DeleteChat = %v, want context.Canceled", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("DeleteChat did not return")
+		}
+		if _, _, err := f.store.Chat(bg, ref.ChatID); err != nil {
+			t.Fatalf("Chat after a cancelled delete = %v", err)
+		}
+		next := f.start(Spec{ChatID: ref.ChatID, Text: "again", RequestID: "r2"})
+		if fin := f.finished(next.RunID); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+	})
+
+	t.Run("a chat that does not exist is not found", func(t *testing.T) {
+		f := newFixture(t)
+		if err := f.eng.DeleteChat(bg, "missing"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("DeleteChat = %v, want ErrNotFound", err)
 		}
 	})
 }

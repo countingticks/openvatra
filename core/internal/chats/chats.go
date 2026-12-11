@@ -717,16 +717,7 @@ func isDigits(s string) bool {
 
 // Delete stops the chat's active run, waiting for it to end, then deletes the chat with its runs.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	chat, _, err := s.c.Store.Chat(ctx, id)
-	if err != nil {
-		return err
-	}
-	if chat.ActiveRun != "" {
-		if err := s.c.Engine.Stop(ctx, chat.ActiveRun); err != nil {
-			return err
-		}
-	}
-	if err := s.c.Store.DeleteChat(ctx, id); err != nil {
+	if err := s.c.Engine.DeleteChat(ctx, id); err != nil {
 		return err
 	}
 	if s.c.Files != nil {

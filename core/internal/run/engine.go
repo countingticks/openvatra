@@ -130,9 +130,10 @@ type Engine struct {
 	// mu is held while Start, Stop, Resume, Recover and a worker's finish read views and append, so a chat never
 	// gets two runs and no input is appended to a run that is finishing. It is taken before the store's append
 	// lock, never inside a projector or a bus subscriber.
-	mu      sync.Mutex
-	workers map[string]*worker
-	closed  bool
+	mu       sync.Mutex
+	workers  map[string]*worker
+	deleting map[string]bool // chat ids DeleteChat is deleting; they read as not found
+	closed   bool
 
 	livesMu sync.Mutex
 	lives   map[string]*live // the answer streaming in, per run with a worker
@@ -178,7 +179,8 @@ const (
 
 // New returns an engine; call Recover once before serving.
 func New(c Config) *Engine {
-	e := &Engine{c: c, log: c.Logger, now: c.Now, workers: map[string]*worker{}, lives: map[string]*live{}}
+	e := &Engine{c: c, log: c.Logger, now: c.Now, workers: map[string]*worker{}, deleting: map[string]bool{},
+		lives: map[string]*live{}}
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
 	}
@@ -265,7 +267,7 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 			head = append(head, *s.Options)
 		}
 	} else {
-		chat, _, err := e.c.Views.Chat(ctx, chatID)
+		chat, err := e.chatLocked(ctx, chatID)
 		if err != nil {
 			return Ref{}, err
 		}
@@ -330,7 +332,7 @@ func (e *Engine) Compact(ctx context.Context, chatID, focus string) (Ref, error)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	chat, _, err := e.c.Views.Chat(ctx, chatID)
+	chat, err := e.chatLocked(ctx, chatID)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -481,7 +483,7 @@ func (e *Engine) Rewind(ctx context.Context, chatID, runID string) (Rewound, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	chat, _, err := e.c.Views.Chat(ctx, chatID)
+	chat, err := e.chatLocked(ctx, chatID)
 	if err != nil {
 		return Rewound{}, err
 	}
@@ -693,12 +695,64 @@ func (e *Engine) Stop(ctx context.Context, runID string) error {
 	}
 }
 
+// DeleteChat stops the chat's active run, waits for its worker, then deletes the chat with its runs. While it does,
+// the chat reads as not found. A cancelled ctx while it waits leaves the run stopped and the chat in place.
+func (e *Engine) DeleteChat(ctx context.Context, chatID string) error {
+	e.mu.Lock()
+	chat, err := e.chatLocked(ctx, chatID)
+	if err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	e.deleting[chatID] = true
+	var done chan struct{}
+	if w := e.workers[chat.ActiveRun]; chat.ActiveRun != "" && w != nil {
+		w.stopped = true
+		w.cancel()
+		done = w.done
+	}
+	e.mu.Unlock()
+	unmark := func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.deleting, chatID)
+	}
+
+	// mu is not held while waiting: the worker's finish takes it.
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		if err := ctx.Err(); err != nil {
+			unmark()
+			return err
+		}
+	}
+	// An interrupted run has no worker; it goes with the chat, with no run.finished first.
+	err = e.c.Writer.DeleteChat(ctx, chatID)
+	unmark()
+	if err == nil {
+		e.log.Info("chat deleted", "chat", chatID)
+	}
+	return err
+}
+
+// chatLocked is the chat's row, or store.ErrNotFound while DeleteChat is deleting it. The caller holds mu.
+func (e *Engine) chatLocked(ctx context.Context, id string) (store.ChatRow, error) {
+	if e.deleting[id] {
+		return store.ChatRow{}, store.ErrNotFound
+	}
+	chat, _, err := e.c.Views.Chat(ctx, id)
+	return chat, err
+}
+
 // Resume restarts an interrupted run, which asks again for its unanswered input.
 func (e *Engine) Resume(ctx context.Context, runID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	row, _, err := e.c.Views.Run(ctx, runID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && e.deleting[row.ChatID]) {
 		return ErrRunNotFound
 	}
 	if err != nil {
