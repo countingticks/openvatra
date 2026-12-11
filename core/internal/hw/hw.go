@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -39,12 +40,21 @@ type GPU struct {
 	FreeBytes  uint64 `json:"freeBytes"`
 }
 
+// CPU is what core reads of the processor. Cores are physical cores; PerformanceCores is 0 unless the CPU is hybrid
+// (performance and efficiency cores), then it is the number of the fastest class.
+type CPU struct {
+	Cores            int
+	PerformanceCores int
+}
+
 // Report is the JSON of GET /api/hardware. GPU is null when there is none (or the check failed); Error says why a
 // part could not be measured, in words fit for the UI. The details go to the log.
 type Report struct {
 	GPU      *GPU   `json:"gpu"`
 	RAMBytes uint64 `json:"ramBytes"`
-	Error    string `json:"error,omitempty"`
+	// CPU is for core's own launch tuning; /api/hardware does not carry it.
+	CPU   CPU    `json:"-"`
+	Error string `json:"error,omitempty"`
 }
 
 // deviceLine matches "  Vulkan0: NVIDIA GeForce RTX 4070 SUPER (12213 MiB, 11033 MiB free)". The name is greedy
@@ -104,6 +114,7 @@ type Checker struct {
 	// Seams for tests.
 	listDevices func(ctx context.Context, path string) ([]byte, error)
 	ram         func() (uint64, error)
+	cores       func() (CPU, error)
 
 	mu     sync.Mutex // held while measuring, so parallel requests share one run
 	cached *Report
@@ -111,7 +122,7 @@ type Checker struct {
 
 // NewChecker returns a Checker that runs the llama-server at serverPath().
 func NewChecker(serverPath func() string, log *slog.Logger) *Checker {
-	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM}
+	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM, cores: cpuCores}
 }
 
 // Get returns the cached report, measuring first if there is none.
@@ -143,6 +154,12 @@ func (c *Checker) measure() Report {
 		r.RAMBytes = ram
 	}
 
+	if cpu, err := c.cores(); err != nil {
+		c.log.Info("hardware check: CPU cores unreadable", "err", err)
+	} else {
+		r.CPU = cpu
+	}
+
 	path := c.serverPath()
 	configured := path != ""
 	if !configured {
@@ -170,6 +187,40 @@ func (c *Checker) measure() Report {
 		c.cached = &r
 	}
 	return r
+}
+
+// parseCores reads the records GetLogicalProcessorInformationEx(RelationProcessorCore) returns. Each starts with
+// Relationship (uint32) and Size (uint32); a processor-core record (Relationship 0) then holds Flags and
+// EfficiencyClass bytes. It is platform-independent so tests can feed it bytes.
+func parseCores(buf []byte) CPU {
+	var classes []byte
+	for off := 0; off+8 <= len(buf); {
+		size := int(binary.LittleEndian.Uint32(buf[off+4:]))
+		if size < 10 || off+size > len(buf) {
+			break
+		}
+		if binary.LittleEndian.Uint32(buf[off:]) == 0 {
+			classes = append(classes, buf[off+9])
+		}
+		off += size
+	}
+	cpu := CPU{Cores: len(classes)}
+	var top byte
+	hybrid := false
+	for _, c := range classes {
+		if c != classes[0] {
+			hybrid = true
+		}
+		top = max(top, c)
+	}
+	if hybrid {
+		for _, c := range classes {
+			if c == top {
+				cpu.PerformanceCores++
+			}
+		}
+	}
+	return cpu
 }
 
 func runListDevices(ctx context.Context, path string) ([]byte, error) {
