@@ -571,6 +571,79 @@ describe('Composer attachments', () => {
     })
   })
 
+  describe('removing a chip', () => {
+    const deletes = (http: ReturnType<typeof renderWithStore>['coreHttp']): string[] =>
+      http.requests
+        .filter((r) => r.method === 'DELETE' && r.url.includes('/api/attachments/'))
+        .map((r) => new URL(r.url).pathname)
+    const remove = (name = 'notes.txt'): void => {
+      fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }))
+    }
+
+    it('x on an uploaded chip deletes its upload in core', async () => {
+      const { coreHttp } = await showUploading()
+      coreHttp.respond('DELETE', '/api/attachments/a1', () => ({ status: 204 }))
+      pick(file())
+      await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
+
+      remove()
+
+      await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/attachments/a1']))
+      expect(screen.queryByRole('list', { name: 'Attached files' })).not.toBeInTheDocument()
+    })
+
+    it('x on a chip still uploading deletes the upload once it answers', async () => {
+      const { coreHttp } = await showUploading()
+      coreHttp.respond('DELETE', '/api/attachments/a1', () => ({ status: 204 }))
+      pick(file())
+
+      remove()
+
+      expect(screen.queryByRole('list', { name: 'Attached files' })).not.toBeInTheDocument()
+      await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/attachments/a1']))
+    })
+
+    it('a refused delete still removes the chip and shows nothing', async () => {
+      const { coreHttp } = await showUploading()
+      coreHttp.respond('DELETE', '/api/attachments/a1', () => ({
+        status: 409,
+        body: { error: 'attachment_in_use', message: 'In use.' }
+      }))
+      pick(file())
+      await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
+
+      remove()
+
+      await waitFor(() => expect(deletes(coreHttp)).toHaveLength(1))
+      expect(screen.queryByRole('list', { name: 'Attached files' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('x on a failed chip sends no delete', async () => {
+      const { coreHttp } = await showReady()
+      refuse(coreHttp, "This file type can't be attached.")
+      pick(file('pic.gif'))
+      await screen.findByText("This file type can't be attached.")
+
+      remove('pic.gif')
+
+      expect(deletes(coreHttp)).toEqual([])
+    })
+
+    it('sending clears the chips without deleting them', async () => {
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      const { coreHttp } = await showUploading(onSend)
+      pick(file())
+      await waitFor(() => expect(screen.queryAllByRole('status', { name: /Uploading/ })).toHaveLength(0))
+      fireEvent.change(box(), { target: { value: 'hi' } })
+
+      fireEvent.keyDown(box(), { key: 'Enter' })
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled())
+      expect(deletes(coreHttp)).toEqual([])
+    })
+  })
+
   it('refuses an 11th file without uploading it', async () => {
     const { coreHttp } = await showUploading()
 
