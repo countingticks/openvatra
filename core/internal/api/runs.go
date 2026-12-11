@@ -173,6 +173,14 @@ type ContextUse struct {
 	Parts ContextParts `json:"parts" doc:"may sum to a little more or less than used: used is the estimate"`
 }
 
+// ChatContextBody documents chat.context's data (event.ChatContext) with the transcript's ContextParts schema.
+type ChatContextBody struct {
+	ChatID string       `json:"chatId"`
+	Used   int          `json:"used"`
+	Size   int          `json:"size" doc:"0 when the chat's model is not installed"`
+	Parts  ContextParts `json:"parts"`
+}
+
 type Transcript struct {
 	Seq       int64            `json:"seq"`
 	Items     []TranscriptItem `json:"items"`

@@ -268,3 +268,40 @@ func counterValue(t *testing.T, e Event) int {
 	}
 	return c.N
 }
+
+func TestBusDropsADeletedChatsRetainedValues(t *testing.T) {
+	b := NewBus(8)
+	b.Publish(
+		ev("chat:c1", ChatContext{ChatID: "c1", Used: 10}),
+		ev("chat:c2", ChatContext{ChatID: "c2", Used: 20}),
+		ev("chat:c1", gauge{1}),
+	)
+	_, ch, cancel := b.Subscribe(Filter{})
+	defer cancel()
+
+	b.Publish(ev("system", ChatDeleted{ChatID: "c1"}))
+
+	if e, ok := recv(t, ch); !ok || e.Type != "chat.deleted" {
+		t.Errorf("existing subscriber got %+v, open %v; want chat.deleted", e, ok)
+	}
+	retained, _, cancel2 := b.Subscribe(Filter{})
+	cancel2()
+	want := []string{`chat:c2 chat.context {"chatId":"c2","used":20,"size":0,"parts":{"system":0,"messages":0,"messageCount":0,"search":0,"files":0}}`}
+	if got := describeAll(retained); !slices.Equal(got, want) {
+		t.Errorf("retained %v, want %v", got, want)
+	}
+}
+
+func TestBusKeepsRetainedValuesWhenChatDeletedHasNoChat(t *testing.T) {
+	b := NewBus(8)
+	b.Publish(ev("chat:c1", gauge{1}))
+	deleted := ev("system", ChatDeleted{})
+	deleted.Data = json.RawMessage(`{}`)
+	b.Publish(deleted)
+
+	retained, _, cancel := b.Subscribe(Filter{})
+	cancel()
+	if got := describeAll(retained); !slices.Equal(got, []string{`chat:c1 test.gauge {"n":1}`}) {
+		t.Errorf("retained %v, want the gauge kept", got)
+	}
+}

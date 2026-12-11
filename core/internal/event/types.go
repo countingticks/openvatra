@@ -398,10 +398,31 @@ type SchedState struct {
 
 func (SchedState) EventType() Type { return Type{Name: "sched.state", V: 1, Class: Retained} }
 
+// ChatContextParts is where a chat's next prompt's tokens go.
+type ChatContextParts struct {
+	System       int `json:"system"`
+	Messages     int `json:"messages"`
+	MessageCount int `json:"messageCount"`
+	Search       int `json:"search"`
+	Files        int `json:"files"`
+}
+
+// ChatContext is the chat's next prompt size, where its tokens go and its model's context size, as
+// GET /api/chats/{id}/messages gives them.
+type ChatContext struct {
+	ChatID string           `json:"chatId"`
+	Used   int              `json:"used"`
+	Size   int              `json:"size"`
+	Parts  ChatContextParts `json:"parts"`
+}
+
+func (ChatContext) EventType() Type { return Type{Name: "chat.context", V: 1, Class: Retained} }
+
 // Types lists every payload type. A new type is added here and to api's eventDocs (a test checks both).
 var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
 	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, ChatBranched{}, TurnRetracted{}, ChatDeleted{},
+	ChatContext{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
 	CompactRequested{}, CompactionFailed{}, CompactionSkipped{},

@@ -78,8 +78,15 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: st})
 	eng := run.New(run.Config{
 		Log: st.Log(), Views: st, Writer: st, Chat: model, Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: files,
+		// The context size is the installed model's when it sets one.
 		Model: func(_ context.Context, id string) (provider.Model, error) {
-			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			size := 8192
+			if i := slices.IndexFunc(f.list, func(m provider.Model) bool { return m.ID == id }); i >= 0 && f.list[i].Context != 0 {
+				size = f.list[i].Context
+			}
+			return provider.Model{ID: id, Kind: provider.ModelChat, Context: size}, nil
 		},
 	})
 	t.Cleanup(func() {
@@ -665,6 +672,99 @@ func TestContextOfAnUnknownChatIsErrNotFound(t *testing.T) {
 	f := newFixture(t, installed)
 	if _, err := f.svc.Context(bg, "nope"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v, want store.ErrNotFound", err)
+	}
+}
+
+// retainedContext is the log's retained chat.context for chatID, as a client subscribing now would get it.
+func (f *fixture) retainedContext(chatID string) (event.ChatContext, bool) {
+	f.t.Helper()
+	filter, err := event.ParseFilter("chat:" + chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	retained, _, cancel := f.store.Log().Subscribe(filter)
+	cancel()
+	for _, e := range retained {
+		if e.Type == "chat.context" {
+			var c event.ChatContext
+			if err := json.Unmarshal(e.Data, &c); err != nil {
+				f.t.Fatal(err)
+			}
+			return c, true
+		}
+	}
+	return event.ChatContext{}, false
+}
+
+// wantContext is Service.Context for chatID as the chat.context it publishes.
+func (f *fixture) wantContext(chatID string) event.ChatContext {
+	f.t.Helper()
+	use, err := f.svc.Context(bg, chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return event.ChatContext{ChatID: chatID, Used: use.Used, Size: use.Size, Parts: event.ChatContextParts{
+		System: use.Parts.System, Messages: use.Parts.Messages, MessageCount: use.Parts.MessageCount,
+		Search: use.Parts.Search, Files: use.Parts.Files}}
+}
+
+// publishedContexts is how many chat.context events the fixture's subscription holds right now, read without waiting.
+func (f *fixture) publishedContexts() int {
+	n := 0
+	for {
+		select {
+		case e := <-f.events:
+			if e.Type == "chat.context" {
+				n++
+			}
+		default:
+			return n
+		}
+	}
+}
+
+func TestUpdateToAnotherModelPublishesTheChatsContext(t *testing.T) {
+	f := newFixture(t, []provider.Model{{ID: "m1", Kind: provider.ModelChat, Context: 8192},
+		{ID: "m2", Kind: provider.ModelChat, Context: 16384}}, answer)
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+
+	model := "m2"
+	if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Model: &model}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := f.retainedContext(ref.ChatID)
+	if want := f.wantContext(ref.ChatID); !ok || got != want || got.Size != 16384 {
+		t.Errorf("retained %+v (%v), want %+v with size 16384", got, ok, want)
+	}
+}
+
+func TestUpdateOfTheSameOptionsOrOnlyTheTitlePublishesNoContext(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+	f.publishedContexts()
+
+	options, title := f.chatOptions(ref.ChatID), "Trip"
+	for name, c := range map[string]ChatChange{"same options": {Options: &options}, "title": {Title: &title}} {
+		if _, _, err := f.svc.Update(bg, ref.ChatID, c); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.publishedContexts(); n != 0 {
+			t.Errorf("%s: %d chat.context published, want none", name, n)
+		}
+	}
+}
+
+func TestBranchPublishesTheNewChatsContext(t *testing.T) {
+	f := newFixture(t, installed)
+	src := f.seedChat("Trip")
+	_, seqs := f.seedRun(src, "m1", runDone, seedInput(src, "one"), seedAnswer(src, "a1", false))
+
+	id := f.branch(src, seqs[1])
+	got, ok := f.retainedContext(id)
+	if want := f.wantContext(id); !ok || got != want {
+		t.Errorf("retained %+v (%v), want %+v", got, ok, want)
 	}
 }
 

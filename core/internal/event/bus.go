@@ -2,6 +2,7 @@ package event
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"sync"
 )
@@ -31,11 +32,15 @@ func NewBus(buffer int) *Bus {
 }
 
 // Publish fans events out without blocking. A Retained event also replaces the kept value for its (stream, type).
+// A chat's chat.deleted first drops every retained value of chat:<id>, so a deleted chat's values are never replayed.
 // A subscriber whose buffer is full has fallen behind: its channel is closed and it is removed.
 func (b *Bus) Publish(events ...Event) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, e := range events {
+		if e.Stream == "system" && e.Type == (ChatDeleted{}).EventType().Name {
+			b.dropChatLocked(e)
+		}
 		if e.Class() == Retained {
 			b.retained[retainedKey{e.Stream, e.Type}] = e
 		}
@@ -49,6 +54,20 @@ func (b *Bus) Publish(events ...Event) {
 				delete(b.subs, s)
 				close(s.ch)
 			}
+		}
+	}
+}
+
+// dropChatLocked removes the retained values of the chat a chat.deleted names; bad data removes nothing.
+func (b *Bus) dropChatLocked(e Event) {
+	var d ChatDeleted
+	if json.Unmarshal(e.Data, &d) != nil || d.ChatID == "" {
+		return
+	}
+	stream := "chat:" + d.ChatID
+	for k := range b.retained {
+		if k.stream == stream {
+			delete(b.retained, k)
 		}
 	}
 }

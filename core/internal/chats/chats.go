@@ -455,6 +455,10 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 	if options != nil {
 		s.rememberOptions(*options)
 	}
+	// A title alone leaves the next prompt as it was.
+	if model != nil || options != nil {
+		s.c.Engine.PublishContext(ctx, id)
+	}
 	return s.c.Store.Chat(ctx, id)
 }
 
@@ -557,6 +561,7 @@ func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChat
 		}
 		return "", 0, err
 	}
+	s.c.Engine.PublishContext(ctx, newChatID)
 	return newChatID, events[len(events)-1].Seq, nil
 }
 

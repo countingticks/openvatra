@@ -140,6 +140,10 @@ type Engine struct {
 
 	livesMu sync.Mutex
 	lives   map[string]*live // the answer streaming in, per run with a worker
+
+	// ctxMu is held while one chat's context is computed and published, so the last value published read the last
+	// append; taken with no other engine lock held.
+	ctxMu sync.Mutex
 }
 
 type worker struct {
@@ -257,19 +261,34 @@ func (e *Engine) Start(ctx context.Context, s Spec) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
+	ref, appended, err := e.start(ctx, s)
+	if appended {
+		e.PublishContext(ctx, ref.ChatID)
+	}
+	return ref, err
+}
 
+// start is Start under mu; appended is true when it appended the send (not when the request was already sent).
+func (e *Engine) start(ctx context.Context, s Spec) (ref Ref, appended bool, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if ref, ok, err := e.c.Views.Request(ctx, s.RequestID); err != nil {
-		return Ref{}, err
+		return Ref{}, false, err
 	} else if ok {
 		row, _, err := e.c.Views.Run(ctx, ref.RunID)
 		if err != nil {
-			return Ref{}, err
+			return Ref{}, false, err
 		}
-		return Ref{RunID: ref.RunID, ChatID: ref.ChatID, Seq: row.LastSeq}, nil
+		return Ref{RunID: ref.RunID, ChatID: ref.ChatID, Seq: row.LastSeq}, false, nil
 	}
+	ref, err = e.appendSendLocked(ctx, s)
+	return ref, err == nil, err
+}
 
+// appendSendLocked appends s as a new chat, a new run, a replacement or an input to the active run. The caller
+// holds mu.
+func (e *Engine) appendSendLocked(ctx context.Context, s Spec) (Ref, error) {
+	var err error
 	chatID, model := s.ChatID, s.Model
 	var sent []event.Attachment
 	// The chat's events appended before the run's: a new chat's first events, or an existing chat's model change.
@@ -506,6 +525,15 @@ func (e *Engine) Rewind(ctx context.Context, chatID, runID string) (Rewound, err
 	if runID == "" {
 		return Rewound{}, ErrBadInput
 	}
+	r, err := e.rewind(ctx, chatID, runID)
+	if err == nil {
+		e.PublishContext(ctx, chatID)
+	}
+	return r, err
+}
+
+// rewind is Rewind under mu.
+func (e *Engine) rewind(ctx context.Context, chatID, runID string) (Rewound, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	chat, err := e.chatLocked(ctx, chatID)
@@ -885,6 +913,23 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 	return ContextUse{Used: plan.Tokens, Size: size, Parts: plan.Parts}, nil
 }
 
+// PublishContext publishes the chat's ContextUse as a retained chat.context. A caller calls it right after an append
+// that changes what the chat's next prompt holds, with no engine lock held. A chat deleted meanwhile publishes nothing.
+func (e *Engine) PublishContext(ctx context.Context, chatID string) {
+	e.ctxMu.Lock()
+	defer e.ctxMu.Unlock()
+	use, err := e.ContextUse(context.WithoutCancel(ctx), chatID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			e.log.Warn("chat context", "chat", chatID, "err", err)
+		}
+		return
+	}
+	e.c.Log.Publish("chat:"+chatID, event.ChatContext{ChatID: chatID, Used: use.Used, Size: use.Size,
+		Parts: event.ChatContextParts{System: use.Parts.System, Messages: use.Parts.Messages,
+			MessageCount: use.Parts.MessageCount, Search: use.Parts.Search, Files: use.Parts.Files}})
+}
+
 // Close cancels every worker's step without writing events and waits for the workers to exit; their runs stay
 // open for the next core's Recover.
 func (e *Engine) Close() {
@@ -1240,6 +1285,7 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	if _, err := e.appendCompleted(w.ctx, st, withSearch(parts), cutShort, stats); err != nil {
 		return st, stepOutcome{end: true, err: w.ctxErr(err)}
 	}
+	e.PublishContext(w.ctx, st.ChatID)
 	e.log.Info("run answered", "run", st.ID, "chat", st.ChatID, "promptTokens", stats.PromptTokens,
 		"answerTokens", stats.AnswerTokens, "exact", stats.Exact, "durationMs", stats.DurationMs)
 
@@ -1522,6 +1568,7 @@ func (e *Engine) compact(w *worker, lease sched.Lease, st State, in budget.Input
 		return in, err
 	}
 	out.Summary.Seq = events[0].Seq
+	e.PublishContext(w.ctx, st.ChatID)
 	e.log.Info("run compacted", "run", st.ID, "chat", st.ChatID, "tokensBefore", plan.Tokens, "tokensAfter", after,
 		"pieces", len(pieces))
 	return out, nil
@@ -1578,45 +1625,55 @@ func (e *Engine) workerLive(runID string) *live {
 // finishes failed. Partial text is stored first in the last two cases.
 func (e *Engine) exit(w *worker, st State, partial *partialAnswer, err error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.endLocked(w, st, partial, err)
+	wrote := e.endLocked(w, st, partial, err)
+	e.mu.Unlock()
+	if wrote {
+		e.PublishContext(context.Background(), st.ChatID)
+	}
 }
 
-func (e *Engine) endLocked(w *worker, st State, partial *partialAnswer, err error) {
+// endLocked finishes the run stopped or failed and forgets the worker; it reports whether it wrote any of the end.
+func (e *Engine) endLocked(w *worker, st State, partial *partialAnswer, err error) bool {
 	defer e.removeLocked(w)
 	if st.ChatID == "" {
 		e.log.Error("run could not be read", "run", w.runID, "err", err)
-		return
+		return false
 	}
 	switch {
 	case w.stopped:
-		e.writeEnd(st, event.RunFinished{ChatID: st.ChatID, State: string(Stopped)}, partial)
+		return e.writeEnd(st, event.RunFinished{ChatID: st.ChatID, State: string(Stopped)}, partial)
 	case err != nil:
 		runErr := failure(err)
 		e.log.Warn("run step failed", "run", st.ID, "chat", st.ChatID, "code", runErr.Code, "err", err)
-		e.writeEnd(st, event.RunFinished{ChatID: st.ChatID, State: string(Failed), Error: runErr}, partial)
+		return e.writeEnd(st, event.RunFinished{ChatID: st.ChatID, State: string(Failed), Error: runErr}, partial)
 	default:
 		// Close: the run stays open for Recover.
+		return false
 	}
 }
 
-// writeEnd appends the partial answer, if any, then run.finished. The caller holds mu.
-func (e *Engine) writeEnd(st State, fin event.RunFinished, partial *partialAnswer) {
+// writeEnd appends the partial answer, if any, then run.finished, and reports whether either landed. The caller
+// holds mu.
+func (e *Engine) writeEnd(st State, fin event.RunFinished, partial *partialAnswer) bool {
 	ctx := context.Background() // the step context is cancelled by now; these writes must still land
+	wrote := false
 	if partial != nil {
 		if _, err := e.appendCompleted(ctx, st, partial.parts, true, partial.stats); err != nil {
 			e.log.Error("run partial answer not stored", "run", st.ID, "err", err)
+		} else {
+			wrote = true
 		}
 	}
 	if _, err := e.c.Log.Append(ctx, "run:"+st.ID, fin); err != nil {
 		e.log.Error("run finish not stored", "run", st.ID, "err", err)
-		return
+		return wrote
 	}
 	code := ""
 	if fin.Error != nil {
 		code = fin.Error.Code
 	}
 	e.log.Info("run finished", "run", st.ID, "chat", st.ChatID, "state", fin.State, "code", code)
+	return true
 }
 
 func failure(err error) *event.RunError {

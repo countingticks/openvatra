@@ -81,8 +81,8 @@ func TestDocumentListsEveryRoute(t *testing.T) {
 func TestDocumentEvents(t *testing.T) {
 	doc := decodeDoc(t, Document(Deps{}))
 	schemas := at(t, doc, "components", "schemas")
-	if n := len(at(t, schemas, "Event", "oneOf").([]any)); n != 29 {
-		t.Errorf("Event.oneOf has %d branches, want 29", n)
+	if n := len(at(t, schemas, "Event", "oneOf").([]any)); n != 30 {
+		t.Errorf("Event.oneOf has %d branches, want 30", n)
 	}
 	for _, name := range []string{"ConfigChangedEvent", "ModelStateEvent", "DownloadProgressEvent", "MessageCompletedEvent", "SchedStateEvent"} {
 		at(t, schemas, name)
