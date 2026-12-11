@@ -445,6 +445,13 @@ func TestSpecFor(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the choice's cache pair", func(t *testing.T) {
+		paired := *choice
+		paired.CacheK, paired.CacheV = "q8_0", "q4_0"
+		if got := specFor(resolved(""), m, false, &paired, gpu12); got.CacheK != "q8_0" || got.CacheV != "q4_0" {
+			t.Fatalf("spec = %+v, want q8_0/q4_0", got)
+		}
+	})
 }
 
 // plain is a needsFor that answers the same whatever the spec.

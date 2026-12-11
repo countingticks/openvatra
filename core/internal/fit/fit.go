@@ -55,6 +55,22 @@ type Choice struct {
 	ExpertLayers    int `json:"expertLayers,omitempty"`
 	// TokensPerSecond is how fast answers came on this size and placement; 0 = not known.
 	TokensPerSecond float64 `json:"tokensPerSecond"`
+	// CacheK and CacheV are the KV cache types the choice was built with; internal until a model option shows them
+	// (decision 50).
+	CacheK string `json:"-"`
+	CacheV string `json:"-"`
+}
+
+// CachePair is a KV cache's key and value types, as llama-server spells them.
+type CachePair struct{ K, V string }
+
+// Pairs are the cache pairs fit tries for the GPU, largest first. mixed allows q8_0 keys with q4_0 values, which
+// only some builds can run (decision 51).
+func Pairs(mixed bool) []CachePair {
+	if mixed {
+		return []CachePair{{"q8_0", "q8_0"}, {"q8_0", "q4_0"}, {"q4_0", "q4_0"}}
+	}
+	return []CachePair{{"q8_0", "q8_0"}, {"q4_0", "q4_0"}}
 }
 
 // PlacementName is the inverse of Choice.Spec.
@@ -87,13 +103,18 @@ func (c Choice) Spec() engine.Placement {
 func MoE(shape engine.Shape) bool { return shape.ExpertBytes > 0 }
 
 // Auto chooses both the context size and the placement.
-func Auto(shape engine.Shape, r hw.Report, needs Needs) Choice {
-	return Check(shape, r, needs, 0, PlaceAuto)
+func Auto(shape engine.Shape, r hw.Report, needs Needs, pairs []CachePair) Choice {
+	return Check(shape, r, needs, 0, PlaceAuto, pairs)
 }
 
-// Check chooses what the user left open. context 0 is auto; placement "" or "auto" is auto.
-func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement string) Choice {
-	f := fitter{shape: shape, r: r, needs: needs}
+// Check chooses what the user left open. context 0 is auto; placement "" or "auto" is auto. pairs are the KV cache
+// pairs the gpu placement may step through before a model leaves the GPU (decision 47); nil or empty is q8_0/q8_0
+// only. Every other placement uses pairs[0].
+func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement string, pairs []CachePair) Choice {
+	if len(pairs) == 0 {
+		pairs = []CachePair{{"q8_0", "q8_0"}}
+	}
+	f := fitter{shape: shape, r: r, needs: needs, pairs: pairs, pair: pairs[0]}
 	if placement == "" {
 		placement = PlaceAuto
 	}
@@ -117,6 +138,8 @@ func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement 
 		c = f.autoContext(placement)
 	case placement == PlaceAuto:
 		c = f.autoPlacement(context)
+	case placement == PlaceGPU:
+		c, _ = f.gpuAt(context)
 	default:
 		c = f.eval(context, placement)
 	}
@@ -128,11 +151,24 @@ type fitter struct {
 	shape engine.Shape
 	r     hw.Report
 	needs Needs
+	pairs []CachePair // the gpu placement's steps, never empty
+	pair  CachePair   // the pair every spec is built with
+}
+
+// at is f building its specs with pair p.
+func (f fitter) at(p CachePair) fitter {
+	f.pair = p
+	return f
+}
+
+// spec is what f asks needs about: the shape at context and placement, with f's cache pair.
+func (f fitter) spec(context int, p engine.Placement) engine.Spec {
+	return engine.Spec{Shape: f.shape, Context: context, Placement: p, CacheK: f.pair.K, CacheV: f.pair.V}
 }
 
 // known: there is an estimate and something to compare it with.
 func (f fitter) known() bool {
-	probe := f.needs(engine.Spec{Shape: f.shape, Context: Steps[0], Placement: engine.Placement{Kind: engine.PlaceGPU}})
+	probe := f.needs(f.spec(Steps[0], engine.Placement{Kind: engine.PlaceGPU}))
 	return probe.Known && (f.r.GPU != nil || f.r.RAMBytes > 0)
 }
 
@@ -150,7 +186,8 @@ func (f fitter) unknown(context int, placement string, capped bool) Choice {
 	if placement != PlaceCPU && placement != PlaceExperts {
 		placement = PlaceGPU // layers can't be counted without the estimate, auto has nothing to go on
 	}
-	return Choice{Context: context, Placement: placement, Fit: FitUnknown, Source: "unknown", Capped: capped}
+	return Choice{Context: context, Placement: placement, Fit: FitUnknown, Source: "unknown", Capped: capped,
+		CacheK: f.pair.K, CacheV: f.pair.V}
 }
 
 // steps are the context sizes to try for this model.
@@ -200,7 +237,7 @@ func (f fitter) eval(context int, placement string) Choice {
 
 func (f fitter) build(context int, placement string, layers int) Choice {
 	p := Choice{Placement: placement, Layers: layers}.Spec()
-	res := f.needs(engine.Spec{Shape: f.shape, Context: context, Placement: p})
+	res := f.needs(f.spec(context, p))
 	fit, tooBig := "", false
 	if placement == PlaceExperts && res.Source == "estimate" {
 		res, tooBig = f.spreadExperts(res)
@@ -211,7 +248,7 @@ func (f fitter) build(context int, placement string, layers int) Choice {
 	c := Choice{
 		Context: context, Placement: placement, Layers: layers, Fit: fit,
 		VRAMBytes: res.VRAMBytes, RAMBytes: res.RAMBytes, Source: res.Source,
-		TokensPerSecond: res.TokensPerSecond,
+		TokensPerSecond: res.TokensPerSecond, CacheK: f.pair.K, CacheV: f.pair.V,
 	}
 	if placement == PlaceExperts && res.GPUExpertLayers > 0 {
 		c.GPUExpertLayers, c.ExpertLayers = res.GPUExpertLayers, f.shape.Layers
@@ -239,7 +276,7 @@ func (f fitter) layersThatFit(context int) int {
 		return 0
 	}
 	for n := f.shape.Layers - 1; n > 0; n-- {
-		res := f.needs(engine.Spec{Shape: f.shape, Context: context, Placement: engine.Placement{Kind: engine.PlaceLayers, Layers: n}})
+		res := f.needs(f.spec(context, engine.Placement{Kind: engine.PlaceLayers, Layers: n}))
 		if res.VRAMBytes*10 <= f.vram()*9 {
 			return n
 		}
@@ -267,30 +304,56 @@ func (f fitter) largest(placement string) (Choice, bool) {
 	return Choice{}, false
 }
 
+// largestOnGPU is the gpu placement's largest fitting step at the first cache pair that has one: a smaller context
+// at a bigger cache beats a larger one at a smaller cache (decision 47).
+func (f fitter) largestOnGPU() (Choice, bool) {
+	for _, p := range f.pairs {
+		if c, ok := f.at(p).largest(PlaceGPU); ok {
+			return c, true
+		}
+	}
+	return Choice{}, false
+}
+
+// gpuAt is the gpu placement at context with the first cache pair that fits; at pairs[0], too big, when none does.
+func (f fitter) gpuAt(context int) (Choice, bool) {
+	for _, p := range f.pairs {
+		if c := f.at(p).eval(context, PlaceGPU); fitsWell(c) {
+			return c, true
+		}
+	}
+	return f.eval(context, PlaceGPU), false
+}
+
 // autoBoth is decision 2, and decision 44 for a mixture of experts.
 func (f fitter) autoBoth() Choice {
 	if MoE(f.shape) && f.r.GPU != nil {
 		return f.autoExperts()
 	}
-	if a, ok := f.largest(PlaceGPU); ok {
+	if a, ok := f.largestOnGPU(); ok {
 		return a
 	}
 	return f.offload(f.steps()[0])
 }
 
 // autoExperts is experts at the larger of the biggest step the whole model fits at and the biggest step up to
-// expertsCap its experts can split at; the smallest step, too big, when neither exists.
+// expertsCap its experts can split at; the smallest step, too big, when neither exists. Experts always use pairs[0];
+// a whole model that fits the GPU only at a smaller cache stays on the GPU at that cache when the experts don't give
+// a larger step.
 func (f fitter) autoExperts() Choice {
 	best := 0
-	if a, ok := f.largest(PlaceGPU); ok {
-		best = a.Context
+	gpu, onGPU := f.largestOnGPU()
+	if onGPU {
+		best = gpu.Context
 	}
 	steps := f.steps()
 	for i := len(steps) - 1; i >= 0; i-- {
 		if steps[i] <= expertsCap && steps[i] > best && fitsWell(f.eval(steps[i], PlaceExperts)) {
-			best = steps[i]
-			break
+			return f.eval(steps[i], PlaceExperts)
 		}
+	}
+	if onGPU && (CachePair{gpu.CacheK, gpu.CacheV}) != f.pair {
+		return gpu
 	}
 	if best == 0 {
 		best = steps[0]
@@ -298,24 +361,29 @@ func (f fitter) autoExperts() Choice {
 	return f.eval(best, PlaceExperts)
 }
 
-// autoContext is decision 24: the largest step that fits the placement, else the smallest, too big.
+// autoContext is decision 24: the largest step that fits the placement, else the smallest, too big. The gpu
+// placement steps the cache down first.
 func (f fitter) autoContext(placement string) Choice {
 	if placement == PlaceExperts && f.r.GPU != nil {
 		return f.autoExperts()
 	}
-	if c, ok := f.largest(placement); ok {
+	if placement == PlaceGPU {
+		if c, ok := f.largestOnGPU(); ok {
+			return c
+		}
+	} else if c, ok := f.largest(placement); ok {
 		return c
 	}
 	return f.eval(f.steps()[0], placement)
 }
 
 // autoPlacement: a mixture of experts on a GPU splits its experts at the user's size, whatever it costs; a dense
-// model takes the GPU when it fits, else the offload.
+// model takes the GPU at the first cache pair that fits, else the offload.
 func (f fitter) autoPlacement(context int) Choice {
 	if MoE(f.shape) && f.r.GPU != nil {
 		return f.eval(context, PlaceExperts)
 	}
-	if c := f.eval(context, PlaceGPU); fitsWell(c) {
+	if c, ok := f.gpuAt(context); ok {
 		return c
 	}
 	return f.offload(context)

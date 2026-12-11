@@ -302,7 +302,7 @@ func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor,
 	if m.Kind != models.KindChat {
 		return nil
 	}
-	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil, r)), context, placement)
+	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil, r)), context, placement, nil)
 	return &choice
 }
 
@@ -320,6 +320,7 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 		spec.UBatch = llamaserver.UBatch(vram)
 		if choice != nil {
 			spec.Context, spec.Placement = choice.Context, choice.Spec()
+			spec.CacheK, spec.CacheV = choice.CacheK, choice.CacheV
 		}
 		// Embedding servers never take images, so a projector would only cost memory there.
 		if c.UseMMProj(m.ID) {
