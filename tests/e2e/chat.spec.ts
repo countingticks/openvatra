@@ -158,7 +158,7 @@ test('an answer keeps streaming through a hidden window and a reloaded page', as
   await expect.poll(savedRoute).toMatch(/^chat\//)
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show())
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive())
   await mainWindow.reload()
 
   // The same chat opens, and its answer arrives whole: what the partial held plus the deltas after it, once each.
@@ -190,8 +190,10 @@ test('a chat keeps its model-made title across a restart and opens from the side
 })
 
 test('Copy puts the answer on the clipboard, and deleting the open chat opens a new one', async () => {
-  // navigator.clipboard refuses a page without focus.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus())
+  // navigator.clipboard refuses a page without focus; emulate it rather than focus the window, which would take
+  // the developer's focus.
+  const cdp = await mainWindow.context().newCDPSession(mainWindow)
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   const heading = mainWindow.getByRole('heading', { level: 1 })
   const title = (await heading.textContent()) ?? ''
   const conversation = mainWindow.getByRole('log', { name: 'Conversation' })

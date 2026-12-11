@@ -18,7 +18,7 @@ import { createSettingsStore } from './settingsStore'
 import { applyTheme } from './theme'
 import { type AppTray, createTray } from './tray'
 import { devServerOrigin } from './urlPolicy'
-import { createMainWindow, hideOnClose } from './window'
+import { createMainWindow, hideOnClose, isE2eRun, showWindow } from './window'
 
 // The only URL the app window may show: the dev server while developing, the bundled index.html otherwise.
 const appUrl =
@@ -109,8 +109,8 @@ let quitting = false
 function focusMainWindow(): void {
   if (!mainWindow) return
   if (mainWindow.isMinimized()) mainWindow.restore()
-  mainWindow.show()
-  mainWindow.focus()
+  showWindow(mainWindow)
+  if (!isE2eRun()) mainWindow.focus()
 }
 
 /** Settings are read before the first window, which will need them (theme, size). */

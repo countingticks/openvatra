@@ -57,7 +57,7 @@ test('closing the window hides it to the tray instead of quitting', async () => 
   await expect.poll(() => settingsOnDisk()).toMatchObject({ closeToTrayNoticeShown: true })
 
   // Core keeps running behind the hidden window: the same one is there when it comes back.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show())
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive())
   expect(await corePid()).toBe(pidBefore)
   // Hidden again, for the next test to bring back.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
