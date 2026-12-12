@@ -548,6 +548,27 @@ describe('the installed list', () => {
         await waitFor(() => expect(putValues(coreHttp)).toHaveLength(1))
         expect(putValues(coreHttp)[0]?.options).toEqual({})
       })
+
+      it('says Auto was turned off because it was slower on this PC', async () => {
+        const turnedOff: ModelInfo = { ...qwen, context: { ...choice(32768), speculativeOff: true } }
+        const { group } = await openOptionsOf(turnedOff)
+
+        expect(within(fasterGroup(group)).getByRole('radio', { name: 'Auto' })).toBeChecked()
+        expect(
+          within(group).getByText(
+            'Off: it was slower on this PC. It is tried again with the next engine update.'
+          )
+        ).toBeInTheDocument()
+        expect(within(group).queryByText(/Guesses the next words/)).not.toBeInTheDocument()
+      })
+
+      it('keeps the usual hint when Off is stored', async () => {
+        const turnedOff: ModelInfo = { ...qwen, context: { ...choice(32768), speculativeOff: true } }
+        const { group } = await openOptionsOf(turnedOff, { [qwen.id]: { speculative: 'off' } })
+
+        expect(within(fasterGroup(group)).getByRole('radio', { name: 'Off' })).toBeChecked()
+        expect(within(group).getByText(/Guesses the next words and checks them/)).toBeInTheDocument()
+      })
     })
 
     it('offers experts on the CPU to a mixture-of-experts model and layers to the others', async () => {
