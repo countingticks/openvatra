@@ -15,6 +15,7 @@ import { ChatScreen } from '@app/features/chat'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { navigated, selectCanGoBack, selectRoute, sidebarToggled } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
+import { endFakeFrames } from '../../../endFakeFrames'
 import { renderWithStore } from '../../../renderWithStore'
 import { showHint } from '../../../showHint'
 
@@ -166,7 +167,7 @@ describe('ChatScreen', () => {
   })
 
   afterEach(() => {
-    vi.useRealTimers()
+    endFakeFrames()
     vi.restoreAllMocks()
   })
 
@@ -1742,7 +1743,7 @@ describe('ChatScreen image warning', () => {
   })
 
   afterEach(() => {
-    vi.useRealTimers()
+    endFakeFrames()
     vi.restoreAllMocks()
   })
 

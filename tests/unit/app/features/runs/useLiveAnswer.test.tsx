@@ -2,6 +2,7 @@ import { act, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { liveDeltas, type DeltaEvent } from '@app/core/events'
 import { useLiveAnswer } from '@app/features/runs'
+import { endFakeFrames } from '../../../endFakeFrames'
 import { renderWithStore } from '../../../renderWithStore'
 
 const delta = (text: string, n: number): DeltaEvent =>
@@ -22,7 +23,7 @@ describe('useLiveAnswer', () => {
   })
 
   afterEach(() => {
-    vi.useRealTimers()
+    endFakeFrames()
   })
 
   it('renders once per frame with every delta of that frame', () => {

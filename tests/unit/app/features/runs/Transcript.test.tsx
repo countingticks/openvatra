@@ -13,6 +13,7 @@ import type {
 } from '@app/core/generated'
 import { runView, Transcript } from '@app/features/runs'
 import { fullTime } from '@app/ui/relativeTime'
+import { endFakeFrames } from '../../../endFakeFrames'
 import { renderWithStore } from '../../../renderWithStore'
 import { hintShown, showHint } from '../../../showHint'
 
@@ -154,7 +155,7 @@ describe('Transcript', () => {
   })
 
   afterEach(() => {
-    vi.useRealTimers()
+    endFakeFrames()
   })
 
   it('shows the input as a bubble and the answer as markdown', () => {

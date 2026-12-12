@@ -1,7 +1,7 @@
 // Runs before every test file.
 import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
-import { afterEach, vi } from 'vitest'
+import { afterAll, afterEach, vi } from 'vitest'
 
 // A failed query normally prints every accessible role and the whole DOM: over a thousand lines for one
 // test. `npm run check` only shows the end of a failing step, so there the real message would be cut off;
@@ -29,4 +29,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
   // Nor does the app's motion decision on <html> (set by App, or by a test). Node-only test files have no document.
   if (typeof document !== 'undefined') document.documentElement.removeAttribute('data-motion')
+})
+
+// The store tells its subscribers on the next frame. Let the last one run while the file still has its jsdom: a
+// frame lost with it leaves the store's fallback timer to throw, which fails the whole run. Taken here, before a
+// test can put its own in place.
+const nextFrame = typeof window === 'undefined' ? undefined : window.requestAnimationFrame.bind(window)
+afterAll(async () => {
+  if (nextFrame) await new Promise((done) => nextFrame(done))
 })
