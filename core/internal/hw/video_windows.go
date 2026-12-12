@@ -33,12 +33,12 @@ const (
 // Typed pointers keep `go vet` quiet where a uintptr round trip would not.
 type comObject struct{ vtbl *[16]uintptr }
 
-func (o *comObject) call(index int, args ...uintptr) uintptr {
-	r, _, _ := syscall.SyscallN(o.vtbl[index], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
-	return r
-}
+// release is IUnknown::Release (index 2).
+func (o *comObject) release() { syscall.SyscallN(o.vtbl[2], uintptr(unsafe.Pointer(o))) }
 
-func (o *comObject) release() { o.call(2) }
+// Every uintptr(unsafe.Pointer(&x)) below sits in the argument list of the syscall itself (SyscallN, or
+// LazyProc.Call, which is marked go:uintptrescapes). Only there does Go keep x alive and in place; through a
+// helper taking ...uintptr, a stack that grows would leave Windows writing to the old copy.
 
 // adapterDesc1 mirrors DXGI_ADAPTER_DESC1.
 type adapterDesc1 struct {
@@ -60,15 +60,16 @@ func videoAdapters() ([]adapter, error) {
 	}
 	iid := windows.GUID{Data1: 0x770aae78, Data2: 0xf26f, Data3: 0x4dba, Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
 	var factory *comObject
-	if hr := uint32(callProc(procCreateDXGIFactory1, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&factory)))); hr != 0 {
-		return nil, fmt.Errorf("CreateDXGIFactory1: 0x%08X", hr)
+	if r, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&factory))); r != 0 {
+		return nil, fmt.Errorf("CreateDXGIFactory1: 0x%08X", uint32(r))
 	}
 	defer factory.release()
 
 	var out []adapter
 	for i := 0; ; i++ {
 		var a *comObject
-		hr := uint32(factory.call(12, uintptr(i), uintptr(unsafe.Pointer(&a)))) // EnumAdapters1
+		r, _, _ := syscall.SyscallN(factory.vtbl[12], uintptr(unsafe.Pointer(factory)), uintptr(i), uintptr(unsafe.Pointer(&a))) // EnumAdapters1
+		hr := uint32(r)
 		if hr == dxgiErrorNotFound {
 			return out, nil
 		}
@@ -76,7 +77,8 @@ func videoAdapters() ([]adapter, error) {
 			return nil, fmt.Errorf("EnumAdapters1: 0x%08X", hr)
 		}
 		var d adapterDesc1
-		hr = uint32(a.call(10, uintptr(unsafe.Pointer(&d)))) // GetDesc1
+		r, _, _ = syscall.SyscallN(a.vtbl[10], uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(&d))) // GetDesc1
+		hr = uint32(r)
 		a.release()
 		if hr != 0 {
 			return nil, fmt.Errorf("GetDesc1: 0x%08X", hr)
@@ -92,13 +94,8 @@ func videoAdapters() ([]adapter, error) {
 	}
 }
 
-func callProc(p *windows.LazyProc, args ...uintptr) uintptr {
-	r, _, _ := p.Call(args...)
-	return r
-}
-
-// videoMemoryUsed is the dedicated video memory in use, by adapter LUID, summed over the processes and the
-// physical adapters of one LUID. An adapter with no counter has no key.
+// videoMemoryUsed is the dedicated video memory in use, by adapter LUID, summed over the physical adapters of one
+// LUID. An adapter with no counter has no key.
 func videoMemoryUsed() (map[uint64]uint64, error) {
 	values, err := readCounter(`\GPU Adapter Memory(*)\Dedicated Usage`)
 	if err != nil {
@@ -129,25 +126,25 @@ func readCounter(path string) ([]counterValue, error) {
 		}
 	}
 	var query uintptr
-	if r := callProc(procPdhOpenQuery, 0, 0, uintptr(unsafe.Pointer(&query))); r != 0 {
+	if r, _, _ := procPdhOpenQuery.Call(0, 0, uintptr(unsafe.Pointer(&query))); r != 0 {
 		return nil, fmt.Errorf("PdhOpenQuery: 0x%08X", uint32(r))
 	}
-	defer callProc(procPdhCloseQuery, query)
+	defer procPdhCloseQuery.Call(query)
 
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
 	var counter uintptr
-	if r := callProc(procPdhAddEnglishCounter, query, uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&counter))); r != 0 {
+	if r, _, _ := procPdhAddEnglishCounter.Call(query, uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&counter))); r != 0 {
 		return nil, fmt.Errorf("PdhAddEnglishCounter: 0x%08X", uint32(r))
 	}
-	if r := callProc(procPdhCollectQueryData, query); r != 0 {
+	if r, _, _ := procPdhCollectQueryData.Call(query); r != 0 {
 		return nil, fmt.Errorf("PdhCollectQueryData: 0x%08X", uint32(r))
 	}
 
 	var size, count uint32
-	r := callProc(procPdhGetFormattedCtrArray, counter, pdhFmtLarge, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), 0)
+	r, _, _ := procPdhGetFormattedCtrArray.Call(counter, pdhFmtLarge, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), 0)
 	if uint32(r) != pdhMoreData {
 		if r == 0 { // nothing to read
 			return nil, nil
@@ -157,7 +154,7 @@ func readCounter(path string) ([]counterValue, error) {
 	// The names follow the items in the same buffer; items first so the buffer is aligned for them.
 	itemSize := unsafe.Sizeof(pdhItem{})
 	buf := make([]pdhItem, (uintptr(size)+itemSize-1)/itemSize)
-	r = callProc(procPdhGetFormattedCtrArray, counter, pdhFmtLarge, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&buf[0])))
+	r, _, _ = procPdhGetFormattedCtrArray.Call(counter, pdhFmtLarge, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&buf[0])))
 	if r != 0 {
 		return nil, fmt.Errorf("PdhGetFormattedCounterArray: 0x%08X", uint32(r))
 	}
