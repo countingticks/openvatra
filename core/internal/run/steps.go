@@ -82,6 +82,8 @@ func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepare
 		if model, err = e.c.Model(w.ctx, st.Model); err != nil {
 			return fail(err)
 		}
+		// The chat's counter still shows the size from before the load.
+		e.PublishContext(w.ctx, st.ChatID)
 	}
 	contextSize := model.Context
 	if contextSize == 0 {

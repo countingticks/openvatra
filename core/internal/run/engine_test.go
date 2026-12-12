@@ -1427,6 +1427,21 @@ func TestChatContext(t *testing.T) {
 		f.finished(ref.RunID)
 	})
 
+	t.Run("the size the model loaded with is published before the answer ends", func(t *testing.T) {
+		f := newFixture(t, answer("ok"))
+		f.counter.onFirst = func() { f.size = 4096 }
+		ref, _ := f.say("", "hi")
+		for _, e := range f.seen {
+			if e.Type == "message.completed" && e.Stream == "run:"+ref.RunID {
+				break
+			}
+			if e.Type == "chat.context" && decodeAs[event.ChatContext](t, e).Size == 4096 {
+				return
+			}
+		}
+		t.Fatal("no chat.context with the size 4096 before message.completed")
+	})
+
 	t.Run("a rewind leaves ContextUse retained", func(t *testing.T) {
 		f := newFixture(t, answer("a1"), answer("a2"))
 		first, _ := f.say("", "q1")

@@ -368,7 +368,8 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 }
 
 // PublishContext publishes the chat's ContextUse as a retained chat.context. A caller calls it right after an append
-// that changes what the chat's next prompt holds, with no engine lock held. A chat deleted meanwhile publishes nothing.
+// that changes what the chat's next prompt holds, or after a load, which can change the size, with no engine lock held.
+// A chat deleted meanwhile publishes nothing.
 func (e *Engine) PublishContext(ctx context.Context, chatID string) {
 	e.ctxMu.Lock()
 	defer e.ctxMu.Unlock()
