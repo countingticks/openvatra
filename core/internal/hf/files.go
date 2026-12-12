@@ -28,6 +28,7 @@ type Listing struct {
 	Revision      string   `json:"revision"`      // the commit sha the files were read at
 	Tags          []string `json:"tags"`          // Repo's tags, plus Vision when a group has a projector; never null
 	Groups        []Group  `json:"groups"`        // never null
+	Recommended   *string  `json:"recommended"`   // the Quant of the group that suits this PC best; null when none does
 	DiskFreeBytes *uint64  `json:"diskFreeBytes"` // null when no models folder is set or the drive is unreadable
 }
 
@@ -316,15 +317,47 @@ func (c *Client) listing(owner, name string, a repoAnswer) Listing {
 	})
 
 	l := Listing{
-		Repo:     repo,
-		Revision: a.info.SHA,
-		Tags:     tagsFor(name, a.info.Tags, a.info.PipelineTag, hasProjector && len(groups) > 0),
-		Groups:   groups,
+		Repo:        repo,
+		Revision:    a.info.SHA,
+		Tags:        tagsFor(name, a.info.Tags, a.info.PipelineTag, hasProjector && len(groups) > 0),
+		Groups:      groups,
+		Recommended: recommend(groups),
 	}
 	if free, ok := hw.FreeNear(dir, c.diskFree); ok {
 		l.DiskFreeBytes = &free
 	}
 	return l
+}
+
+// recommendable are the quant labels (without a leading "UD-") that can be recommended: the names of 3.5 to 5.5
+// bits per weight in llama.cpp's tools/quantize/README.md table. Q4_1 is missing on purpose: bigger than Q4_K_M
+// and worse.
+var recommendable = map[string]bool{
+	"Q3_K": true, "Q3_K_S": true, "Q3_K_M": true, "Q3_K_L": true, "Q3_K_XL": true,
+	"IQ3_S": true, "IQ3_M": true, "IQ4_XS": true, "IQ4_NL": true,
+	"Q4_0": true, "Q4_K": true, "Q4_K_S": true, "Q4_K_M": true, "Q4_K_L": true, "Q4_K_XL": true,
+	"MXFP4": true,
+}
+
+// recommend picks, from groups sorted by size then quant, the largest recommendable group that fits, else the
+// largest that runs slower; nil when there is none. Of equal sizes the later group wins.
+func recommend(groups []Group) *string {
+	var slower *string
+	for i := len(groups) - 1; i >= 0; i-- {
+		g := groups[i]
+		if !recommendable[strings.TrimPrefix(g.Quant, "UD-")] {
+			continue
+		}
+		switch g.Fit {
+		case catalog.FitFits:
+			return &groups[i].Quant
+		case catalog.FitSlower:
+			if slower == nil {
+				slower = &groups[i].Quant
+			}
+		}
+	}
+	return slower
 }
 
 // checkFile turns a tree entry into a GroupFile; false when its path, name, size or sha256 is not safe to use

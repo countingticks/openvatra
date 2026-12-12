@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/countingticks/openvatra/core/internal/catalog"
+	"github.com/countingticks/openvatra/core/internal/hw"
 )
 
 func quants(l Listing) []string {
@@ -336,5 +337,75 @@ func TestFilesUnsafeRepoSendsNothing(t *testing.T) {
 	}
 	if n := len(f.requests()); n != 0 {
 		t.Fatalf("sent %d requests", n)
+	}
+}
+
+func TestFilesRecommended(t *testing.T) {
+	const gib = 1 << 30
+	type file struct {
+		name string
+		gib  int64
+	}
+	cases := []struct {
+		name  string
+		files []file
+		want  string // "" is null
+	}{
+		{"the largest in range that fits", []file{{"m-Q3_K_M", 4}, {"m-Q4_K_M", 5}, {"m-Q4_1", 6}, {"m-Q5_K_M", 7}, {"m-Q8_0", 9}}, "Q4_K_M"},
+		{"unsloth dynamic", []file{{"m-Q4_K_M", 5}, {"m-UD-Q4_K_XL", 6}}, "UD-Q4_K_XL"},
+		{"fits beats a larger slower", []file{{"m-Q3_K_S", 8}, {"m-Q4_K_M", 11}}, "Q3_K_S"},
+		{"tiny fits, slower in range wins", []file{{"m-IQ2_M", 5}, {"m-Q3_K_S", 10}, {"m-Q4_K_M", 13}, {"m-Q8_0", 25}}, "Q4_K_M"},
+		{"too big", []file{{"m-IQ2_M", 8}, {"m-Q4_K_M", 30}}, ""},
+		{"nothing in range", []file{{"m-Q8_0", 4}, {"m-BF16", 8}}, ""},
+		{"labelled by stem", []file{{"a-Q4_K_M", 4}, {"b-Q4_K_M", 5}}, ""},
+		{"same size, the later wins", []file{{"m-Q4_0", 5}, {"m-Q4_K_S", 5}}, "Q4_K_S"},
+		{"no files", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var entries []string
+			for _, f := range tc.files {
+				entries = append(entries, gguf(f.name+".gguf", f.gib*gib))
+			}
+			l, err := newFakeHF(t, fakeRepo(entries...)).filesClient(t, "").Files(context.Background(), "o", "m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.want == "" && l.Recommended != nil:
+				t.Fatalf("recommended = %q, want null", *l.Recommended)
+			case tc.want != "" && (l.Recommended == nil || *l.Recommended != tc.want):
+				t.Fatalf("recommended = %v, want %q", l.Recommended, tc.want)
+			}
+		})
+	}
+}
+
+func TestFilesRecommendedWithoutAGPU(t *testing.T) {
+	const gib = 1 << 30
+	f := newFakeHF(t, fakeRepo(gguf("m-Q4_0.gguf", 4*gib), gguf("m-Q4_K_M.gguf", 5*gib)))
+	c := f.client(t, Config{Hardware: func() hw.Report { return hw.Report{RAMBytes: 32 << 30} }})
+	l, err := c.Files(context.Background(), "o", "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Recommended == nil || *l.Recommended != "Q4_K_M" {
+		t.Fatalf("recommended = %v, want Q4_K_M", l.Recommended)
+	}
+}
+
+func TestFilesRecommendedOnRecordedRepos(t *testing.T) {
+	for slug, want := range map[string]string{"qwen3-coder-30b": "Q4_K_M", "gemma-3-4b": "UD-Q4_K_XL"} {
+		t.Run(slug, func(t *testing.T) {
+			routes := map[string]http.HandlerFunc{}
+			owner, name := recordedRepo(t, routes, slug)
+			l, err := newFakeHF(t, routes).filesClient(t, t.TempDir()).Files(context.Background(), owner, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.Recommended == nil || *l.Recommended != want {
+				t.Fatalf("recommended = %v, want %q", l.Recommended, want)
+			}
+		})
 	}
 }

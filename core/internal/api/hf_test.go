@@ -121,8 +121,9 @@ func TestHFErrors(t *testing.T) {
 
 func TestHFFilesPassesTheRepoThrough(t *testing.T) {
 	free := uint64(77)
+	rec0 := "Q4_0"
 	stub := &stubHF{listing: hf.Listing{
-		Repo: "o/m", Revision: strings.Repeat("a", 40), Tags: []string{}, DiskFreeBytes: &free,
+		Repo: "o/m", Revision: strings.Repeat("a", 40), Tags: []string{}, DiskFreeBytes: &free, Recommended: &rec0,
 		Groups: []hf.Group{{Quant: "Q4_0", Files: []hf.GroupFile{{Name: "m-Q4_0.gguf", SizeBytes: 10, SHA256: strings.Repeat("b", 64), Path: "sub/m-Q4_0.gguf"}}, SizeBytes: 10, Fit: "fits"}},
 	}}
 	rec := getHF(t, stub, "/api/hf/repos/o/m/files")
@@ -130,12 +131,17 @@ func TestHFFilesPassesTheRepoThrough(t *testing.T) {
 		t.Fatalf("status = %d, asked %q/%q, body = %s", rec.Code, stub.owner, stub.name, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"diskFreeBytes":77`, `"quant":"Q4_0"`, `"name":"m-Q4_0.gguf"`} {
+	for _, want := range []string{`"diskFreeBytes":77`, `"recommended":"Q4_0"`, `"quant":"Q4_0"`, `"name":"m-Q4_0.gguf"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body = %s; missing %s", body, want)
 		}
 	}
 	if strings.Contains(body, "sub/") {
 		t.Fatalf("the repo path leaked into the answer: %s", body)
+	}
+
+	none := getHF(t, &stubHF{listing: hf.Listing{Repo: "o/m", Tags: []string{}, Groups: []hf.Group{}}}, "/api/hf/repos/o/m/files")
+	if !strings.Contains(none.Body.String(), `"recommended":null`) {
+		t.Fatalf("body = %s; missing \"recommended\":null", none.Body.String())
 	}
 }

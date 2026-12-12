@@ -37,6 +37,7 @@ const listing = (groups: Group[], patch: Partial<Listing> = {}): Listing => ({
   tags: ['Code'],
   diskFreeBytes: 100 * GB,
   groups,
+  recommended: null,
   ...patch
 })
 

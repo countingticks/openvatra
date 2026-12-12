@@ -1583,6 +1583,12 @@
             },
             "type": "array"
           },
+          "recommended": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repo": {
             "type": "string"
           },
@@ -1601,6 +1607,7 @@
           "revision",
           "tags",
           "groups",
+          "recommended",
           "diskFreeBytes"
         ],
         "type": "object"

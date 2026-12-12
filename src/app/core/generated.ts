@@ -1391,6 +1391,7 @@ export type Group = {
 export type Listing = {
   diskFreeBytes: number | null
   groups: Group[]
+  recommended: string | null
   repo: string
   revision: string
   tags: string[]
