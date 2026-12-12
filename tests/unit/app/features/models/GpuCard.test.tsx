@@ -37,6 +37,8 @@ const download = (state: DownloadItem['state'], extra: Partial<DownloadItem> = {
 interface Setup {
   cuda?: 'none' | 'ready' | 'stale' | 'updating'
   fallback?: string | null
+  cudaBytes?: number
+  inUse?: 'bundled' | 'cuda' | 'custom'
   engineSettings?: Partial<LlamaServerSettings>
   hardware?: HardwareReport
   downloads?: DownloadItem[]
@@ -44,15 +46,22 @@ interface Setup {
 }
 
 /** Renders the app with Settings open on Models; every POST of the hardware refresh is answered. */
-function show({ cuda, fallback, engineSettings, hardware, downloads, models }: Setup = {}): ReturnType<
-  typeof renderWithStore
-> {
+function show({
+  cuda,
+  fallback,
+  cudaBytes,
+  inUse,
+  engineSettings,
+  hardware,
+  downloads,
+  models
+}: Setup = {}): ReturnType<typeof renderWithStore> {
   const rendered = renderWithStore(
     <Shell />,
     {},
     {
       coreState: ready,
-      engines: { cuda: cuda ?? 'none', fallback },
+      engines: { cuda: cuda ?? 'none', fallback, cudaBytes, inUse },
       engineSettings,
       models: models ?? [],
       setup: { hardware, downloads }
@@ -237,6 +246,47 @@ describe('GpuCard', () => {
 
       expect(within(group).getByText('Vulkan')).toBeInTheDocument()
       expect(within(group).queryByText(sentence)).not.toBeInTheDocument()
+    })
+  })
+
+  describe('the engine note', () => {
+    const bytes = 661101768
+
+    it('gives the download’s size while CUDA is not installed', async () => {
+      show({ cudaBytes: bytes })
+      const group = await card()
+
+      expect(await within(group).findByText('Faster is a 630 MB download')).toBeInTheDocument()
+    })
+
+    it('gives the size for a stale build not in use, and Vulkan once it is in use', async () => {
+      const first = show({ cuda: 'stale', cudaBytes: bytes, engineSettings: { build: 'bundled' } })
+      expect(await within(await card()).findByText('Faster is a 630 MB download')).toBeInTheDocument()
+      first.unmount()
+
+      show({ cuda: 'stale', cudaBytes: bytes, inUse: 'cuda', engineSettings: { build: 'auto' } })
+      const group = await card()
+
+      expect(await within(group).findByText('Vulkan, works on any card')).toBeInTheDocument()
+      expect(within(group).queryByText(/download$/)).not.toBeInTheDocument()
+    })
+
+    it('says Vulkan with CUDA ready and build bundled, whatever the size', async () => {
+      show({ cuda: 'ready', cudaBytes: bytes, engineSettings: { build: 'bundled' } })
+      const group = await card()
+
+      expect(await within(group).findByText('Vulkan, works on any card')).toBeInTheDocument()
+    })
+
+    it('says Vulkan, not CUDA, while the fallback sentence is shown', async () => {
+      const sentence = 'The fast engine didn’t start, so the compatible one is used.'
+      show({ cuda: 'ready', fallback: sentence, engineSettings: { build: 'auto' } })
+      const group = await card()
+
+      await waitFor(() => expect(radio('Faster')).toBeChecked())
+      expect(within(group).getByText(sentence)).toBeInTheDocument()
+      expect(within(group).getByText('Vulkan, works on any card')).toBeInTheDocument()
+      expect(within(group).queryByText('CUDA, for NVIDIA cards')).not.toBeInTheDocument()
     })
   })
 
