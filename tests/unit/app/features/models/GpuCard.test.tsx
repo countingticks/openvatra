@@ -1,8 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import type { LlamaServerSettings } from '@app/core/generated'
-import { settingsOpened } from '@app/store/uiSlice'
+import { settingsClosed, settingsOpened } from '@app/store/uiSlice'
 import type { DownloadItem, HardwareReport, ModelInfo } from '@app/core/types'
 import { coreWrites, type FakeCoreHttp } from '../../../fakeCoreHttp'
 import { exampleConnection, exampleHardware, renderWithStore } from '../../../renderWithStore'
@@ -398,6 +398,29 @@ describe('the memory bar', () => {
 
 describe('useFreshHardware', () => {
   const refreshes = (http: FakeCoreHttp): number => writes(http, 'POST', '/api/hardware/refresh')
+  const reads = (http: FakeCoreHttp): number =>
+    http.requests.filter(
+      (request) => request.method === 'GET' && new URL(request.url).pathname === '/api/hardware'
+    ).length
+  const advance = async (ms: number): Promise<void> => {
+    await act(() => vi.advanceTimersByTimeAsync(ms))
+  }
+  const focus = (): Promise<void> =>
+    act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+  const blur = (): Promise<void> =>
+    act(async () => {
+      window.dispatchEvent(new Event('blur'))
+    })
+
+  // The window starts without focus, so no polling runs until a test focuses it.
+  beforeEach(() => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
 
   it('asks for fresh numbers once when the section opens', async () => {
     const { coreHttp } = show()
@@ -421,21 +444,98 @@ describe('useFreshHardware', () => {
     expect(refreshes(coreHttp)).toBe(2)
   })
 
-  it('keeps refreshes 5 s apart when models change in quick succession', async () => {
+  it('refreshes again for a model that settles 1.1 s after the last one', async () => {
     const { coreHttp, core } = show({ models: [model('stopped', 'a'), model('stopped', 'b')] })
     await card()
     await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-    await act(() => vi.advanceTimersByTimeAsync(5000))
 
     core.emitModels([model('ready', 'a'), model('stopped', 'b')])
-    await act(() => vi.advanceTimersByTimeAsync(1100))
+    await act(async () => {})
+    await advance(1100)
     expect(refreshes(coreHttp)).toBe(2)
     core.emitModels([model('ready', 'a'), model('ready', 'b')])
-    await act(() => vi.advanceTimersByTimeAsync(1000))
-    expect(refreshes(coreHttp)).toBe(2)
-    await act(() => vi.advanceTimersByTimeAsync(4500))
+    await act(async () => {})
+    await advance(1100)
 
     expect(refreshes(coreHttp)).toBe(3)
+  })
+
+  it('shares one refresh between models that settle within the same second', async () => {
+    const { coreHttp, core } = show({ models: [model('stopped', 'a'), model('stopped', 'b')] })
+    await card()
+    await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+
+    core.emitModels([model('ready', 'a'), model('stopped', 'b')])
+    await act(async () => {})
+    await advance(500)
+    core.emitModels([model('ready', 'a'), model('ready', 'b')])
+    await act(async () => {})
+    await advance(2000)
+
+    expect(refreshes(coreHttp)).toBe(2)
+  })
+
+  it('reads the hardware at once on focus, then every 3 s while focused', async () => {
+    const { coreHttp } = show()
+    await card()
+    await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const before = reads(coreHttp)
+
+    await focus()
+    expect(reads(coreHttp)).toBe(before + 1)
+    await advance(3000)
+    expect(reads(coreHttp)).toBe(before + 2)
+    await advance(3000)
+    expect(reads(coreHttp)).toBe(before + 3)
+  })
+
+  it('stops reading after blur, and reads at once when focus comes back', async () => {
+    const { coreHttp } = show()
+    await card()
+    await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    await focus()
+    await blur()
+    const blurred = reads(coreHttp)
+
+    await advance(10000)
+    expect(reads(coreHttp)).toBe(blurred)
+    await focus()
+    expect(reads(coreHttp)).toBe(blurred + 1)
+  })
+
+  it('stops reading once Settings is closed', async () => {
+    const { coreHttp, store } = show()
+    await card()
+    await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    await focus()
+    act(() => {
+      store.dispatch(settingsClosed())
+    })
+    const closed = reads(coreHttp)
+
+    await advance(10000)
+    expect(reads(coreHttp)).toBe(closed)
+  })
+
+  it('shows the memory other programs take after the next poll', async () => {
+    const { coreHttp } = show()
+    await card()
+    await screen.findByRole('img', { name: /other apps 1\.0 GB/ })
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    await focus()
+    coreHttp.answer('/api/hardware', {
+      ...exampleHardware,
+      gpu: { ...exampleHardware.gpu, freeBytes: 8 * gib }
+    })
+
+    await advance(3000)
+    // The answer's body is read outside the fake clock, so the bar is awaited on real timers.
+    vi.useRealTimers()
+    expect(await screen.findByRole('img', { name: /other apps 4\.0 GB/ })).toBeInTheDocument()
   })
 })
