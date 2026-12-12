@@ -150,7 +150,7 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 		return res, nil
 	}
 	if err == nil && res.Usage.TokensPerSecond > 0 {
-		p.recordSpeed(l, res.Usage.TokensPerSecond, s.drafts)
+		p.recordSpeed(l, res.Usage.TokensPerSecond, s.drafts, res.Usage.AnswerTokens)
 	}
 	return res, err
 }

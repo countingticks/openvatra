@@ -67,14 +67,14 @@ func TestFitRowsMatchTheWholeKey(t *testing.T) {
 		ctx *= 2
 	}
 
-	if got := vramOf(t, newFitRows(db), fitKey); len(got) != 1 || got[0] != 10 {
+	if got := vramOf(t, newFitRows(db, nil), fitKey); len(got) != 1 || got[0] != 10 {
 		t.Errorf("rows for the key = %v, want only [10]: rows of another args, projector or file are left out", got)
 	}
 }
 
 func TestFitRowsReadTheDatabaseUntilInvalidated(t *testing.T) {
 	db := openFitStore(t)
-	rows := newFitRows(db)
+	rows := newFitRows(db, nil)
 	if got := vramOf(t, rows, fitKey); len(got) != 0 {
 		t.Fatalf("empty store: rows = %v", got)
 	}
@@ -93,7 +93,7 @@ func TestFitRowsKeepNothingAfterAReadError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := newFitRows(db)
+	rows := newFitRows(db, nil)
 	db.Close()
 	for i := range 2 { // the failed read kept nothing, so the second For reads (and fails) again
 		if got, err := rows.For(fitKey); err == nil {
@@ -104,7 +104,7 @@ func TestFitRowsKeepNothingAfterAReadError(t *testing.T) {
 
 func TestRecordFuncMakesItsRowVisible(t *testing.T) {
 	db := openFitStore(t)
-	rows := newFitRows(db)
+	rows := newFitRows(db, nil)
 	path := filepath.Join(t.TempDir(), "qwen.gguf")
 	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
 		t.Fatal(err)
@@ -130,5 +130,56 @@ func TestRecordFuncMakesItsRowVisible(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].CacheK != "q8_0" || got[0].CacheV != "q4_0" {
 		t.Errorf("after the record: rows = %+v, want one at q8_0/q4_0", got)
+	}
+}
+
+func TestFitRowsGiveSamplesOnlyForTheCurrentEngine(t *testing.T) {
+	db := openFitStore(t)
+	recordMemory(t, db, fitKey, fitPlace, 10)
+	if err := db.RecordFitSample(context.Background(), fitKey, fitPlace, "bundled b1", true, 60); err != nil {
+		t.Fatal(err)
+	}
+	engineName := "bundled b1"
+	rows := newFitRows(db, func() string { return engineName })
+	got, err := rows.For(fitKey)
+	if err != nil || len(got) != 1 || len(got[0].Drafted) != 1 || got[0].Drafted[0] != 60 {
+		t.Fatalf("same engine: rows = %+v, %v; want the drafted sample", got, err)
+	}
+	engineName = "cuda b2"
+	got, err = rows.For(fitKey)
+	if err != nil || len(got) != 1 || got[0].VRAMBytes != 10 || got[0].Drafted != nil || got[0].Plain != nil {
+		t.Fatalf("another engine: rows = %+v, %v; want the memory and no samples", got, err)
+	}
+}
+
+func TestRecordFuncStoresSamplesOnlyForSpeculativeSpecs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qwen.gguf")
+	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for mode, wantDrafted := range map[string]int{"auto": 1, "off": 0} {
+		t.Run(mode, func(t *testing.T) {
+			db := openFitStore(t)
+			rows := newFitRows(db, func() string { return "bundled b1" })
+			spec := engine.Spec{Model: "qwen", Path: path, Context: 8192, Shape: engine.Shape{FileBytes: 1000}, Speculative: mode}
+			key, err := fitModelKey(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordFunc(db, rows, slog.New(slog.NewTextHandler(io.Discard, nil)))(llamacpp.Measurement{
+				Spec: spec, TokensPerSecond: 60, SampleTokensPerSecond: 60, Drafted: true,
+			})
+			got, err := rows.For(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, r := range got {
+				n += len(r.Drafted)
+			}
+			if n != wantDrafted {
+				t.Fatalf("drafted samples = %d in %+v, want %d", n, got, wantDrafted)
+			}
+		})
 	}
 }

@@ -313,7 +313,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// Each model's size and placement are chosen for the hardware report.
 	providerSeam := seam.NewRegistry[provider.Provider]()
 	// Estimates, with what real loads measured taking their place; without a database every choice is an estimate.
-	fits := newFitRows(chatStore)
+	pinned := downloads.PinnedTag(*llamaManifest)
+	fits := newFitRows(chatStore, func() string { return engineName(enginePath(), pinned) })
 	needs := measuredNeedsFor(fits, llama.Needs, logger)
 	// The serving embedding model, kept current by every model list and every change of the provider's settings.
 	emb := &servingEmbedding{}
@@ -432,7 +433,6 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Resident: lc, Catalog: cat, Downloads: dl, ModelsDir: func() string { return resolve().ModelsDir },
 		List: listModels, Trash: trash.Move, Logger: logger,
 	})
-	pinned := downloads.PinnedTag(*llamaManifest)
 	var cudaBytes int64
 	if cuda != nil {
 		for _, f := range cuda.Files {

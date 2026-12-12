@@ -70,7 +70,13 @@ type Measurement struct {
 	TokensPerSecond float64          // an answer: the median of the load's last five; 0 for a load
 	// PlainTokensPerSecond: an answer, the median of the load's last five answers with no drafts; 0 = none yet.
 	PlainTokensPerSecond float64
+	// SampleTokensPerSecond is an answer's own speed; 0 = a load, or an answer too short to count (minSampleTokens).
+	SampleTokensPerSecond float64
+	Drafted               bool // that answer had drafts
 }
+
+// minSampleTokens is the shortest answer whose own speed counts as a sample: a short one is mostly start-up.
+const minSampleTokens = 64
 
 // speedsKept is how many answers' speeds the median is taken over.
 const speedsKept = 5
@@ -399,8 +405,9 @@ func (r *Provider) load(s *slot, old, next *loaded, after <-chan struct{}) {
 	}
 }
 
-// recordSpeed adds one answer's speed (and, when drafted == 0, its plain speed) and records both medians.
-func (r *Provider) recordSpeed(l *loaded, tokensPerSecond float64, drafted int) {
+// recordSpeed adds one answer's speed (and, when drafted == 0, its plain speed) and records both medians. An answer of
+// at least minSampleTokens tokens is also recorded as a sample of its own.
+func (r *Provider) recordSpeed(l *loaded, tokensPerSecond float64, drafted, tokens int) {
 	if r.cfg.Record == nil || l.spec.Embedding {
 		return
 	}
@@ -411,7 +418,30 @@ func (r *Provider) recordSpeed(l *loaded, tokensPerSecond float64, drafted int) 
 	}
 	overall, plain := median(l.speeds), median(l.plain)
 	l.speedMu.Unlock()
-	r.cfg.Record(Measurement{Spec: l.spec, TokensPerSecond: overall, PlainTokensPerSecond: plain})
+	m := Measurement{Spec: l.spec, TokensPerSecond: overall, PlainTokensPerSecond: plain}
+	if tokens >= minSampleTokens {
+		m.SampleTokensPerSecond, m.Drafted = tokensPerSecond, drafted > 0
+	}
+	r.cfg.Record(m)
+}
+
+// SpeculationSlower reports whether answers with drafts were slower than answers without: both lists hold at least
+// speedsKept speeds, the median with drafts is below 0.90 of the one without, and no answer with drafts reached 1.5
+// times it (one clear win means drafts pay for this model, decision 62).
+func SpeculationSlower(drafted, plain []float64) bool {
+	if len(drafted) < speedsKept || len(plain) < speedsKept {
+		return false
+	}
+	base := median(plain)
+	if median(drafted) >= 0.90*base {
+		return false
+	}
+	for _, v := range drafted {
+		if v >= 1.5*base {
+			return false
+		}
+	}
+	return true
 }
 
 // keepLast appends v to list, keeping the last speedsKept.

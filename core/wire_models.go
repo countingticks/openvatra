@@ -129,11 +129,32 @@ func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamac
 			if err == nil && m.PlainTokensPerSecond > 0 {
 				err = db.RecordFitPlainSpeed(context.Background(), key, place, m.PlainTokensPerSecond)
 			}
+			if err == nil && m.SampleTokensPerSecond > 0 && place.Speculative != llamaserver.ModeOff {
+				engineID := ""
+				if rows != nil {
+					engineID = rows.Engine()
+				}
+				err = db.RecordFitSample(context.Background(), key, place, engineID, m.Drafted, m.SampleTokensPerSecond)
+			}
 		}
 		if err != nil {
 			logger.Warn("could not keep a measurement", "model", m.Spec.Model, "err", err)
 		}
 	}
+}
+
+// engineName names the build that runs, so samples measured on another one are not mixed in (decision 63): "" for a
+// kind that is not known.
+func engineName(b llamaserver.Build, pinned string) string {
+	switch b.Kind {
+	case "cuda":
+		return "cuda " + b.Tag
+	case "custom":
+		return "custom " + b.Path
+	case "bundled":
+		return "bundled " + pinned
+	}
+	return ""
 }
 
 // visionOf reports whether chat model m sees images under c: a projector was found and its arguments don't turn it off.

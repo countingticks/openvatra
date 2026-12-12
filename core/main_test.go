@@ -1301,8 +1301,8 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 		path string
 	}{
 		"no database":          {nil, ""},
-		"unreadable file":      {newFitRows(db), filepath.Join(t.TempDir(), "missing.gguf")},
-		"a store with no rows": {newFitRows(db), path},
+		"unreadable file":      {newFitRows(db, nil), filepath.Join(t.TempDir(), "missing.gguf")},
+		"a store with no rows": {newFitRows(db, nil), path},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1343,7 +1343,7 @@ func newMeasuredFixture(t *testing.T, estimate fit.Needs) *measuredFixture {
 	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows := newFitRows(db)
+	rows := newFitRows(db, nil)
 	return &measuredFixture{
 		db:     db,
 		rows:   rows,
@@ -1529,6 +1529,25 @@ func TestPrepareEngines(t *testing.T) {
 			}
 			if !strings.Contains(log.String(), tt.wantLog) {
 				t.Errorf("log = %q, want %q", log.String(), tt.wantLog)
+			}
+		})
+	}
+}
+
+func TestEngineName(t *testing.T) {
+	cases := map[string]struct {
+		build llamaserver.Build
+		want  string
+	}{
+		"cuda":    {llamaserver.Build{Kind: "cuda", Tag: "b12994", Path: "c.exe"}, "cuda b12994"},
+		"custom":  {llamaserver.Build{Kind: "custom", Path: `D:\ls\llama-server.exe`}, `custom D:\ls\llama-server.exe`},
+		"bundled": {llamaserver.Build{Kind: "bundled", Path: "b.exe"}, "bundled b9000"},
+		"none":    {llamaserver.Build{}, ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := engineName(c.build, "b9000"); got != c.want {
+				t.Fatalf("engineName = %q, want %q", got, c.want)
 			}
 		})
 	}

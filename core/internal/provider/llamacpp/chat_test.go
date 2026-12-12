@@ -653,3 +653,60 @@ func TestCompleteStartsANewListAfterTheModelReloads(t *testing.T) {
 		t.Fatalf("recorded speeds %v, want each answer's own", got)
 	}
 }
+
+// answerOf sends an answer of the given tokens and draft_n at 70 tokens per second; tokens < 0 sends no usage.
+func answerOf(tokens, drafts int) *upstream {
+	return &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		usage := ""
+		if tokens >= 0 {
+			usage = fmt.Sprintf(`"usage":{"prompt_tokens":1,"completion_tokens":%d},`, tokens)
+		}
+		last := fmt.Sprintf(`{"choices":[],%s"timings":{"predicted_per_second":70,"draft_n":%d}}`, usage, drafts)
+		sse(w, `{"choices":[{"delta":{"content":"hi"}}]}`, last, `[DONE]`)
+	}}
+}
+
+func TestCompleteRecordsLongAnswersAsSamples(t *testing.T) {
+	cases := map[string]struct {
+		tokens, drafts int
+		sample         float64
+		drafted        bool
+	}{
+		"64 tokens, no drafts": {64, 0, 70, false},
+		"64 tokens, drafted":   {64, 10, 70, true},
+		"63 tokens":            {63, 0, 0, false},
+		"no usage":             {-1, 0, 0, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, rec := recordingServer(t, answerOf(tc.tokens, tc.drafts))
+			answer(t, p, "qwen")
+			got := rec.all()
+			if len(got) != 1 || got[0].SampleTokensPerSecond != tc.sample || got[0].Drafted != tc.drafted || got[0].TokensPerSecond != 70 {
+				t.Fatalf("recorded %+v, want sample %v drafted %v and the median 70", got, tc.sample, tc.drafted)
+			}
+		})
+	}
+}
+
+func TestSpeculationSlower(t *testing.T) {
+	plain := []float64{76, 76, 76, 76, 76}
+	cases := map[string]struct {
+		drafted, plain []float64
+		want           bool
+	}{
+		"clearly slower":    {[]float64{65, 65, 65, 65, 65}, plain, true},
+		"close to plain":    {[]float64{70, 70, 70, 70, 70}, plain, false},
+		"one clear win":     {[]float64{60, 60, 60, 60, 600}, plain, false},
+		"four drafted":      {[]float64{65, 65, 65, 65}, plain, false},
+		"four plain":        {[]float64{65, 65, 65, 65, 65}, []float64{76, 76, 76, 76}, false},
+		"no samples at all": {nil, nil, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := SpeculationSlower(tc.drafted, tc.plain); got != tc.want {
+				t.Fatalf("SpeculationSlower = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
