@@ -476,13 +476,13 @@ func TestChoiceFor(t *testing.T) {
 	t.Run("an embedding model has none", func(t *testing.T) {
 		var shapes []engine.Shape
 		embed := models.Model{ID: "qwen", Kind: models.KindEmbedding, Shape: shape}
-		if got := choiceFor(options(llamacpp.ModelOptions{}), embed, report, plain(recording(&shapes)), 0, "auto", false); got != nil {
+		if got := choiceFor(options(llamacpp.ModelOptions{}), embed, report, plain(recording(&shapes)), 0, "auto", "auto", false); got != nil {
 			t.Fatalf("choice = %+v, want nil", got)
 		}
 	})
 	t.Run("a projector that is off does not count", func(t *testing.T) {
 		var shapes []engine.Shape
-		if got := choiceFor(options(llamacpp.ModelOptions{Args: "--no-mmproj"}), chat, report, plain(recording(&shapes)), 0, "auto", false); got == nil {
+		if got := choiceFor(options(llamacpp.ModelOptions{Args: "--no-mmproj"}), chat, report, plain(recording(&shapes)), 0, "auto", "auto", false); got == nil {
 			t.Fatal("choice = nil")
 		}
 		for _, s := range shapes {
@@ -491,7 +491,7 @@ func TestChoiceFor(t *testing.T) {
 			}
 		}
 		shapes = nil
-		choiceFor(options(llamacpp.ModelOptions{}), chat, report, plain(recording(&shapes)), 0, "auto", false)
+		choiceFor(options(llamacpp.ModelOptions{}), chat, report, plain(recording(&shapes)), 0, "auto", "auto", false)
 		if len(shapes) == 0 || shapes[0].ProjectorBytes != 1<<20 {
 			t.Fatalf("with the projector on, needs saw %+v", shapes)
 		}
@@ -521,17 +521,17 @@ func TestFitModel(t *testing.T) {
 	}}.Resolve("")
 
 	t.Run("an embedding model is unknown", func(t *testing.T) {
-		if _, err := fitModel(stored, found, "nomic", report, plain(needs), 0, "auto", false); !errors.Is(err, provider.ErrUnknownModel) {
+		if _, err := fitModel(stored, found, "nomic", report, plain(needs), 0, "auto", "auto", false); !errors.Is(err, provider.ErrUnknownModel) {
 			t.Fatalf("err = %v, want ErrUnknownModel", err)
 		}
 	})
 	t.Run("a missing model is unknown", func(t *testing.T) {
-		if _, err := fitModel(stored, found, "nope", report, plain(needs), 0, "auto", false); !errors.Is(err, provider.ErrUnknownModel) {
+		if _, err := fitModel(stored, found, "nope", report, plain(needs), 0, "auto", "auto", false); !errors.Is(err, provider.ErrUnknownModel) {
 			t.Fatalf("err = %v, want ErrUnknownModel", err)
 		}
 	})
 	t.Run("the query's placement and size override the stored ones", func(t *testing.T) {
-		got, err := fitModel(stored, found, "qwen", report, plain(needs), 8192, fit.PlaceCPU, false)
+		got, err := fitModel(stored, found, "qwen", report, plain(needs), 8192, fit.PlaceCPU, "auto", false)
 		if err != nil || got.Placement != fit.PlaceCPU || got.Context != 8192 {
 			t.Fatalf("choice = %+v, err = %v, want 8192 on the CPU", got, err)
 		}
@@ -645,6 +645,9 @@ func TestPlanModel(t *testing.T) {
 			Layers: 32, KVHeads: 32, KeyLen: 256, ValueLen: 256, MaxContext: 8192}}}
 		gpu12 := hw.Report{GPU: &hw.GPU{TotalBytes: 12 << 30}, RAMBytes: 64 << 30}
 		userArgs := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"heavy": {Args: "-ctk q8_0"}}}.Resolve("")
+		chosenCache := func(kv string) llamacpp.Resolved {
+			return llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"heavy": {KVCache: kv}}}.Resolve("")
+		}
 		for _, tc := range []struct {
 			name  string
 			c     llamacpp.Resolved
@@ -652,6 +655,8 @@ func TestPlanModel(t *testing.T) {
 			kind  engine.PlaceKind
 			k, v  string
 		}{
+			{"a chosen q8_0 never steps down", chosenCache("q8_0"), true, engine.PlaceLayers, "q8_0", "q8_0"},
+			{"a chosen q4_0", chosenCache("q4_0"), true, engine.PlaceGPU, "q4_0", "q4_0"},
 			{"mixed", c, true, engine.PlaceGPU, "q8_0", "q4_0"},
 			{"not mixed", c, false, engine.PlaceGPU, "q4_0", "q4_0"},
 			{"a user's -ctk turns stepping off", userArgs, true, engine.PlaceLayers, "q8_0", "q8_0"},
@@ -661,6 +666,12 @@ func TestPlanModel(t *testing.T) {
 				t.Fatalf("%s: placement %+v at %s/%s, err %v; want kind %v at %s/%s", tc.name, spec.Placement, spec.CacheK,
 					spec.CacheV, err, tc.kind, tc.k, tc.v)
 			}
+		}
+		headroom := 8192
+		roomy := llamacpp.LlamaCppSettings{VRAMHeadroomMiB: &headroom, Options: map[string]llamacpp.ModelOptions{}}.Resolve("")
+		spec, err := planModel(roomy, kvHeavy, "heavy", false, gpu12, plain(llamaserver.New(nil, nil).Needs), logger, true)
+		if err != nil || spec.Placement.Kind == engine.PlaceGPU {
+			t.Fatalf("with 8 GiB kept free: placement %+v, err %v, want not the GPU", spec.Placement, err)
 		}
 	})
 }
@@ -681,13 +692,13 @@ func TestExpertsMargin(t *testing.T) {
 		"experts on a live GPU":  {experts, live, 1086, 1},
 		"the GPU placement":      {engine.Spec{}, live, 0, 0},
 		"an embedding spec":      {embedding, live, 0, 0},
-		"a GPU that is not live": {experts, notLive, 0, 0},
-		"no GPU":                 {experts, hw.Report{}, 0, 0},
+		"a GPU that is not live": {experts, notLive, 384, 0},
+		"no GPU":                 {experts, hw.Report{}, 384, 0},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
-			got := expertsMargin(tc.spec, tc.r, func() uint64 { calls++; return 11444 * mib })
+			got := expertsMargin(tc.spec, tc.r, 384, func() uint64 { calls++; return 11444 * mib })
 			if got != tc.want || calls != tc.calls {
 				t.Fatalf("margin = %d after %d calls, want %d after %d", got, calls, tc.want, tc.calls)
 			}
@@ -695,21 +706,39 @@ func TestExpertsMargin(t *testing.T) {
 	}
 }
 
+func TestExpertsMarginFollowsTheHeadroom(t *testing.T) {
+	experts := engine.Spec{Placement: engine.Placement{Kind: engine.PlaceExperts}}
+	notLive := hw.Report{GPU: &hw.GPU{FreeBytes: 3742 << 20}}
+	if got := expertsMargin(experts, notLive, 0, func() uint64 { t.Fatal("engineFree called"); return 0 }); got != 1 {
+		t.Fatalf("margin = %d, want 1 for a headroom of 0", got)
+	}
+}
+
+func TestDefaultHeadroomMatchesTheEngine(t *testing.T) {
+	if llamacpp.DefaultVRAMHeadroomMiB != llamaserver.FitMarginMiB {
+		t.Fatalf("default headroom = %d MiB, want the engine's %d", llamacpp.DefaultVRAMHeadroomMiB, llamaserver.FitMarginMiB)
+	}
+}
+
 func TestKVPairs(t *testing.T) {
 	tests := []struct {
-		name  string
-		args  []string
-		mixed bool
-		want  []fit.CachePair
+		name    string
+		args    []string
+		kvCache string
+		mixed   bool
+		want    []fit.CachePair
 	}{
-		{"no args, mixed", nil, true, []fit.CachePair{{K: "q8_0", V: "q8_0"}, {K: "q8_0", V: "q4_0"}, {K: "q4_0", V: "q4_0"}}},
-		{"no args, not mixed", nil, false, []fit.CachePair{{K: "q8_0", V: "q8_0"}, {K: "q4_0", V: "q4_0"}}},
-		{"a user's -ctk", []string{"-ctk", "f16"}, true, nil},
-		{"a user's --cache-type-v=", []string{"--cache-type-v=q4_0"}, true, nil},
+		{"no args, mixed", nil, "auto", true, []fit.CachePair{{K: "q8_0", V: "q8_0"}, {K: "q8_0", V: "q4_0"}, {K: "q4_0", V: "q4_0"}}},
+		{"no args, not mixed", nil, "auto", false, []fit.CachePair{{K: "q8_0", V: "q8_0"}, {K: "q4_0", V: "q4_0"}}},
+		{"a user's -ctk", []string{"-ctk", "f16"}, "auto", true, nil},
+		{"a user's --cache-type-v=", []string{"--cache-type-v=q4_0"}, "auto", true, nil},
+		{"f16", nil, "f16", false, []fit.CachePair{{K: "f16", V: "f16"}}},
+		{"f16, mixed", nil, "f16", true, []fit.CachePair{{K: "f16", V: "f16"}}},
+		{"the args win over a chosen cache", []string{"-ctk", "q8_0"}, "q4_0", true, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := kvPairs(tt.args, tt.mixed); !reflect.DeepEqual(got, tt.want) {
+			if got := kvPairs(tt.args, tt.kvCache, tt.mixed); !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("kvPairs = %v, want %v", got, tt.want)
 			}
 		})
@@ -1450,6 +1479,27 @@ func TestCurrentChoice(t *testing.T) {
 	})
 }
 
+func TestChoiceShowsTheCacheItRunsWith(t *testing.T) {
+	f := newMeasuredFixture(t, estimateOf(1<<30))
+	found := []models.Model{f.m}
+	stored := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {KVCache: "q4_0"}}}.Resolve("")
+	got, err := fitModel(stored, found, "qwen", f.report, f.needs, 0, "auto", "f16", false)
+	if err != nil || got.CacheK != "f16" || got.CacheV != "f16" {
+		t.Fatalf("asked for f16: cache = %s/%s, err = %v, want f16/f16", got.CacheK, got.CacheV, err)
+	}
+	args := resolved("-ctk f16")
+	got, err = fitModel(args, found, "qwen", f.report, f.needs, 0, "auto", "auto", false)
+	if err != nil || got.CacheK != "f16" || got.CacheV != "q8_0" {
+		t.Fatalf("fitModel with -ctk f16: cache = %s/%s, err = %v, want f16/q8_0", got.CacheK, got.CacheV, err)
+	}
+	spec := specFor(args, f.m, false, &fit.Choice{Context: 16384, Placement: fit.PlaceGPU}, f.report)
+	loaded := func(string) (engine.Spec, bool) { return spec, true }
+	cur := currentChoice(args, f.m, f.report, f.needs, false, loaded)
+	if cur == nil || cur.CacheK != "f16" || cur.CacheV != "q8_0" {
+		t.Fatalf("currentChoice with -ctk f16: %+v, want f16/q8_0", cur)
+	}
+}
+
 func TestAutoPrefersAMeasuredSizeThatFits(t *testing.T) {
 	const gib = 1 << 30
 	// The estimate says nothing from 32K up fits in 24 GiB; a real load at 32K used 10 GiB.
@@ -1462,13 +1512,13 @@ func TestAutoPrefersAMeasuredSizeThatFits(t *testing.T) {
 	}
 	f := newMeasuredFixture(t, estimate)
 	c := resolved("")
-	got := choiceFor(c, f.m, f.report, f.needs, 0, "auto", false)
+	got := choiceFor(c, f.m, f.report, f.needs, 0, "auto", "auto", false)
 	if got == nil || got.Context != 16384 || got.Source != "estimate" {
 		t.Fatalf("before a load: choice = %+v, want 16K by estimate", got)
 	}
 	spec := specFor(c, f.m, false, &fit.Choice{Context: 32768, Placement: fit.PlaceGPU}, f.report)
 	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 10 * gib, Known: true, Source: "measured"}})
-	got = choiceFor(c, f.m, f.report, f.needs, 0, "auto", false)
+	got = choiceFor(c, f.m, f.report, f.needs, 0, "auto", "auto", false)
 	if got == nil || got.Context != 32768 || got.Placement != fit.PlaceGPU || got.Source != "measured" {
 		t.Fatalf("after a load: choice = %+v, want gpu at 32K, measured", got)
 	}
@@ -1482,11 +1532,11 @@ func TestFitAnswersMeasuredOnlyForTheSizeLoaded(t *testing.T) {
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
 	found := []models.Model{f.m}
 
-	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, "auto", false)
 	if err != nil || got.Source != "measured" || got.TokensPerSecond != 24 || got.VRAMBytes != 2<<30 {
 		t.Fatalf("the size loaded: choice = %+v, err = %v", got, err)
 	}
-	got, err = fitModel(c, found, "qwen", f.report, f.needs, 16384, fit.PlaceGPU, false)
+	got, err = fitModel(c, found, "qwen", f.report, f.needs, 16384, fit.PlaceGPU, "auto", false)
 	if err != nil || got.Source != "estimate" || got.TokensPerSecond != 0 {
 		t.Fatalf("another size: choice = %+v, err = %v", got, err)
 	}
@@ -1503,12 +1553,12 @@ func TestFitUsesOnlyTheModesRows(t *testing.T) {
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24, PlainTokensPerSecond: 20})
 	found := []models.Model{f.m}
 
-	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	got, err := fitModel(c, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, "auto", false)
 	if err != nil || got.Source != "measured" || got.TokensPerSecond != 24 || got.VRAMBytes != 2<<30 {
 		t.Fatalf("Faster answers on: choice = %+v, err = %v", got, err)
 	}
 	off := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Speculative: "off"}}}.Resolve("")
-	got, err = fitModel(off, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	got, err = fitModel(off, found, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, "auto", false)
 	if err != nil || got.Source != "estimate" || got.TokensPerSecond != 0 {
 		t.Fatalf("Faster answers off: choice = %+v, err = %v", got, err)
 	}
@@ -1521,10 +1571,10 @@ func TestMeasurementsStopCountingWhenTheModelChanges(t *testing.T) {
 	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
 	f.record(t, c, llamacpp.Measurement{Spec: spec, TokensPerSecond: 24})
 
-	if got := choiceFor(c, f.m, f.report, f.needs, 8192, fit.PlaceGPU, false); got.Source != "measured" || got.TokensPerSecond != 24 {
+	if got := choiceFor(c, f.m, f.report, f.needs, 8192, fit.PlaceGPU, "auto", false); got.Source != "measured" || got.TokensPerSecond != 24 {
 		t.Fatalf("a load and then an answer: choice = %+v, want one measured choice", got)
 	}
-	if got := choiceFor(resolved("--jinja"), f.m, f.report, f.needs, 8192, fit.PlaceGPU, false); got.Source != "estimate" {
+	if got := choiceFor(resolved("--jinja"), f.m, f.report, f.needs, 8192, fit.PlaceGPU, "auto", false); got.Source != "estimate" {
 		t.Fatalf("other args: choice = %+v, want an estimate", got)
 	}
 	// The file is rewritten with another size.
@@ -1532,7 +1582,7 @@ func TestMeasurementsStopCountingWhenTheModelChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.m.Shape.FileBytes = 2000
-	if got := choiceFor(c, f.m, f.report, f.needs, 8192, fit.PlaceGPU, false); got.Source != "estimate" || got.TokensPerSecond != 0 {
+	if got := choiceFor(c, f.m, f.report, f.needs, 8192, fit.PlaceGPU, "auto", false); got.Source != "estimate" || got.TokensPerSecond != 0 {
 		t.Fatalf("another file: choice = %+v, want an estimate", got)
 	}
 }
@@ -1545,7 +1595,7 @@ func TestWithoutADatabaseNothingIsRecordedOrMeasured(t *testing.T) {
 	m := models.Model{ID: "qwen", Kind: models.KindChat, Shape: engine.Shape{FileBytes: 1000, MaxContext: 131072}}
 	report := hw.Report{GPU: &hw.GPU{TotalBytes: 24 << 30}, RAMBytes: 64 << 30}
 	needs := measuredNeedsFor(nil, estimateOf(1<<30), logger)
-	if got := choiceFor(resolved(""), m, report, needs, 8192, fit.PlaceGPU, false); got.Source != "estimate" {
+	if got := choiceFor(resolved(""), m, report, needs, 8192, fit.PlaceGPU, "auto", false); got.Source != "estimate" {
 		t.Fatalf("choice = %+v, want an estimate", got)
 	}
 }
@@ -1684,7 +1734,7 @@ func TestSlowSpeculationLoadsWithoutIt(t *testing.T) {
 				f.engine = tc.engineAfter
 				f.rows.Invalidate()
 			}
-			got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, tc.context, fit.PlaceGPU, false)
+			got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, tc.context, fit.PlaceGPU, "auto", false)
 			if err != nil || got.SpeculativeOff != tc.wantOff {
 				t.Fatalf("choice = %+v, %v; want SpeculativeOff %v", got, err, tc.wantOff)
 			}
@@ -1709,7 +1759,7 @@ func TestSlowSpeculationCollectsTooFewSamplesToTurnOff(t *testing.T) {
 	for range 5 {
 		f.record(t, c, llamacpp.Measurement{Spec: spec, SampleTokensPerSecond: 76})
 	}
-	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, "auto", false)
 	if err != nil || got.SpeculativeOff {
 		t.Fatalf("choice = %+v, %v; want speculation on with four drafted samples", got, err)
 	}
@@ -1728,7 +1778,7 @@ func TestSlowSpeculationChoiceReadsTheOffRowsSpeed(t *testing.T) {
 	off.Speculative = "off"
 	f.record(t, c, llamacpp.Measurement{Spec: off, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
 	f.record(t, c, llamacpp.Measurement{Spec: off, TokensPerSecond: 80})
-	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, "auto", false)
 	if err != nil || !got.SpeculativeOff || got.TokensPerSecond != 80 {
 		t.Fatalf("choice = %+v, %v; want speculation off at 80 tokens per second", got, err)
 	}

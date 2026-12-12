@@ -21,6 +21,7 @@ type FitQuery struct {
 	ID        string `path:"id"`
 	Context   string `query:"context" doc:"auto, or a whole number from 2048 to 1048576; default auto"`
 	Placement string `query:"placement" doc:"auto, gpu, experts, layers or cpu; default auto"`
+	KVCache   string `query:"kvCache" doc:"auto, f16, q8_0 or q4_0; default auto"`
 }
 
 const (
@@ -30,24 +31,32 @@ const (
 
 var fitPlacements = []string{fit.PlaceAuto, fit.PlaceGPU, fit.PlaceExperts, fit.PlaceLayers, fit.PlaceCPU}
 
-// parseFitQuery reads the query's context (0 = auto) and placement, with their defaults.
-func parseFitQuery(in FitQuery) (int, string, error) {
-	size := 0
+var fitKVCaches = []string{"auto", "f16", "q8_0", "q4_0"}
+
+// parseFitQuery reads the query's context (0 = auto), placement and KV cache, with their defaults.
+func parseFitQuery(in FitQuery) (size int, placement, kvCache string, err error) {
 	if in.Context != "" && in.Context != "auto" {
 		n, err := strconv.Atoi(in.Context)
 		if err != nil || n < minFitContext || n > maxFitContext {
-			return 0, "", invalidRequest("context must be auto or a whole number from 2048 to 1048576")
+			return 0, "", "", invalidRequest("context must be auto or a whole number from 2048 to 1048576")
 		}
 		size = n
 	}
-	placement := in.Placement
+	placement = in.Placement
 	if placement == "" {
 		placement = fit.PlaceAuto
 	}
 	if !slices.Contains(fitPlacements, placement) {
-		return 0, "", invalidRequest("placement must be auto, gpu, experts, layers or cpu")
+		return 0, "", "", invalidRequest("placement must be auto, gpu, experts, layers or cpu")
 	}
-	return size, placement, nil
+	kvCache = in.KVCache
+	if kvCache == "" {
+		kvCache = "auto"
+	}
+	if !slices.Contains(fitKVCaches, kvCache) {
+		return 0, "", "", invalidRequest("kvCache must be auto, f16, q8_0 or q4_0")
+	}
+	return size, placement, kvCache, nil
 }
 
 var errModelsUnreadable = &Error{Status: http.StatusInternalServerError, Code: "models_unreadable",
@@ -67,14 +76,14 @@ func modelRoutes(d Deps) []Route {
 		JSON(http.MethodGet, "/api/models/{id}/fit", UI, "getModelFit",
 			"Say what a context size and placement would mean for a model, without loading it",
 			func(_ context.Context, in FitQuery) (fit.Choice, error) {
-				size, placement, err := parseFitQuery(in)
+				size, placement, kvCache, err := parseFitQuery(in)
 				if err != nil {
 					return fit.Choice{}, err
 				}
 				if d.Fit == nil {
 					return fit.Choice{}, errModelsUnreadable
 				}
-				choice, err := d.Fit(in.ID, size, placement)
+				choice, err := d.Fit(in.ID, size, placement, kvCache)
 				if e := toError(err); err != nil {
 					if e.Code == "internal" { // Discover failed
 						return fit.Choice{}, errModelsUnreadable

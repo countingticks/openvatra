@@ -179,18 +179,22 @@ func TestFitMargin(t *testing.T) {
 	tests := []struct {
 		name                  string
 		engineFree, available uint64
+		headroom              int
 		want                  int
 	}{
-		{"the engine misses other programs", 11444 * mib, 10742 * mib, 1086},
-		{"the engine reports less", 10742 * mib, 11444 * mib, 384},
-		{"the same", 10742 * mib, 10742 * mib, 384},
-		{"the engine can't say", 0, 10742 * mib, 384},
-		{"one byte rounds up", 10742*mib + 1, 10742 * mib, 385},
+		{"the engine misses other programs", 11444 * mib, 10742 * mib, 384, 1086},
+		{"the engine reports less", 10742 * mib, 11444 * mib, 384, 384},
+		{"the same", 10742 * mib, 10742 * mib, 384, 384},
+		{"the engine can't say", 0, 10742 * mib, 384, 384},
+		{"one byte rounds up", 10742*mib + 1, 10742 * mib, 384, 385},
+		{"a larger headroom and no difference", 10742 * mib, 10742 * mib, 1024, 1024},
+		{"a larger headroom and a difference", 11444 * mib, 10742 * mib, 1024, 1726},
+		{"no headroom and no difference", 10742 * mib, 10742 * mib, 0, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := FitMargin(tt.engineFree, tt.available); got != tt.want {
-				t.Fatalf("FitMargin(%d, %d) = %d, want %d", tt.engineFree, tt.available, got, tt.want)
+			if got := FitMargin(tt.engineFree, tt.available, tt.headroom); got != tt.want {
+				t.Fatalf("FitMargin(%d, %d, %d) = %d, want %d", tt.engineFree, tt.available, tt.headroom, got, tt.want)
 			}
 		})
 	}

@@ -20,6 +20,8 @@ export type ModelOptions = {
   context?: number | null
   placement?: 'auto' | 'gpu' | 'experts' | 'layers' | 'cpu'
   speculative?: 'auto' | 'off'
+  kvCache?: 'auto' | 'f16' | 'q8_0' | 'q4_0'
+  thinkingBudget?: number | null
 }
 
 /** The provider.llamacpp section: where the models are and how they run. */
@@ -27,6 +29,7 @@ export interface LlamacppSection {
   modelsDir: string | null
   embeddingModel: string | null
   idleUnloadMinutes: number | null
+  vramHeadroomMiB?: number | null
   options: Record<string, ModelOptions>
 }
 

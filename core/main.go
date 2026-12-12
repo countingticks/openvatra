@@ -339,6 +339,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 			return mime, data, err
 		},
+		ThinkingBudget: func(id string) *int { return resolve().ThinkingBudget(id) },
 		Plan: planFunc(resolve, hardware.Get, needs, logger, mixedKV,
 			func() uint64 { return hardware.EngineFree(enginePath().Path) }),
 		Record:         recordFunc(chatStore, fits, logger),

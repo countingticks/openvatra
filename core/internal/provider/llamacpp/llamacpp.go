@@ -54,6 +54,9 @@ type Config struct {
 	// Record keeps what a load or an answer measured; nil = nothing is recorded. Called on the load's or the
 	// answer's goroutine, never under a slot lock.
 	Record func(Measurement)
+	// ThinkingBudget is the most tokens model may think for; a nil answer = no limit, a nil function = never a limit.
+	// Called once per Complete, outside the slot lock.
+	ThinkingBudget func(model string) *int
 	// Image reads an image part's bytes by its Ref; nil = a request with an image part fails before it is sent.
 	// provider.ErrImageGone sends the image as a line saying it is no longer available.
 	Image func(ctx context.Context, ref string) (mime string, data []byte, err error)

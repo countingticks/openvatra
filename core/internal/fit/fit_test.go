@@ -12,6 +12,9 @@ import (
 
 const gib = 1 << 30
 
+// headroom is the default VRAM headroom, in bytes: what the engine leaves in an experts placement.
+const headroom = int64(llamaserver.FitMarginMiB) << 20
+
 var needs Needs = llamaserver.New(nil, nil).Needs
 
 // machine is a PC with a GPU of gpuGiB (none when 0) and ramGiB of RAM.
@@ -87,7 +90,7 @@ func TestKVStepping(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Check(tt.shape, machine(12, 64), needs, tt.context, tt.placement, tt.pairs)
+			got := Check(tt.shape, machine(12, 64), needs, tt.context, tt.placement, tt.pairs, headroom)
 			if got.Context != tt.want.Context || got.Placement != tt.want.Placement || got.Fit != tt.want.Fit ||
 				got.CacheK != tt.want.CacheK || got.CacheV != tt.want.CacheV {
 				t.Fatalf("choice = %+v, want %+v", got, tt.want)
@@ -98,20 +101,20 @@ func TestKVStepping(t *testing.T) {
 	kvHeavyMoE := kvHeavy
 	kvHeavyMoE.ExpertBytes = 4 * gib
 	t.Run("a MoE that fits whole only at a smaller pair takes the gpu", func(t *testing.T) {
-		got := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceAuto, Pairs(true))
+		got := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceAuto, Pairs(true), headroom)
 		if got.Context != 8192 || got.Placement != PlaceGPU || got.Fit != FitFits || got.CacheK != mixed.K || got.CacheV != mixed.V {
 			t.Fatalf("choice = %+v, want gpu at 8192 with %+v", got, mixed)
 		}
 	})
 	t.Run("a chosen experts placement never steps", func(t *testing.T) {
-		got := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceExperts, Pairs(true))
-		want := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceExperts, nil)
+		got := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceExperts, Pairs(true), headroom)
+		want := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceExperts, nil, headroom)
 		if got != want || got.Placement != PlaceExperts || got.CacheK != q8.K || got.CacheV != q8.V {
 			t.Fatalf("choice = %+v, want %+v: experts with %+v", got, want, q8)
 		}
 	})
 	t.Run("a MoE keeps today's choice", func(t *testing.T) {
-		if got, want := Auto(gpuUpTo128K, machine(12, 32), needs, Pairs(true)), Auto(gpuUpTo128K, machine(12, 32), needs, nil); got != want {
+		if got, want := Auto(gpuUpTo128K, machine(12, 32), needs, Pairs(true), headroom), Auto(gpuUpTo128K, machine(12, 32), needs, nil, headroom); got != want {
 			t.Fatalf("choice = %+v, want %+v", got, want)
 		}
 	})
@@ -127,12 +130,19 @@ func TestChoiceKeepsSpeculativeOffOutOfJSONUntilSet(t *testing.T) {
 	}
 }
 
-func TestChoiceKeepsTheCachePairOutOfJSON(t *testing.T) {
-	b, err := json.Marshal(Choice{CacheK: "q4_0"})
+func TestChoiceShowsTheCachePair(t *testing.T) {
+	b, err := json.Marshal(Choice{CacheK: "q8_0", CacheV: "q4_0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(b); strings.Contains(s, "cacheK") || strings.Contains(s, "q4_0") {
+	if s := string(b); !strings.Contains(s, `"cacheK":"q8_0"`) || !strings.Contains(s, `"cacheV":"q4_0"`) {
+		t.Fatalf("json = %s, want the cache pair", s)
+	}
+	b, err = json.Marshal(Choice{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "cacheK") || strings.Contains(s, "cacheV") {
 		t.Fatalf("json = %s, want no cache pair", s)
 	}
 }
@@ -185,7 +195,7 @@ func TestChoose(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Check(tt.shape, tt.hw, needs, tt.context, tt.placement, nil)
+			got := Check(tt.shape, tt.hw, needs, tt.context, tt.placement, nil, headroom)
 			if got.Context != tt.want.Context || got.Placement != tt.want.Placement || got.Fit != tt.want.Fit || got.Capped != tt.want.Capped {
 				t.Fatalf("choice = %+v, want %+v", got, tt.want)
 			}
@@ -204,7 +214,7 @@ func TestChoose(t *testing.T) {
 }
 
 func TestAutoIsCheckWithNothingChosen(t *testing.T) {
-	if a, c := Auto(moe, machine(12, 64), needs, nil), Check(moe, machine(12, 64), needs, 0, "", nil); a != c {
+	if a, c := Auto(moe, machine(12, 64), needs, nil, headroom), Check(moe, machine(12, 64), needs, 0, "", nil, headroom); a != c {
 		t.Fatalf("Auto = %+v, Check = %+v", a, c)
 	}
 }
@@ -233,7 +243,7 @@ func TestLoaded(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Loaded(tt.spec, tt.hw, tt.needs)
+			got := Loaded(tt.spec, tt.hw, tt.needs, headroom)
 			got.VRAMBytes, got.RAMBytes = 0, 0
 			if got != tt.want {
 				t.Fatalf("choice = %+v, want %+v", got, tt.want)
@@ -265,27 +275,27 @@ func TestFreeMemoryIsTheBudget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Check(tt.shape, tt.hw, needs, tt.context, tt.placement, nil)
+			got := Check(tt.shape, tt.hw, needs, tt.context, tt.placement, nil, headroom)
 			if got.Context != tt.want.Context || got.Placement != tt.want.Placement || got.Layers != tt.want.Layers || got.Fit != tt.want.Fit {
 				t.Fatalf("choice = %+v, want %+v", got, tt.want)
 			}
-			if budget := int64(tt.hw.GPU.AvailableBytes()) - HeadroomBytes; tt.want.VRAMBytes == exact && got.VRAMBytes != budget {
+			if budget := int64(tt.hw.GPU.AvailableBytes()) - headroom; tt.want.VRAMBytes == exact && got.VRAMBytes != budget {
 				t.Fatalf("VRAM = %d, want the budget %d", got.VRAMBytes, budget)
 			}
 		})
 	}
 	t.Run("a running model is labelled against the whole card", func(t *testing.T) {
-		got := Loaded(engine.Spec{Shape: small, Context: 32768}, live(12, 1, 0, 32), needs)
+		got := Loaded(engine.Spec{Shape: small, Context: 32768}, live(12, 1, 0, 32), needs, headroom)
 		if got.Context != 32768 || got.Placement != PlaceGPU || got.Fit != FitFits {
 			t.Fatalf("choice = %+v, want the GPU at 32768, fits", got)
 		}
 	})
 	t.Run("a model planned above 90% of the card still fits once it runs", func(t *testing.T) {
 		r := live(24, 23.5, 0, 64)
-		if got := Check(big, r, needs, 16384, PlaceGPU, nil); got.Fit != FitFits {
+		if got := Check(big, r, needs, 16384, PlaceGPU, nil, headroom); got.Fit != FitFits {
 			t.Fatalf("planned: choice = %+v, want fits", got)
 		}
-		if got := Loaded(engine.Spec{Shape: big, Context: 16384}, r, needs); got.Fit != FitFits {
+		if got := Loaded(engine.Spec{Shape: big, Context: 16384}, r, needs, headroom); got.Fit != FitFits {
 			t.Fatalf("loaded: choice = %+v, want fits", got)
 		}
 	})
@@ -293,7 +303,7 @@ func TestFreeMemoryIsTheBudget(t *testing.T) {
 		// Above the empty card's 11.625 GiB, by less than its experts on the GPU: a plan would move some to RAM.
 		row := engine.Resources{VRAMBytes: 47 * gib / 4, RAMBytes: 12 * gib, Known: true, Source: "measured", TokensPerSecond: 24, GPUExpertLayers: 16}
 		spec := engine.Spec{Shape: qwen, Context: 65536, Placement: engine.Placement{Kind: engine.PlaceExperts}}
-		got := Loaded(spec, live(12, 1, 0, 32), func(engine.Spec) engine.Resources { return row })
+		got := Loaded(spec, live(12, 1, 0, 32), func(engine.Spec) engine.Resources { return row }, headroom)
 		if got.Source != "measured" || got.VRAMBytes != row.VRAMBytes || got.RAMBytes != row.RAMBytes ||
 			got.TokensPerSecond != 24 || got.GPUExpertLayers != 16 || got.ExpertLayers != 40 {
 			t.Fatalf("choice = %+v, want the measured row %+v", got, row)
@@ -313,13 +323,13 @@ func TestMeasuredExpertsMoveToFitTheFreeMemory(t *testing.T) {
 		want Choice
 	}{
 		{"8 GiB free: the excess moves to RAM", 8, Choice{Context: 65536, Placement: PlaceExperts, Fit: FitSlower,
-			VRAMBytes: 8*gib - HeadroomBytes, RAMBytes: 14*gib + HeadroomBytes, Source: "estimate", CacheK: "q8_0", CacheV: "q8_0"}},
+			VRAMBytes: 8*gib - headroom, RAMBytes: 14*gib + headroom, Source: "estimate", CacheK: "q8_0", CacheV: "q8_0"}},
 		{"2 GiB free: more than the GPU's experts", 2, tooBig},
 		{"11 GiB free: within the budget", 11, fits},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Check(qwen, live(12, tt.free, 0, 32), func(engine.Spec) engine.Resources { return row }, 65536, PlaceExperts, nil)
+			got := Check(qwen, live(12, tt.free, 0, 32), func(engine.Spec) engine.Resources { return row }, 65536, PlaceExperts, nil, headroom)
 			if got != tt.want {
 				t.Fatalf("choice = %+v, want %+v", got, tt.want)
 			}
@@ -331,9 +341,9 @@ func TestLabelEdges(t *testing.T) {
 	const context = 8192
 	gpu := needs(engine.Spec{Shape: small, Context: context})
 	cpu := needs(engine.Spec{Shape: small, Context: context, Placement: engine.Placement{Kind: engine.PlaceCPU}})
-	spread := Check(moe, machine(12, 64), needs, context, PlaceExperts, nil) // what is left in RAM on a 12 GiB GPU
-	ramFor := func(need int64) uint64 { return uint64((need*5 + 3) / 4) }    // the smallest RAM that need is within 80% of
-	vramFor := func(need int64) uint64 { return uint64((need*10 + 8) / 9) }  // the smallest GPU with need ≤ 90% of it
+	spread := Check(moe, machine(12, 64), needs, context, PlaceExperts, nil, headroom) // what is left in RAM on a 12 GiB GPU
+	ramFor := func(need int64) uint64 { return uint64((need*5 + 3) / 4) }              // the smallest RAM that need is within 80% of
+	vramFor := func(need int64) uint64 { return uint64((need*10 + 8) / 9) }            // the smallest GPU with need ≤ 90% of it
 
 	tests := []struct {
 		name      string
@@ -357,7 +367,7 @@ func TestLabelEdges(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Check(tt.shape, tt.hw, needs, context, tt.placement, nil); got.Fit != tt.want {
+			if got := Check(tt.shape, tt.hw, needs, context, tt.placement, nil, headroom); got.Fit != tt.want {
 				t.Fatalf("fit = %q, want %q (%+v)", got.Fit, tt.want, got)
 			}
 		})
@@ -395,7 +405,7 @@ func TestChoiceCarriesTheMeasuredSpeed(t *testing.T) {
 	measured := func(engine.Spec) engine.Resources {
 		return engine.Resources{VRAMBytes: gib, Known: true, Source: "measured", TokensPerSecond: 24}
 	}
-	got := Check(small, machine(12, 32), measured, 8192, PlaceGPU, nil)
+	got := Check(small, machine(12, 32), measured, 8192, PlaceGPU, nil, headroom)
 	if got.TokensPerSecond != 24 || got.Source != "measured" {
 		t.Fatalf("choice = %+v, want measured at 24 tokens per second", got)
 	}
@@ -405,7 +415,7 @@ func TestChoiceCarriesSlowSpeculation(t *testing.T) {
 	slower := func(engine.Spec) engine.Resources {
 		return engine.Resources{VRAMBytes: gib, Known: true, Source: "measured", SpeculationSlower: true}
 	}
-	if got := Check(small, machine(12, 32), slower, 8192, PlaceGPU, nil); !got.SpeculativeOff {
+	if got := Check(small, machine(12, 32), slower, 8192, PlaceGPU, nil, headroom); !got.SpeculativeOff {
 		t.Fatalf("choice = %+v, want SpeculativeOff", got)
 	}
 }
@@ -415,14 +425,14 @@ func TestExpertsSpreadUsesTheBudget(t *testing.T) {
 	base := needs(engine.Spec{Shape: moe, Context: context, Placement: engine.Placement{Kind: engine.PlaceExperts}}).VRAMBytes
 	t.Run("base above the budget is too big with the base as VRAM", func(t *testing.T) {
 		// a GPU whose 90% less the margin is just under the base
-		gpu := uint64((base + HeadroomBytes - 1) * 10 / 9)
-		got := Check(moe, hw.Report{GPU: &hw.GPU{TotalBytes: gpu}, RAMBytes: 64 * gib}, needs, context, PlaceExperts, nil)
+		gpu := uint64((base + headroom - 1) * 10 / 9)
+		got := Check(moe, hw.Report{GPU: &hw.GPU{TotalBytes: gpu}, RAMBytes: 64 * gib}, needs, context, PlaceExperts, nil, headroom)
 		if got.Fit != FitTooBig || got.VRAMBytes != base {
 			t.Fatalf("choice = %+v, want too big with VRAM %d", got, base)
 		}
 	})
 	t.Run("base and experts under the budget fit with no RAM", func(t *testing.T) {
-		got := Check(moe, machine(48, 64), needs, context, PlaceExperts, nil)
+		got := Check(moe, machine(48, 64), needs, context, PlaceExperts, nil, headroom)
 		if got.Fit != FitFits || got.RAMBytes != 0 {
 			t.Fatalf("choice = %+v, want fits with RAM 0", got)
 		}
@@ -433,33 +443,27 @@ func TestChoiceCarriesMeasuredExpertLayers(t *testing.T) {
 	measured := func(s engine.Spec) engine.Resources {
 		return engine.Resources{VRAMBytes: gib, Known: true, Source: "measured", GPUExpertLayers: 16}
 	}
-	got := Check(qwen, machine(12, 64), measured, 65536, PlaceExperts, nil)
+	got := Check(qwen, machine(12, 64), measured, 65536, PlaceExperts, nil, headroom)
 	if got.GPUExpertLayers != 16 || got.ExpertLayers != 40 || got.Source != "measured" {
 		t.Fatalf("experts: choice = %+v, want 16 of 40 measured", got)
 	}
-	got = Check(qwen, machine(12, 64), measured, 65536, PlaceGPU, nil)
+	got = Check(qwen, machine(12, 64), measured, 65536, PlaceGPU, nil, headroom)
 	if got.GPUExpertLayers != 0 || got.ExpertLayers != 0 {
 		t.Fatalf("gpu: choice = %+v, want no expert layers", got)
 	}
 }
 
-func TestMarginMatchesTheEngine(t *testing.T) {
-	if HeadroomBytes != llamaserver.FitMarginMiB<<20 {
-		t.Fatalf("HeadroomBytes = %d, want FitMarginMiB << 20", HeadroomBytes)
-	}
-}
-
 func TestAutoPlacementNeverOffloadsLayersOfAMoEModel(t *testing.T) {
 	for _, context := range []int{8192, 16384, 32768, 65536, 131072, 262144} {
-		if got := Check(qwen, machine(12, 32), needs, context, "auto", nil); got.Placement != PlaceExperts {
+		if got := Check(qwen, machine(12, 32), needs, context, "auto", nil, headroom); got.Placement != PlaceExperts {
 			t.Fatalf("context %d: choice = %+v, want experts", context, got)
 		}
 	}
 }
 
 func TestOwnersCaseFillsTheBudgetWithExperts(t *testing.T) {
-	got := Check(qwen, machine(12, 32), needs, 0, "auto", nil)
-	if limit := int64(12*gib)*9/10 - HeadroomBytes; got.VRAMBytes > limit || got.RAMBytes <= 0 {
+	got := Check(qwen, machine(12, 32), needs, 0, "auto", nil, headroom)
+	if limit := int64(12*gib)*9/10 - headroom; got.VRAMBytes > limit || got.RAMBytes <= 0 {
 		t.Fatalf("choice = %+v, want VRAM within %d and some experts in RAM", got, limit)
 	}
 }
@@ -473,14 +477,14 @@ var qwen4 = engine.Shape{
 func TestInputTablesStayInRAM(t *testing.T) {
 	const context = 8192
 	t.Run("experts move to the GPU, the input tables never do", func(t *testing.T) {
-		got := Check(qwen4, machine(48, 64), needs, context, PlaceExperts, nil)
+		got := Check(qwen4, machine(48, 64), needs, context, PlaceExperts, nil, headroom)
 		if got.RAMBytes != qwen4.InputBytes || got.Fit != FitFits {
 			t.Fatalf("choice = %+v, want fits with only the input tables (%d) in RAM", got, qwen4.InputBytes)
 		}
 	})
 	t.Run("the owner's 12 GB GPU holds the rest and some experts", func(t *testing.T) {
-		got := Check(qwen4, machine(12, 32), needs, context, PlaceExperts, nil)
-		limit := int64(12*gib)*9/10 - HeadroomBytes
+		got := Check(qwen4, machine(12, 32), needs, context, PlaceExperts, nil, headroom)
+		limit := int64(12*gib)*9/10 - headroom
 		if got.VRAMBytes > limit || got.VRAMBytes <= qwen4.FileBytes-qwen4.ExpertBytes-qwen4.InputBytes ||
 			got.RAMBytes+got.VRAMBytes < qwen4.FileBytes {
 			t.Fatalf("choice = %+v, want VRAM within %d holding some experts, and every byte placed", got, limit)
@@ -488,9 +492,54 @@ func TestInputTablesStayInRAM(t *testing.T) {
 	})
 	t.Run("a dense model whose input tables are in RAM still fits", func(t *testing.T) {
 		dense := engine.Shape{FileBytes: 5 * gib, InputBytes: 2 * gib, Layers: 30, KVHeads: 2, KeyLen: 256, ValueLen: 256, MaxContext: 32768}
-		got := Check(dense, machine(8, 32), needs, context, PlaceGPU, nil)
+		got := Check(dense, machine(8, 32), needs, context, PlaceGPU, nil, headroom)
 		if got.Fit != FitFits || got.RAMBytes != dense.InputBytes {
 			t.Fatalf("choice = %+v, want fits with the input tables in RAM", got)
+		}
+	})
+}
+
+func TestHeadroomLeavesVRAMFree(t *testing.T) {
+	const free = 8 * gib
+	t.Run("a live reading keeps the headroom free", func(t *testing.T) {
+		var contexts []int
+		for _, h := range []int64{0, headroom, 4 * gib} {
+			got := Check(small, live(12, 8, 0, 32), needs, 0, PlaceAuto, nil, h)
+			if got.Placement == PlaceGPU && got.VRAMBytes > free-h {
+				t.Fatalf("headroom %d: VRAM = %d, want at most %d", h, got.VRAMBytes, free-h)
+			}
+			contexts = append(contexts, got.Context)
+		}
+		last := contexts[2]
+		if contexts[0] <= last {
+			t.Fatalf("contexts = %v, want a smaller one at 4 GiB (or another placement)", contexts)
+		}
+	})
+	t.Run("a headroom above what is free leaves the GPU", func(t *testing.T) {
+		if got := Check(small, live(12, 8, 0, 32), needs, 0, PlaceAuto, nil, 9*gib); got.Placement == PlaceGPU {
+			t.Fatalf("choice = %+v, want not the GPU", got)
+		}
+	})
+	t.Run("without a live reading the GPU budget is the smaller of 90% and the card less the headroom", func(t *testing.T) {
+		got := Check(small, machine(12, 32), needs, 0, PlaceAuto, nil, 4*gib)
+		if got.Placement != PlaceGPU || got.VRAMBytes > 8*gib {
+			t.Fatalf("choice = %+v, want the GPU with at most 8 GiB", got)
+		}
+		if a, b := Check(small, machine(12, 32), needs, 0, PlaceAuto, nil, 0), Check(small, machine(12, 32), needs, 0, PlaceAuto, nil, headroom); a != b {
+			t.Fatalf("0 gives %+v, 384 MiB gives %+v, want the same", a, b)
+		}
+		// 90000 tokens need about 9.6 GiB: within 90% of 12 GiB less 384 MiB, not within 8 GiB.
+		if got := Check(small, machine(12, 32), needs, 90000, PlaceGPU, nil, headroom); got.Fit != FitFits {
+			t.Fatalf("at 384 MiB: choice = %+v, want fits", got)
+		}
+		if got := Check(small, machine(12, 32), needs, 90000, PlaceGPU, nil, 4*gib); got.Fit == FitFits {
+			t.Fatalf("at 4 GiB: choice = %+v, want not fits", got)
+		}
+	})
+	t.Run("without a live reading experts get 90% of the card less the headroom", func(t *testing.T) {
+		got := Check(qwen, machine(12, 32), needs, 0, PlaceAuto, nil, 4*gib)
+		if got.Placement != PlaceExperts || got.VRAMBytes > 8*gib {
+			t.Fatalf("choice = %+v, want experts with at most 8 GiB", got)
 		}
 	})
 }

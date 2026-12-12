@@ -36,7 +36,8 @@ type Spec struct {
 	UBatch int
 	// CacheK and CacheV are the KV cache types for a chat server, as llama-server spells them; "" = q8_0.
 	CacheK, CacheV string
-	// FitMarginMiB is the free VRAM llama.cpp's fit leaves in an experts placement; 0 = the engine's default.
+	// FitMarginMiB is the free VRAM llama.cpp's fit leaves in an experts placement, from the user's VRAM headroom; 0 =
+	// the engine's default (llamaserver.FitMarginMiB).
 	FitMarginMiB int
 }
 

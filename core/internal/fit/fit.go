@@ -30,10 +30,6 @@ const DefaultContext = 16384
 // Steps are the context sizes auto tries, smallest first, each capped at the model's maximum.
 var Steps = []int{8192, 16384, 32768, 65536, 131072, 262144}
 
-// HeadroomBytes is the VRAM a plan leaves free on a live reading, and what llama.cpp's fit leaves in an experts
-// placement; it equals llamaserver.FitMarginMiB (a test keeps them together, decision 48).
-const HeadroomBytes int64 = 384 << 20
-
 // expertsCap is the largest context auto gives an experts placement (decision 43 Q4): a bigger one is the user's to type.
 const expertsCap = 65536
 
@@ -57,10 +53,9 @@ type Choice struct {
 	TokensPerSecond float64 `json:"tokensPerSecond"`
 	// SpeculativeOff: Faster answers is on Auto, but the model loads without it: it was slower on this PC.
 	SpeculativeOff bool `json:"speculativeOff,omitempty"`
-	// CacheK and CacheV are the KV cache types the choice was built with; internal until a model option shows them
-	// (decision 50).
-	CacheK string `json:"-"`
-	CacheV string `json:"-"`
+	// CacheK and CacheV are the KV cache types the choice runs with, as llama-server spells them.
+	CacheK string `json:"cacheK,omitempty"`
+	CacheV string `json:"cacheV,omitempty"`
 }
 
 // CachePair is a KV cache's key and value types, as llama-server spells them.
@@ -105,18 +100,20 @@ func (c Choice) Spec() engine.Placement {
 func MoE(shape engine.Shape) bool { return shape.ExpertBytes > 0 }
 
 // Auto chooses both the context size and the placement.
-func Auto(shape engine.Shape, r hw.Report, needs Needs, pairs []CachePair) Choice {
-	return Check(shape, r, needs, 0, PlaceAuto, pairs)
+func Auto(shape engine.Shape, r hw.Report, needs Needs, pairs []CachePair, headroom int64) Choice {
+	return Check(shape, r, needs, 0, PlaceAuto, pairs, headroom)
 }
 
 // Check chooses what the user left open. context 0 is auto; placement "" or "auto" is auto. pairs are the KV cache
 // pairs the gpu placement may step through before a model leaves the GPU (decision 47); nil or empty is q8_0/q8_0
-// only. Every other placement uses pairs[0].
-func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement string, pairs []CachePair) Choice {
+// only. Every other placement uses pairs[0]. headroom is the VRAM in bytes a plan leaves free (vramHeadroomMiB).
+func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement string, pairs []CachePair,
+	headroom int64,
+) Choice {
 	if len(pairs) == 0 {
 		pairs = []CachePair{{"q8_0", "q8_0"}}
 	}
-	f := fitter{shape: shape, r: r, needs: needs, pairs: pairs, pair: pairs[0]}
+	f := fitter{shape: shape, r: r, needs: needs, pairs: pairs, pair: pairs[0], headroom: headroom}
 	if placement == "" {
 		placement = PlaceAuto
 	}
@@ -153,14 +150,14 @@ func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement 
 // needs says it takes. It is labelled by the rule it was planned with, on an empty card: what other programs hold never
 // makes it too big (decision 76), and neither does the 90% rule when a live reading planned it above that. A measured
 // experts row stays as it is, since it is what the server really took.
-func Loaded(spec engine.Spec, r hw.Report, needs Needs) Choice {
+func Loaded(spec engine.Spec, r hw.Report, needs Needs, headroom int64) Choice {
 	if r.GPU != nil && r.GPU.Live {
 		gpu := *r.GPU
 		gpu.FreeBytes, gpu.OwnBytes = gpu.TotalBytes, 0
 		r.GPU = &gpu
 	}
 	pair := CachePair{spec.CacheK, spec.CacheV}
-	f := fitter{shape: spec.Shape, r: r, needs: needs, pairs: []CachePair{pair}, pair: pair, running: true}
+	f := fitter{shape: spec.Shape, r: r, needs: needs, pairs: []CachePair{pair}, pair: pair, running: true, headroom: headroom}
 	placement, layers := PlacementName(spec.Placement), 0
 	if placement == PlaceLayers {
 		layers = spec.Placement.Layers
@@ -173,11 +170,12 @@ func Loaded(spec engine.Spec, r hw.Report, needs Needs) Choice {
 }
 
 type fitter struct {
-	shape engine.Shape
-	r     hw.Report
-	needs Needs
-	pairs []CachePair // the gpu placement's steps, never empty
-	pair  CachePair   // the pair every spec is built with
+	shape    engine.Shape
+	r        hw.Report
+	needs    Needs
+	pairs    []CachePair // the gpu placement's steps, never empty
+	pair     CachePair   // the pair every spec is built with
+	headroom int64       // the VRAM left free, in bytes
 	// running: the choice is a running server's, so its measurement is true whatever the budget.
 	running bool
 }
@@ -235,15 +233,17 @@ func (f fitter) steps() []int {
 func (f fitter) live() bool { return f.r.GPU != nil && f.r.GPU.Live }
 
 // budget is the VRAM a model may take. On a live reading it is what is available less the headroom, with no 90% rule on
-// top: free already leaves out what the desktop uses (decision 77). Else it is 90% of the GPU; 0 without one.
+// top: free already leaves out what the desktop uses (decision 77). Else it is 90% of the GPU or the GPU less the
+// headroom, whichever is less; 0 without a GPU.
 func (f fitter) budget() int64 {
 	switch {
 	case f.r.GPU == nil:
 		return 0
 	case f.live():
-		return max(int64(f.r.GPU.AvailableBytes())-HeadroomBytes, 0)
+		return max(int64(f.r.GPU.AvailableBytes())-f.headroom, 0)
 	}
-	return int64(f.r.GPU.TotalBytes) * 9 / 10
+	total := int64(f.r.GPU.TotalBytes)
+	return max(min(total*9/10, total-f.headroom), 0)
 }
 
 // label: fits is VRAM within the budget and nothing in RAM but the input tables llama.cpp always keeps there; slower
@@ -299,13 +299,14 @@ func (f fitter) build(context int, placement string, layers int) Choice {
 }
 
 // spreadExperts mimics llama.cpp's fit for an estimate: the answer's VRAM is everything but the experts and its RAM
-// the experts; as many experts as the budget less the headroom (a live budget has it off already) has room for move to
-// the GPU. tooBig says even the rest does not fit, or there is no GPU.
+// the experts; as many experts as the budget has room for move to the GPU: a live budget has the headroom off
+// already, else the experts get 90% of the card less the headroom. tooBig says even the rest does not fit, or there
+// is no GPU.
 func (f fitter) spreadExperts(res engine.Resources) (engine.Resources, bool) {
 	base, experts := res.VRAMBytes, res.RAMBytes-f.shape.InputBytes
 	budget := f.budget()
-	if !f.live() {
-		budget -= HeadroomBytes
+	if !f.live() && f.r.GPU != nil {
+		budget = max(int64(f.r.GPU.TotalBytes)*9/10-f.headroom, 0)
 	}
 	if f.r.GPU == nil || base > budget {
 		return res, true

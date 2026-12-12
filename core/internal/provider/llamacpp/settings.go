@@ -20,9 +20,12 @@ const ID = "provider.llamacpp"
 type LlamaCppSettings struct {
 	ModelsDir *string `json:"modelsDir"` // nil = %USERPROFILE%\OpenVatra\Models
 	// EmbeddingModel is a model id; nil means Automatic. Only an embedding model counts (see models.ResolveEmbedding).
-	EmbeddingModel    *string                 `json:"embeddingModel"`
-	IdleUnloadMinutes *int                    `json:"idleUnloadMinutes"` // nil = never
-	Options           map[string]ModelOptions `json:"options"`
+	EmbeddingModel    *string `json:"embeddingModel"`
+	IdleUnloadMinutes *int    `json:"idleUnloadMinutes"` // nil = never
+	// VRAMHeadroomMiB is the video memory core keeps free for other programs; nil = DefaultVRAMHeadroomMiB. A pointer so a
+	// section stored before this field is not read as 0 (decision 82).
+	VRAMHeadroomMiB *int                    `json:"vramHeadroomMiB,omitempty"`
+	Options         map[string]ModelOptions `json:"options"`
 }
 
 // ModelOptions are one model's own settings.
@@ -38,7 +41,19 @@ type ModelOptions struct {
 	Placement string `json:"placement,omitempty" enum:"auto,gpu,experts,layers,cpu"`
 	// Speculative turns speculative decoding on or off for this model's next load; "" = auto.
 	Speculative string `json:"speculative,omitempty" enum:"auto,off"`
+	// KVCache is the KV cache type for keys and values; "" = auto, chosen by fit (q8_0, or smaller to keep the model on the
+	// GPU). The -ctk and -ctv arguments win over it.
+	KVCache string `json:"kvCache,omitempty" enum:"auto,f16,q8_0,q4_0"`
+	// ThinkingBudget is the most tokens the model may think for in one answer; nil (or null) = unlimited. 0 = it does not
+	// think. Sent with each request, so a change counts from the next one with no reload.
+	ThinkingBudget *int `json:"thinkingBudget,omitempty"`
 }
+
+// The VRAM headroom core leaves free, in MiB: the default (what llama.cpp's fit leaves too) and the most a user may set.
+const (
+	DefaultVRAMHeadroomMiB = 384
+	MaxVRAMHeadroomMiB     = 8192
+)
 
 // The context sizes a user may set.
 const (
@@ -46,7 +61,12 @@ const (
 	MaxContext = 1048576
 )
 
+// MaxThinkingBudget is the most thinking tokens a user may allow.
+const MaxThinkingBudget = 32768
+
 var placements = []string{"", "auto", "gpu", "experts", "layers", "cpu"}
+
+var kvCaches = []string{"", "auto", "f16", "q8_0", "q4_0"}
 
 // LlamaCppEffective is the section's read-only view: the models folder core really uses when none is chosen.
 type LlamaCppEffective struct {
@@ -74,6 +94,9 @@ func (s LlamaCppSettings) Validate() error {
 	}
 	if n := s.IdleUnloadMinutes; n != nil && (*n < 1 || *n > 1440) {
 		return errors.New("idleUnloadMinutes must be between 1 and 1440")
+	}
+	if n := s.VRAMHeadroomMiB; n != nil && (*n < 0 || *n > MaxVRAMHeadroomMiB) {
+		return fmt.Errorf("vramHeadroomMiB must be between 0 and %d", MaxVRAMHeadroomMiB)
 	}
 	if s.Options == nil {
 		return errors.New("options must be an object")
@@ -108,6 +131,12 @@ func (s LlamaCppSettings) Validate() error {
 		if o.Speculative != "" && o.Speculative != "auto" && o.Speculative != "off" {
 			return fmt.Errorf("options for %q: speculative must be auto or off", id)
 		}
+		if !slices.Contains(kvCaches, o.KVCache) {
+			return fmt.Errorf("options for %q: kvCache must be auto, f16, q8_0 or q4_0", id)
+		}
+		if b := o.ThinkingBudget; b != nil && (*b < 0 || *b > MaxThinkingBudget) {
+			return fmt.Errorf("options for %q: thinkingBudget must be between 0 and %d", id, MaxThinkingBudget)
+		}
 	}
 	return nil
 }
@@ -116,9 +145,12 @@ func (s LlamaCppSettings) Validate() error {
 type Resolved struct {
 	ModelsDir, EmbeddingModel string
 	IdleUnloadMinutes         int // 0 = never
+	VRAMHeadroomMiB           int
 	args                      map[string][]string
 	sizes                     map[string]size
 	speculativeOff            map[string]bool
+	kvCache                   map[string]string
+	thinking                  map[string]int
 }
 
 type size struct {
@@ -129,7 +161,7 @@ type size struct {
 // Resolve fills in the defaults; home is os.UserHomeDir(), "" = no default models folder.
 func (s LlamaCppSettings) Resolve(home string) Resolved {
 	r := Resolved{args: make(map[string][]string, len(s.Options)), sizes: make(map[string]size, len(s.Options)),
-		speculativeOff: map[string]bool{}}
+		speculativeOff: map[string]bool{}, kvCache: map[string]string{}, thinking: map[string]int{}}
 	switch {
 	case s.ModelsDir != nil:
 		r.ModelsDir = *s.ModelsDir
@@ -141,6 +173,10 @@ func (s LlamaCppSettings) Resolve(home string) Resolved {
 	}
 	if s.IdleUnloadMinutes != nil {
 		r.IdleUnloadMinutes = *s.IdleUnloadMinutes
+	}
+	r.VRAMHeadroomMiB = DefaultVRAMHeadroomMiB
+	if s.VRAMHeadroomMiB != nil {
+		r.VRAMHeadroomMiB = *s.VRAMHeadroomMiB
 	}
 	for id, o := range s.Options {
 		// Text that does not split only gets here by skipping Validate; such a model runs with no arguments.
@@ -159,6 +195,12 @@ func (s LlamaCppSettings) Resolve(home string) Resolved {
 		}
 		if o.Speculative == "off" {
 			r.speculativeOff[id] = true
+		}
+		if o.KVCache != "" && o.KVCache != "auto" {
+			r.kvCache[id] = o.KVCache
+		}
+		if o.ThinkingBudget != nil {
+			r.thinking[id] = *o.ThinkingBudget
 		}
 	}
 	return r
@@ -201,14 +243,33 @@ func (r Resolved) Speculative(id string) string {
 	return "auto"
 }
 
+// KVCache is model id's KV cache type: "f16", "q8_0" or "q4_0" when chosen, else "auto".
+func (r Resolved) KVCache(id string) string {
+	if t := r.kvCache[id]; t != "" {
+		return t
+	}
+	return "auto"
+}
+
+// ThinkingBudget is model id's thinking budget in tokens: a copy, nil when unlimited.
+func (r Resolved) ThinkingBudget(id string) *int {
+	n, ok := r.thinking[id]
+	if !ok {
+		return nil
+	}
+	return &n
+}
+
 // Key is what model id's server starts with from these settings, so a loaded model whose key changed reloads. A chat
-// server takes the models folder, its args, size and speculative; an embedding server only the folder and its args.
+// server takes the models folder, its args, size, speculative, KV cache and VRAM headroom; an embedding server only
+// the folder and its args.
 // Args are joined with \x01 and fields with \x00, so ["-a b"] and ["-a", "b"] differ.
 func (r Resolved) Key(id string, embedding bool) string {
 	fields := []string{r.ModelsDir, strings.Join(r.args[id], "\x01")}
 	if !embedding {
 		context, placement := r.Size(id)
-		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id))
+		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id), r.KVCache(id),
+			strconv.Itoa(r.VRAMHeadroomMiB))
 	}
 	return strings.Join(fields, "\x00")
 }

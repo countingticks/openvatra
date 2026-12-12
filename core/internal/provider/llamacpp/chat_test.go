@@ -710,3 +710,55 @@ func TestSpeculationSlower(t *testing.T) {
 		})
 	}
 }
+
+func TestCompleteSendsTheThinkingBudget(t *testing.T) {
+	budget := func(n int) func(string) *int { return func(string) *int { return &n } }
+	tests := []struct {
+		name   string
+		budget func(string) *int
+		want   string // "" = neither key
+	}{
+		{"1024", budget(1024), "1024"},
+		{"0", budget(0), "0"},
+		{"unlimited", func(string) *int { return nil }, ""},
+		{"no function", nil, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
+			p := newServerProvider(&eventLog{}, func(string) string { return up.start(t) })
+			p.cfg.ThinkingBudget = tc.budget
+			req := hello()
+			req.Model = "qwen"
+			if _, err := p.Complete(context.Background(), req, func(provider.Delta) {}); err != nil {
+				t.Fatal(err)
+			}
+			m := requestKeys(t, up.bodies()[0])
+			tokens, hasTokens := m["thinking_budget_tokens"]
+			message, hasMessage := m["reasoning_budget_message"]
+			if tc.want == "" {
+				if hasTokens || hasMessage {
+					t.Fatalf("body = %s, want neither key", up.bodies()[0])
+				}
+				return
+			}
+			if string(tokens) != tc.want || string(message) != `"Answer now."` {
+				t.Fatalf("body = %s, want budget %s", up.bodies()[0], tc.want)
+			}
+		})
+	}
+	t.Run("asked about the request's model", func(t *testing.T) {
+		up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
+		p := newServerProvider(&eventLog{}, func(string) string { return up.start(t) })
+		var asked []string
+		p.cfg.ThinkingBudget = func(model string) *int { asked = append(asked, model); return nil }
+		req := hello()
+		req.Model = "qwen"
+		if _, err := p.Complete(context.Background(), req, func(provider.Delta) {}); err != nil {
+			t.Fatal(err)
+		}
+		if !equal(asked, []string{"qwen"}) {
+			t.Fatalf("asked about %v, want [qwen]", asked)
+		}
+	})
+}

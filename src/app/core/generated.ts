@@ -233,7 +233,8 @@ const injectedRtkApi = api
           url: `/api/models/${encodeURIComponent(String(queryArg.id))}/fit`,
           params: {
             context: queryArg.context,
-            placement: queryArg.placement
+            placement: queryArg.placement,
+            kvCache: queryArg.kvCache
           }
         }),
         providesTags: ['models']
@@ -500,6 +501,7 @@ export type GetModelFitApiArg = {
   id: string
   context?: string
   placement?: string
+  kvCache?: string
 }
 export type LoadModelApiResponse = /** status 200 OK */ StatusBody
 export type LoadModelApiArg = {
@@ -809,8 +811,10 @@ export type LlamaCppEffective = {
 export type ModelOptions = {
   args?: string
   context?: number | null
+  kvCache?: 'auto' | 'f16' | 'q8_0' | 'q4_0'
   placement?: 'auto' | 'gpu' | 'experts' | 'layers' | 'cpu'
   speculative?: 'auto' | 'off'
+  thinkingBudget?: number | null
 }
 export type LlamaCppSettings = {
   embeddingModel: string | null
@@ -819,6 +823,7 @@ export type LlamaCppSettings = {
   options: {
     [key: string]: ModelOptions
   }
+  vramHeadroomMiB?: number | null
 }
 export type SearchSettings = {
   provider: 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'
@@ -886,6 +891,8 @@ export type ConfigChangedEvent = {
   v: number
 }
 export type Choice = {
+  cacheK?: string
+  cacheV?: string
   capped: boolean
   context: number
   expertLayers?: number

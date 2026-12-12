@@ -588,6 +588,12 @@
       },
       "Choice": {
         "properties": {
+          "cacheK": {
+            "type": "string"
+          },
+          "cacheV": {
+            "type": "string"
+          },
           "capped": {
             "type": "boolean"
           },
@@ -1641,6 +1647,12 @@
               "$ref": "#/components/schemas/ModelOptions"
             },
             "type": "object"
+          },
+          "vramHeadroomMiB": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2078,6 +2090,15 @@
               "null"
             ]
           },
+          "kvCache": {
+            "enum": [
+              "auto",
+              "f16",
+              "q8_0",
+              "q4_0"
+            ],
+            "type": "string"
+          },
           "placement": {
             "enum": [
               "auto",
@@ -2094,6 +2115,12 @@
               "off"
             ],
             "type": "string"
+          },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5329,6 +5356,15 @@
             "required": false,
             "schema": {
               "description": "auto, gpu, experts, layers or cpu; default auto",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kvCache",
+            "required": false,
+            "schema": {
+              "description": "auto, f16, q8_0 or q4_0; default auto",
               "type": "string"
             }
           }
