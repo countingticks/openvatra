@@ -127,12 +127,19 @@ func TestChoiceKeepsSpeculativeOffOutOfJSONUntilSet(t *testing.T) {
 	}
 }
 
-func TestChoiceKeepsTheCachePairOutOfJSON(t *testing.T) {
-	b, err := json.Marshal(Choice{CacheK: "q4_0"})
+func TestChoiceShowsTheCachePair(t *testing.T) {
+	b, err := json.Marshal(Choice{CacheK: "q8_0", CacheV: "q4_0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := string(b); strings.Contains(s, "cacheK") || strings.Contains(s, "q4_0") {
+	if s := string(b); !strings.Contains(s, `"cacheK":"q8_0"`) || !strings.Contains(s, `"cacheV":"q4_0"`) {
+		t.Fatalf("json = %s, want the cache pair", s)
+	}
+	b, err = json.Marshal(Choice{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "cacheK") || strings.Contains(s, "cacheV") {
 		t.Fatalf("json = %s, want no cache pair", s)
 	}
 }

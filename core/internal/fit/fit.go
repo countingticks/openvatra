@@ -57,10 +57,9 @@ type Choice struct {
 	TokensPerSecond float64 `json:"tokensPerSecond"`
 	// SpeculativeOff: Faster answers is on Auto, but the model loads without it: it was slower on this PC.
 	SpeculativeOff bool `json:"speculativeOff,omitempty"`
-	// CacheK and CacheV are the KV cache types the choice was built with; internal until a model option shows them
-	// (decision 50).
-	CacheK string `json:"-"`
-	CacheV string `json:"-"`
+	// CacheK and CacheV are the KV cache types the choice runs with, as llama-server spells them.
+	CacheK string `json:"cacheK,omitempty"`
+	CacheV string `json:"cacheV,omitempty"`
 }
 
 // CachePair is a KV cache's key and value types, as llama-server spells them.

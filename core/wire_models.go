@@ -302,7 +302,7 @@ func runModelFunc(lookup func(context.Context, string) (provider.Model, error),
 // chosen is choiceFor with the size and placement stored for m.
 func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, mixed bool) *fit.Choice {
 	size, placement := c.Size(m.ID)
-	return choiceFor(c, m, r, needs, size, placement, mixed)
+	return choiceFor(c, m, r, needs, size, placement, c.KVCache(m.ID), mixed)
 }
 
 // currentChoice is what m runs with while loaded answers its spec, else what it would load with (chosen): planning a
@@ -326,32 +326,33 @@ func currentChoice(c llamacpp.Resolved, m models.Model, r hw.Report, needs needs
 	choice.Capped = m.Shape.MaxContext > 0 && size > m.Shape.MaxContext
 	turnedOff := c.Speculative(m.ID) == "auto" && spec.Speculative == llamaserver.ModeOff
 	choice.SpeculativeOff = (choice.SpeculativeOff || turnedOff) && !llamaserver.OwnSpeculation(modelArgs(c, m.ID))
+	showCache(&choice, modelArgs(c, m.ID))
 	return &choice
 }
 
 // fitFunc answers what a context size (0 = auto) and placement would mean for chat model id, in place of the stored
 // ones. Nothing is loaded, written or published.
 func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor, mixedKV func() bool,
-) func(id string, context int, placement string) (fit.Choice, error) {
-	return func(id string, context int, placement string) (fit.Choice, error) {
+) func(id string, context int, placement, kvCache string) (fit.Choice, error) {
+	return func(id string, context int, placement, kvCache string) (fit.Choice, error) {
 		c := resolve()
 		found, err := models.Discover(c.ModelsDir)
 		if err != nil {
 			return fit.Choice{}, err
 		}
-		return fitModel(c, found, id, hardware(), needs, context, placement, mixedKV())
+		return fitModel(c, found, id, hardware(), needs, context, placement, kvCache, mixedKV())
 	}
 }
 
 // fitModel is fitFunc over the models already found. An id that is not a chat model is an unknown model.
 func fitModel(c llamacpp.Resolved, found []models.Model, id string, r hw.Report, needs needsFor, context int,
-	placement string, mixed bool,
+	placement, kvCache string, mixed bool,
 ) (fit.Choice, error) {
 	for _, m := range found {
 		if m.ID != id {
 			continue
 		}
-		if choice := choiceFor(c, m, r, needs, context, placement, mixed); choice != nil {
+		if choice := choiceFor(c, m, r, needs, context, placement, kvCache, mixed); choice != nil {
 			return *choice, nil
 		}
 		break
@@ -370,15 +371,16 @@ func loadShape(c llamacpp.Resolved, m models.Model) engine.Shape {
 
 // choiceFor is the context size and placement chat model m loads with: the user's own (options.context and
 // options.placement; callers pass c.Size), with fit filling in what is auto (context 0, placement "auto"). nil for a
-// model that is not a chat model. mixed allows q8_0 keys with q4_0 values when fit steps the KV cache down.
-func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, context int, placement string,
+// model that is not a chat model. kvCache is "auto" or one type for keys and values; mixed allows q8_0 keys with
+// q4_0 values when fit steps the KV cache down.
+func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, context int, placement, kvCache string,
 	mixed bool,
 ) *fit.Choice {
 	if m.Kind != models.KindChat {
 		return nil
 	}
 	args := modelArgs(c, m.ID)
-	pairs := kvPairs(args, mixed)
+	pairs := kvPairs(args, kvCache, mixed)
 	spec := specFor(c, m, false, nil, r)
 	choice := fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs)
 	if choice.SpeculativeOff {
@@ -391,16 +393,26 @@ func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor,
 			choice.SpeculativeOff = true
 		}
 	}
+	showCache(&choice, args)
 	return &choice
 }
 
 // kvPairs are the KV cache pairs fit may step through for a model with args: none when the user set -ctk or -ctv
-// (their args win, decision 51), else fit.Pairs(mixed).
-func kvPairs(args []string, mixed bool) []fit.CachePair {
+// (their args win, decision 51), one pair for a chosen kvCache (fit never steps down from it), else fit.Pairs(mixed).
+func kvPairs(args []string, kvCache string, mixed bool) []fit.CachePair {
 	if _, _, fromArgs := llamaserver.CacheTypes(engine.Spec{Args: args}); fromArgs {
 		return nil
 	}
+	if kvCache != "" && kvCache != "auto" {
+		return []fit.CachePair{{K: kvCache, V: kvCache}}
+	}
 	return fit.Pairs(mixed)
+}
+
+// showCache sets choice's cache types to what the server really runs with: the user's -ctk/-ctv over the pair.
+func showCache(choice *fit.Choice, args []string) {
+	choice.CacheK, choice.CacheV, _ = llamaserver.CacheTypes(engine.Spec{Args: args, CacheK: choice.CacheK,
+		CacheV: choice.CacheV})
 }
 
 // specFor is what to start for one model: core's choices, then the user's own arguments. choice is the chat model's

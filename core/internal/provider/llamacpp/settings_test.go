@@ -177,6 +177,12 @@ func TestSettingsValidateContextAndPlacement(t *testing.T) {
 		{"speculative auto", ModelOptions{Speculative: "auto"}, ""},
 		{"speculative off", ModelOptions{Speculative: "off"}, ""},
 		{"speculative empty", ModelOptions{Speculative: ""}, ""},
+		{"kvCache q5", ModelOptions{KVCache: "q5"}, `options for "m": kvCache must be auto, f16, q8_0 or q4_0`},
+		{"kvCache auto", ModelOptions{KVCache: "auto"}, ""},
+		{"kvCache f16", ModelOptions{KVCache: "f16"}, ""},
+		{"kvCache q8_0", ModelOptions{KVCache: "q8_0"}, ""},
+		{"kvCache q4_0", ModelOptions{KVCache: "q4_0"}, ""},
+		{"kvCache empty", ModelOptions{KVCache: ""}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -242,6 +248,8 @@ func TestSettingsKey(t *testing.T) {
 		"context":           {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Context: settingsPtr(4096)} }, true, false},
 		"placement":         {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Placement: "cpu"} }, true, false},
 		"speculative":       {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Speculative: "off"} }, true, false},
+		"kv cache":          {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{KVCache: "f16"} }, true, false},
+		"kv cache auto":     {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{KVCache: "auto"} }, false, false},
 		"models folder":     {func(s *LlamaCppSettings) { s.ModelsDir = settingsPtr(`E:\models`) }, true, true},
 		"another model's options": {func(s *LlamaCppSettings) {
 			s.Options["other"] = ModelOptions{Args: "--x 1", Context: settingsPtr(8192), Placement: "cpu", Speculative: "off"}

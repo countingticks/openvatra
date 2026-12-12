@@ -38,6 +38,9 @@ type ModelOptions struct {
 	Placement string `json:"placement,omitempty" enum:"auto,gpu,experts,layers,cpu"`
 	// Speculative turns speculative decoding on or off for this model's next load; "" = auto.
 	Speculative string `json:"speculative,omitempty" enum:"auto,off"`
+	// KVCache is the KV cache type for keys and values; "" = auto, chosen by fit (q8_0, or smaller to keep the model on the
+	// GPU). The -ctk and -ctv arguments win over it.
+	KVCache string `json:"kvCache,omitempty" enum:"auto,f16,q8_0,q4_0"`
 }
 
 // The context sizes a user may set.
@@ -47,6 +50,8 @@ const (
 )
 
 var placements = []string{"", "auto", "gpu", "experts", "layers", "cpu"}
+
+var kvCaches = []string{"", "auto", "f16", "q8_0", "q4_0"}
 
 // LlamaCppEffective is the section's read-only view: the models folder core really uses when none is chosen.
 type LlamaCppEffective struct {
@@ -108,6 +113,9 @@ func (s LlamaCppSettings) Validate() error {
 		if o.Speculative != "" && o.Speculative != "auto" && o.Speculative != "off" {
 			return fmt.Errorf("options for %q: speculative must be auto or off", id)
 		}
+		if !slices.Contains(kvCaches, o.KVCache) {
+			return fmt.Errorf("options for %q: kvCache must be auto, f16, q8_0 or q4_0", id)
+		}
 	}
 	return nil
 }
@@ -119,6 +127,7 @@ type Resolved struct {
 	args                      map[string][]string
 	sizes                     map[string]size
 	speculativeOff            map[string]bool
+	kvCache                   map[string]string
 }
 
 type size struct {
@@ -129,7 +138,7 @@ type size struct {
 // Resolve fills in the defaults; home is os.UserHomeDir(), "" = no default models folder.
 func (s LlamaCppSettings) Resolve(home string) Resolved {
 	r := Resolved{args: make(map[string][]string, len(s.Options)), sizes: make(map[string]size, len(s.Options)),
-		speculativeOff: map[string]bool{}}
+		speculativeOff: map[string]bool{}, kvCache: map[string]string{}}
 	switch {
 	case s.ModelsDir != nil:
 		r.ModelsDir = *s.ModelsDir
@@ -159,6 +168,9 @@ func (s LlamaCppSettings) Resolve(home string) Resolved {
 		}
 		if o.Speculative == "off" {
 			r.speculativeOff[id] = true
+		}
+		if o.KVCache != "" && o.KVCache != "auto" {
+			r.kvCache[id] = o.KVCache
 		}
 	}
 	return r
@@ -201,14 +213,23 @@ func (r Resolved) Speculative(id string) string {
 	return "auto"
 }
 
+// KVCache is model id's KV cache type: "f16", "q8_0" or "q4_0" when chosen, else "auto".
+func (r Resolved) KVCache(id string) string {
+	if t := r.kvCache[id]; t != "" {
+		return t
+	}
+	return "auto"
+}
+
 // Key is what model id's server starts with from these settings, so a loaded model whose key changed reloads. A chat
-// server takes the models folder, its args, size and speculative; an embedding server only the folder and its args.
+// server takes the models folder, its args, size, speculative and KV cache; an embedding server only the folder and
+// its args.
 // Args are joined with \x01 and fields with \x00, so ["-a b"] and ["-a", "b"] differ.
 func (r Resolved) Key(id string, embedding bool) string {
 	fields := []string{r.ModelsDir, strings.Join(r.args[id], "\x01")}
 	if !embedding {
 		context, placement := r.Size(id)
-		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id))
+		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id), r.KVCache(id))
 	}
 	return strings.Join(fields, "\x00")
 }

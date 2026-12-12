@@ -148,12 +148,13 @@ type fitRecorder struct {
 	id        string
 	context   int
 	placement string
+	kvCache   string
 	err       error
 }
 
-func (f *fitRecorder) fit(id string, context int, placement string) (fit.Choice, error) {
+func (f *fitRecorder) fit(id string, context int, placement, kvCache string) (fit.Choice, error) {
 	f.calls++
-	f.id, f.context, f.placement = id, context, placement
+	f.id, f.context, f.placement, f.kvCache = id, context, placement, kvCache
 	if f.err != nil {
 		return fit.Choice{}, f.err
 	}
@@ -188,13 +189,23 @@ func TestFitRoute(t *testing.T) {
 			t.Fatalf("status = %d, asked %+v", rec.Code, f)
 		}
 	})
+	t.Run("kvCache reaches Fit, and defaults to auto", func(t *testing.T) {
+		f := &fitRecorder{}
+		if rec := callFit(t, f, "?kvCache=q4_0", testToken); rec.Code != http.StatusOK || f.kvCache != "q4_0" {
+			t.Fatalf("status = %d, asked %+v", rec.Code, f)
+		}
+		g := &fitRecorder{}
+		if rec := callFit(t, g, "", testToken); rec.Code != http.StatusOK || g.kvCache != "auto" {
+			t.Fatalf("status = %d, asked %+v", rec.Code, g)
+		}
+	})
 	t.Run("context=auto means auto", func(t *testing.T) {
 		f := &fitRecorder{}
 		if rec := callFit(t, f, "?context=auto", testToken); rec.Code != http.StatusOK || f.context != 0 {
 			t.Fatalf("status = %d, asked %+v", rec.Code, f)
 		}
 	})
-	for _, q := range []string{"?context=abc", "?context=1024", "?context=2000000", "?placement=middle"} {
+	for _, q := range []string{"?context=abc", "?context=1024", "?context=2000000", "?placement=middle", "?kvCache=q5"} {
 		t.Run("refuses "+q, func(t *testing.T) {
 			f := &fitRecorder{}
 			rec := callFit(t, f, q, testToken)
