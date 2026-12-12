@@ -87,6 +87,22 @@ func TestKVStepping(t *testing.T) {
 			}
 		})
 	}
+	// kvHeavy as a MoE: the whole model fits the GPU only at a smaller pair, and 8192 is its only step.
+	kvHeavyMoE := kvHeavy
+	kvHeavyMoE.ExpertBytes = 4 * gib
+	t.Run("a MoE that fits whole only at a smaller pair takes the gpu", func(t *testing.T) {
+		got := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceAuto, Pairs(true))
+		if got.Context != 8192 || got.Placement != PlaceGPU || got.Fit != FitFits || got.CacheK != mixed.K || got.CacheV != mixed.V {
+			t.Fatalf("choice = %+v, want gpu at 8192 with %+v", got, mixed)
+		}
+	})
+	t.Run("a chosen experts placement never steps", func(t *testing.T) {
+		got := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceExperts, Pairs(true))
+		want := Check(kvHeavyMoE, machine(12, 64), needs, 0, PlaceExperts, nil)
+		if got != want || got.Placement != PlaceExperts || got.CacheK != q8.K || got.CacheV != q8.V {
+			t.Fatalf("choice = %+v, want %+v: experts with %+v", got, want, q8)
+		}
+	})
 	t.Run("a MoE keeps today's choice", func(t *testing.T) {
 		if got, want := Auto(gpuUpTo128K, machine(12, 32), needs, Pairs(true)), Auto(gpuUpTo128K, machine(12, 32), needs, nil); got != want {
 			t.Fatalf("choice = %+v, want %+v", got, want)

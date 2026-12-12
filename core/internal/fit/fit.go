@@ -365,6 +365,8 @@ func (f fitter) autoExperts() Choice {
 // placement steps the cache down first.
 func (f fitter) autoContext(placement string) Choice {
 	if placement == PlaceExperts && f.r.GPU != nil {
+		// The user chose experts: with smaller pairs left, autoExperts could answer with the gpu placement instead.
+		f.pairs = f.pairs[:1]
 		return f.autoExperts()
 	}
 	if placement == PlaceGPU {
