@@ -23,6 +23,13 @@ func machine(gpuGiB, ramGiB uint64) hw.Report {
 	return r
 }
 
+// live is a PC whose GPU of totalGiB has freeGiB free now and ownGiB held by core's own chat server.
+func live(totalGiB, freeGiB, ownGiB, ramGiB float64) hw.Report {
+	bytes := func(g float64) uint64 { return uint64(g * gib) }
+	return hw.Report{RAMBytes: bytes(ramGiB),
+		GPU: &hw.GPU{TotalBytes: bytes(totalGiB), FreeBytes: bytes(freeGiB), OwnBytes: bytes(ownGiB), Live: true}}
+}
+
 var (
 	// like Qwen3.6 35B A3B
 	moe = engine.Shape{
@@ -235,6 +242,72 @@ func TestLoaded(t *testing.T) {
 	}
 }
 
+func TestFreeMemoryIsTheBudget(t *testing.T) {
+	const exact = int64(-1) // VRAM is the budget to the byte
+	tests := []struct {
+		name      string
+		shape     engine.Shape
+		hw        hw.Report
+		context   int
+		placement string
+		want      Choice // Context, Placement, Layers and Fit are compared; VRAMBytes when it is exact
+	}{
+		{"9 GiB free", small, live(12, 9, 0, 32), 0, PlaceAuto, Choice{Context: 65536, Placement: PlaceGPU, Fit: FitFits}},
+		{"8 GiB free: a smaller context", small, live(12, 8, 0, 32), 0, PlaceAuto, Choice{Context: 32768, Placement: PlaceGPU, Fit: FitFits}},
+		{"core's own memory is available", small, live(12, 4, 4, 32), 0, PlaceAuto, Choice{Context: 32768, Placement: PlaceGPU, Fit: FitFits}},
+		{"2 GiB free: layers", small, live(12, 2, 0, 32), 0, PlaceAuto, Choice{Context: 8192, Placement: PlaceLayers, Layers: 7, Fit: FitSlower}},
+		{"free below the headroom: cpu", small, live(12, 0.25, 0, 32), 0, PlaceAuto, Choice{Context: 8192, Placement: PlaceCPU, Fit: FitSlower}},
+		{"no 90% rule on a live reading", big, live(24, 23.5, 0, 64), 0, PlaceAuto, Choice{Context: 16384, Placement: PlaceGPU, Fit: FitFits}},
+		{"90% of a card that isn't live", big, machine(24, 64), 0, PlaceAuto, Choice{Context: 8192, Placement: PlaceGPU, Fit: FitFits}},
+		{"a typed size above the free memory", small, live(12, 8, 0, 32), 65536, PlaceGPU, Choice{Context: 65536, Placement: PlaceGPU, Fit: FitTooBig}},
+		{"experts fill the budget", qwen, live(12, 8, 0, 32), 0, PlaceAuto, Choice{Context: 65536, Placement: PlaceExperts, Fit: FitSlower, VRAMBytes: exact}},
+		{"experts with 2.5 GiB free", qwen, live(12, 2.5, 0, 32), 0, PlaceAuto, Choice{Context: 8192, Placement: PlaceExperts, Fit: FitSlower, VRAMBytes: exact}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Check(tt.shape, tt.hw, needs, tt.context, tt.placement, nil)
+			if got.Context != tt.want.Context || got.Placement != tt.want.Placement || got.Layers != tt.want.Layers || got.Fit != tt.want.Fit {
+				t.Fatalf("choice = %+v, want %+v", got, tt.want)
+			}
+			if budget := int64(tt.hw.GPU.AvailableBytes()) - HeadroomBytes; tt.want.VRAMBytes == exact && got.VRAMBytes != budget {
+				t.Fatalf("VRAM = %d, want the budget %d", got.VRAMBytes, budget)
+			}
+		})
+	}
+	t.Run("a running model is labelled against the whole card", func(t *testing.T) {
+		got := Loaded(engine.Spec{Shape: small, Context: 32768}, live(12, 1, 0, 32), needs)
+		if got.Context != 32768 || got.Placement != PlaceGPU || got.Fit != FitFits {
+			t.Fatalf("choice = %+v, want the GPU at 32768, fits", got)
+		}
+	})
+}
+
+func TestMeasuredExpertsMoveToFitTheFreeMemory(t *testing.T) {
+	row := engine.Resources{VRAMBytes: 10 * gib, RAMBytes: 12 * gib, Known: true, Source: "measured", TokensPerSecond: 24, GPUExpertLayers: 16}
+	asMeasured := Choice{Context: 65536, Placement: PlaceExperts, VRAMBytes: 10 * gib, RAMBytes: 12 * gib, Source: "measured",
+		TokensPerSecond: 24, GPUExpertLayers: 16, ExpertLayers: 40, CacheK: "q8_0", CacheV: "q8_0"}
+	tooBig, fits := asMeasured, asMeasured
+	tooBig.Fit, fits.Fit = FitTooBig, FitSlower
+	tests := []struct {
+		name string
+		free float64
+		want Choice
+	}{
+		{"8 GiB free: the excess moves to RAM", 8, Choice{Context: 65536, Placement: PlaceExperts, Fit: FitSlower,
+			VRAMBytes: 8*gib - HeadroomBytes, RAMBytes: 14*gib + HeadroomBytes, Source: "estimate", CacheK: "q8_0", CacheV: "q8_0"}},
+		{"2 GiB free: more than the GPU's experts", 2, tooBig},
+		{"11 GiB free: within the budget", 11, fits},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Check(qwen, live(12, tt.free, 0, 32), func(engine.Spec) engine.Resources { return row }, 65536, PlaceExperts, nil)
+			if got != tt.want {
+				t.Fatalf("choice = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLabelEdges(t *testing.T) {
 	const context = 8192
 	gpu := needs(engine.Spec{Shape: small, Context: context})
@@ -323,7 +396,7 @@ func TestExpertsSpreadUsesTheBudget(t *testing.T) {
 	base := needs(engine.Spec{Shape: moe, Context: context, Placement: engine.Placement{Kind: engine.PlaceExperts}}).VRAMBytes
 	t.Run("base above the budget is too big with the base as VRAM", func(t *testing.T) {
 		// a GPU whose 90% less the margin is just under the base
-		gpu := uint64((base + ExpertsMarginBytes - 1) * 10 / 9)
+		gpu := uint64((base + HeadroomBytes - 1) * 10 / 9)
 		got := Check(moe, hw.Report{GPU: &hw.GPU{TotalBytes: gpu}, RAMBytes: 64 * gib}, needs, context, PlaceExperts, nil)
 		if got.Fit != FitTooBig || got.VRAMBytes != base {
 			t.Fatalf("choice = %+v, want too big with VRAM %d", got, base)
@@ -352,8 +425,8 @@ func TestChoiceCarriesMeasuredExpertLayers(t *testing.T) {
 }
 
 func TestMarginMatchesTheEngine(t *testing.T) {
-	if ExpertsMarginBytes != llamaserver.FitMarginMiB<<20 {
-		t.Fatalf("ExpertsMarginBytes = %d, want FitMarginMiB << 20", ExpertsMarginBytes)
+	if HeadroomBytes != llamaserver.FitMarginMiB<<20 {
+		t.Fatalf("HeadroomBytes = %d, want FitMarginMiB << 20", HeadroomBytes)
 	}
 }
 
@@ -367,7 +440,7 @@ func TestAutoPlacementNeverOffloadsLayersOfAMoEModel(t *testing.T) {
 
 func TestOwnersCaseFillsTheBudgetWithExperts(t *testing.T) {
 	got := Check(qwen, machine(12, 32), needs, 0, "auto", nil)
-	if limit := int64(12*gib)*9/10 - ExpertsMarginBytes; got.VRAMBytes > limit || got.RAMBytes <= 0 {
+	if limit := int64(12*gib)*9/10 - HeadroomBytes; got.VRAMBytes > limit || got.RAMBytes <= 0 {
 		t.Fatalf("choice = %+v, want VRAM within %d and some experts in RAM", got, limit)
 	}
 }
@@ -388,7 +461,7 @@ func TestInputTablesStayInRAM(t *testing.T) {
 	})
 	t.Run("the owner's 12 GB GPU holds the rest and some experts", func(t *testing.T) {
 		got := Check(qwen4, machine(12, 32), needs, context, PlaceExperts, nil)
-		limit := int64(12*gib)*9/10 - ExpertsMarginBytes
+		limit := int64(12*gib)*9/10 - HeadroomBytes
 		if got.VRAMBytes > limit || got.VRAMBytes <= qwen4.FileBytes-qwen4.ExpertBytes-qwen4.InputBytes ||
 			got.RAMBytes+got.VRAMBytes < qwen4.FileBytes {
 			t.Fatalf("choice = %+v, want VRAM within %d holding some experts, and every byte placed", got, limit)

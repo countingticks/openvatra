@@ -196,7 +196,17 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 		if err != nil {
 			return engine.Spec{}, err
 		}
-		return planModel(c, found, id, embedding, hardware(), needs, logger, mixedKV())
+		r := hardware()
+		spec, err := planModel(c, found, id, embedding, r, needs, logger, mixedKV())
+		if err != nil || embedding {
+			return spec, err
+		}
+		attrs := []any{"model", id, "context", spec.Context, "placement", fit.PlacementName(spec.Placement)}
+		if r.GPU != nil {
+			attrs = append(attrs, "freeMiB", r.GPU.FreeBytes>>20, "ownMiB", r.GPU.OwnBytes>>20, "live", r.GPU.Live)
+		}
+		logger.Info("model planned", attrs...)
+		return spec, nil
 	}
 }
 
