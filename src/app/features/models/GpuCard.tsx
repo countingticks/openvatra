@@ -32,7 +32,7 @@ export function GpuCard(): React.JSX.Element | null {
   const { fresh } = useFreshHardware()
   const { hardware } = useSetup()
   const models = useModels()
-  const { status, custom, item, progress, fallback } = useCudaEngine()
+  const { status, custom, item, progress, fallback, bytes, inUse } = useCudaEngine()
   const { value: engine, update } = useEngineSettings()
   const [startDownload] = useStartDownloadMutation()
   const [cancelDownload] = useCancelDownloadMutation()
@@ -110,11 +110,14 @@ export function GpuCard(): React.JSX.Element | null {
       </span>
     )
   } else {
-    note = (
-      <span className="min-w-0 truncate">
-        {value === 'faster' ? 'CUDA, for NVIDIA cards' : 'Vulkan, works on any card'}
-      </span>
-    )
+    // Faster is checked while core may still run Vulkan (fallback); Compatible offers the download's size.
+    let text = 'Vulkan, works on any card'
+    if (value === 'faster') {
+      if (!fallback) text = 'CUDA, for NVIDIA cards'
+    } else if ((status === 'none' || status === 'stale') && !inUse && bytes > 0) {
+      text = `Faster is a ${formatSize(bytes)} download`
+    }
+    note = <span className="min-w-0 truncate">{text}</span>
   }
 
   const legend = [
