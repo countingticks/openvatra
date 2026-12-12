@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -63,7 +64,7 @@ func sameFits(t *testing.T, got []ModelFit, want ...ModelFit) {
 	}
 	slices.SortFunc(got, func(a, b ModelFit) int { return compareStrings(key(a), key(b)) })
 	slices.SortFunc(want, func(a, b ModelFit) int { return compareStrings(key(a), key(b)) })
-	if !slices.Equal(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("fits = %+v, want %+v", got, want)
 	}
 }
@@ -153,7 +154,7 @@ func TestAllModelFitsKeepEachRowsModel(t *testing.T) {
 		found := false
 		for _, g := range got {
 			g.MeasuredAt = time.Time{}
-			if sameFitModel(g.Model, w.Model) && g.ModelFit == w.ModelFit {
+			if sameFitModel(g.Model, w.Model) && reflect.DeepEqual(g.ModelFit, w.ModelFit) {
 				found = true
 			}
 		}
@@ -213,7 +214,7 @@ func TestModelFitLayersAreSeparateRows(t *testing.T) {
 func TestModelFitReadOnlyStoreRefusesWrites(t *testing.T) {
 	var migration []byte
 	for _, name := range []string{"0005_model_fit.sql", "0008_model_fit_fit.sql", "0015_model_fit_speculative.sql",
-		"0017_fit_cache_types.sql"} {
+		"0017_fit_cache_types.sql", "0018_fit_speed_samples.sql"} {
 		b, err := os.ReadFile("migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -234,6 +235,9 @@ func TestModelFitReadOnlyStoreRefusesWrites(t *testing.T) {
 	}
 	if err := s.RecordFitPlainSpeed(ctx, m, p, 1); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("plain speed: %v", err)
+	}
+	if err := s.RecordFitSample(ctx, m, p, "bundled b1", true, 1); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("sample: %v", err)
 	}
 	if got, err := fitsOf(ctx, s, m); err != nil || len(got) != 0 {
 		t.Fatalf("fits = %+v, %v", got, err)
@@ -384,4 +388,101 @@ func TestMigration0008ForgetsFitsMeasuredUnderTheOldFlags(t *testing.T) {
 	}
 	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 16))
 	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, GPUExpertLayers: 16})
+}
+
+func TestModelFitSamplesReadBackInOrderWithTheEngine(t *testing.T) {
+	s := newStore(t)
+	m, p := fitFixture()
+	for _, v := range []float64{60, 61, 62} {
+		must(0, s.RecordFitSample(ctx, m, p, "bundled b1", true, v))
+	}
+	for _, v := range []float64{70, 71} {
+		must(0, s.RecordFitSample(ctx, m, p, "bundled b1", false, v))
+	}
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), SampleEngine: "bundled b1",
+		Drafted: []float64{60, 61, 62}, Plain: []float64{70, 71}})
+}
+
+func TestModelFitSamplesKeepTheLastFive(t *testing.T) {
+	s := newStore(t)
+	m, p := fitFixture()
+	must(0, s.RecordFitSample(ctx, m, p, "e", true, 50))
+	for v := 1.0; v <= 7; v++ {
+		must(0, s.RecordFitSample(ctx, m, p, "e", false, v))
+	}
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), SampleEngine: "e",
+		Drafted: []float64{50}, Plain: []float64{3, 4, 5, 6, 7}})
+}
+
+func TestModelFitSampleFromAnotherEngineStartsAgain(t *testing.T) {
+	s := newStore(t)
+	m, p := fitFixture()
+	must(0, s.RecordFitSample(ctx, m, p, "old", true, 60))
+	must(0, s.RecordFitSample(ctx, m, p, "old", false, 70))
+	must(0, s.RecordFitSample(ctx, m, p, "new", false, 80))
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), SampleEngine: "new", Plain: []float64{80}})
+}
+
+func TestModelFitSampleAndOtherMeasurementsKeepEachOther(t *testing.T) {
+	s := newStore(t)
+	m, p := fitFixture()
+	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
+	must(0, s.RecordFitSpeed(ctx, m, p, 23.6))
+	must(0, s.RecordFitSample(ctx, m, p, "e", true, 60))
+	want := ModelFit{FitPlace: stored(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000, TokensPerSecond: 23.6,
+		SampleEngine: "e", Drafted: []float64{60}}
+	sameFits(t, must(fitsOf(ctx, s, m)), want)
+	must(0, s.RecordFitMemory(ctx, m, p, 7000, 2000, 0))
+	must(0, s.RecordFitPlainSpeed(ctx, m, p, 20))
+	want.VRAMBytes, want.PlainTokensPerSecond = 7000, 20
+	sameFits(t, must(fitsOf(ctx, s, m)), want)
+}
+
+func TestModelFitSampleWithNewFileTimeReplacesTheRow(t *testing.T) {
+	s := newStore(t)
+	m, p := fitFixture()
+	must(0, s.RecordFitMemory(ctx, m, p, 6000, 2000, 0))
+	must(0, s.RecordFitSpeed(ctx, m, p, 23.6))
+	must(0, s.RecordFitSample(ctx, m, p, "e", true, 60))
+	m.FileMtime = m.FileMtime.Add(time.Second)
+	must(0, s.RecordFitSample(ctx, m, p, "e", false, 70))
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), SampleEngine: "e", Plain: []float64{70}})
+}
+
+func TestModelFitBrokenSampleListReadsAsNone(t *testing.T) {
+	s := newStore(t)
+	m, p := fitFixture()
+	must(0, s.RecordFitSample(ctx, m, p, "e", false, 70))
+	if _, err := s.writer().Exec(`UPDATE model_fit SET drafted_speeds = 'broken'`); err != nil {
+		t.Fatal(err)
+	}
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), SampleEngine: "e", Plain: []float64{70}})
+	must(0, s.RecordFitSample(ctx, m, p, "e", true, 60))
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), SampleEngine: "e",
+		Drafted: []float64{60}, Plain: []float64{70}})
+}
+
+func TestMigration0018KeepsOldRows(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 17), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, p := fitFixture()
+	if _, err := old.writer().Exec(`INSERT INTO model_fit (model_id, projector, args, context, placement, layers, file_bytes,
+		file_mtime, vram_bytes, ram_bytes, tokens_per_second, plain_tokens_per_second, speculative, measured_at)
+		VALUES (?, 0, ?, ?, ?, 0, ?, ?, 6000, 2000, 30, 20, 'ngram', 3)`,
+		m.ModelID, m.Args, p.Context, p.Placement, m.FileBytes, m.FileMtime.UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s, err := Open(dir, event.NewBus(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p.Speculative = "ngram"
+	sameFits(t, must(fitsOf(ctx, s, m)), ModelFit{FitPlace: stored(p), Memory: true, VRAMBytes: 6000, RAMBytes: 2000,
+		TokensPerSecond: 30, PlainTokensPerSecond: 20})
 }

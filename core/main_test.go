@@ -1230,6 +1230,10 @@ func TestMeasuredNeeds(t *testing.T) {
 		{FitPlace: store.FitPlace{Context: 65536, Placement: "experts", Speculative: "off"}, Memory: true, VRAMBytes: gib, RAMBytes: 2 * gib, GPUExpertLayers: 16},
 		{FitPlace: store.FitPlace{Context: 4096, Placement: "gpu", Speculative: "ngram"}, Memory: true, VRAMBytes: 2 * gib, TokensPerSecond: 40},
 		{FitPlace: store.FitPlace{Context: 2048, Placement: "gpu", Speculative: "off", CacheK: "q4_0", CacheV: "q4_0"}, Memory: true, VRAMBytes: gib},
+		{FitPlace: store.FitPlace{Context: 12288, Placement: "gpu", Speculative: "ngram"}, Memory: true, VRAMBytes: 2 * gib,
+			Drafted: []float64{65, 65, 65, 65, 65}, Plain: []float64{76, 76, 76, 76, 76}},
+		{FitPlace: store.FitPlace{Context: 6144, Placement: "gpu", Speculative: "ngram"}, TokensPerSecond: 30,
+			Drafted: []float64{65, 65, 65, 65, 65}, Plain: []float64{76, 76, 76, 76, 76}},
 	}
 	needs := measuredNeeds(rows, estimateOf(5*gib))
 	layers := func(n int) engine.Placement { return engine.Placement{Kind: engine.PlaceLayers, Layers: n} }
@@ -1253,6 +1257,10 @@ func TestMeasuredNeeds(t *testing.T) {
 			engine.Resources{VRAMBytes: 5 * gib, Known: true, Source: "estimate"}},
 		"an ngram row is used with speculation auto": {engine.Spec{Context: 4096, Speculative: "auto"},
 			engine.Resources{VRAMBytes: 2 * gib, Known: true, Source: "measured", TokensPerSecond: 40}},
+		"slower with drafts, on a memory row": {engine.Spec{Context: 12288, Speculative: "auto"},
+			engine.Resources{VRAMBytes: 2 * gib, Known: true, Source: "measured", SpeculationSlower: true}},
+		"slower with drafts, on a speed-only row": {engine.Spec{Context: 6144, Speculative: "auto"},
+			engine.Resources{VRAMBytes: 5 * gib, Known: true, Source: "estimate", TokensPerSecond: 30, SpeculationSlower: true}},
 		"a q4_0 row answers a q4_0 spec": {engine.Spec{Context: 2048, CacheK: "q4_0", CacheV: "q4_0"},
 			engine.Resources{VRAMBytes: gib, Known: true, Source: "measured"}},
 		"a q4_0 row does not answer a spec with no pair": {engine.Spec{Context: 2048},
@@ -1301,8 +1309,8 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 		path string
 	}{
 		"no database":          {nil, ""},
-		"unreadable file":      {newFitRows(db), filepath.Join(t.TempDir(), "missing.gguf")},
-		"a store with no rows": {newFitRows(db), path},
+		"unreadable file":      {newFitRows(db, nil), filepath.Join(t.TempDir(), "missing.gguf")},
+		"a store with no rows": {newFitRows(db, nil), path},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1325,6 +1333,7 @@ func TestMeasuredNeedsGivesTheEstimateTheModelsArgs(t *testing.T) {
 
 // measuredFixture is a chat model with a real file, an empty store, and the report of a 24 GiB GPU.
 type measuredFixture struct {
+	engine string // the engine build the rows see; a test changes it to start a new build
 	db     *store.Store
 	rows   *fitRows
 	m      models.Model
@@ -1343,14 +1352,15 @@ func newMeasuredFixture(t *testing.T, estimate fit.Needs) *measuredFixture {
 	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows := newFitRows(db)
-	return &measuredFixture{
+	f := &measuredFixture{
+		engine: "bundled b1",
 		db:     db,
-		rows:   rows,
 		m:      models.Model{ID: "qwen", Kind: models.KindChat, Path: path, Shape: engine.Shape{FileBytes: 1000, MaxContext: 131072}},
 		report: hw.Report{GPU: &hw.GPU{TotalBytes: 24 << 30}, RAMBytes: 64 << 30},
-		needs:  measuredNeedsFor(rows, estimate, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
+	f.rows = newFitRows(db, func() string { return f.engine })
+	f.needs = measuredNeedsFor(f.rows, estimate, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return f
 }
 
 func (f *measuredFixture) record(t *testing.T, c llamacpp.Resolved, m llamacpp.Measurement) {
@@ -1531,5 +1541,117 @@ func TestPrepareEngines(t *testing.T) {
 				t.Errorf("log = %q, want %q", log.String(), tt.wantLog)
 			}
 		})
+	}
+}
+
+func TestEngineName(t *testing.T) {
+	cases := map[string]struct {
+		build llamaserver.Build
+		want  string
+	}{
+		"cuda":    {llamaserver.Build{Kind: "cuda", Tag: "b12994", Path: "c.exe"}, "cuda b12994"},
+		"custom":  {llamaserver.Build{Kind: "custom", Path: `D:\ls\llama-server.exe`}, `custom D:\ls\llama-server.exe`},
+		"bundled": {llamaserver.Build{Kind: "bundled", Path: "b.exe"}, "bundled b9000"},
+		"none":    {llamaserver.Build{}, ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := engineName(c.build, "b9000"); got != c.want {
+				t.Fatalf("engineName = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// sampleSlowSpeculation records five drafted answers at 65 and five plain ones at 76 tokens per second on c's spec
+// at 8192 on the GPU, and returns that spec.
+func sampleSlowSpeculation(t *testing.T, f *measuredFixture, c llamacpp.Resolved) engine.Spec {
+	t.Helper()
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU}, f.report)
+	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
+	for range 5 {
+		f.record(t, c, llamacpp.Measurement{Spec: spec, SampleTokensPerSecond: 65, Drafted: true})
+		f.record(t, c, llamacpp.Measurement{Spec: spec, SampleTokensPerSecond: 76})
+	}
+	return spec
+}
+
+func TestSlowSpeculationLoadsWithoutIt(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	withOptions := func(size int, o llamacpp.ModelOptions) llamacpp.Resolved {
+		o.Context, o.Placement = &size, fit.PlaceGPU
+		return llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": o}}.Resolve("")
+	}
+	cases := map[string]struct {
+		options     llamacpp.ModelOptions
+		samples     llamacpp.ModelOptions // what the samples were recorded under
+		context     int
+		engineAfter string
+		wantOff     bool
+		wantSpec    string
+	}{
+		"slower with drafts": {options: llamacpp.ModelOptions{}, samples: llamacpp.ModelOptions{}, context: 8192, wantOff: true, wantSpec: "off"},
+		"another size":       {options: llamacpp.ModelOptions{}, samples: llamacpp.ModelOptions{}, context: 16384, wantSpec: "auto"},
+		"the user's own speculation": {options: llamacpp.ModelOptions{Args: "--spec-type ngram-simple"}, samples: llamacpp.ModelOptions{Args: "--spec-type ngram-simple"}, context: 8192,
+			wantSpec: "auto"},
+		"the user's off":       {options: llamacpp.ModelOptions{Speculative: "off"}, context: 8192, wantSpec: "off"},
+		"another engine build": {options: llamacpp.ModelOptions{}, samples: llamacpp.ModelOptions{}, context: 8192, engineAfter: "cuda b2", wantSpec: "auto"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newMeasuredFixture(t, estimateOf(1<<30))
+			c := withOptions(tc.context, tc.options)
+			sampleSlowSpeculation(t, f, withOptions(8192, tc.samples))
+			if tc.engineAfter != "" {
+				f.engine = tc.engineAfter
+				f.rows.Invalidate()
+			}
+			got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, tc.context, fit.PlaceGPU, false)
+			if err != nil || got.SpeculativeOff != tc.wantOff {
+				t.Fatalf("choice = %+v, %v; want SpeculativeOff %v", got, err, tc.wantOff)
+			}
+			spec, err := planModel(c, []models.Model{f.m}, "qwen", false, f.report, f.needs, logger, false)
+			if err != nil || spec.Speculative != tc.wantSpec {
+				t.Fatalf("spec speculative = %q, %v; want %q", spec.Speculative, err, tc.wantSpec)
+			}
+		})
+	}
+}
+
+func TestSlowSpeculationCollectsTooFewSamplesToTurnOff(t *testing.T) {
+	f := newMeasuredFixture(t, estimateOf(1<<30))
+	size := 8192
+	c := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{
+		"qwen": {Context: &size, Placement: fit.PlaceGPU}}}.Resolve("")
+	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU}, f.report)
+	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
+	for range 4 {
+		f.record(t, c, llamacpp.Measurement{Spec: spec, SampleTokensPerSecond: 65, Drafted: true})
+	}
+	for range 5 {
+		f.record(t, c, llamacpp.Measurement{Spec: spec, SampleTokensPerSecond: 76})
+	}
+	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	if err != nil || got.SpeculativeOff {
+		t.Fatalf("choice = %+v, %v; want speculation on with four drafted samples", got, err)
+	}
+	planned, err := planModel(c, []models.Model{f.m}, "qwen", false, f.report, f.needs,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	if err != nil || planned.Speculative != "auto" {
+		t.Fatalf("spec speculative = %q, %v; want auto", planned.Speculative, err)
+	}
+}
+
+func TestSlowSpeculationChoiceReadsTheOffRowsSpeed(t *testing.T) {
+	f := newMeasuredFixture(t, estimateOf(1<<30))
+	c := resolved("")
+	spec := sampleSlowSpeculation(t, f, c)
+	off := spec
+	off.Speculative = "off"
+	f.record(t, c, llamacpp.Measurement{Spec: off, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
+	f.record(t, c, llamacpp.Measurement{Spec: off, TokensPerSecond: 80})
+	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
+	if err != nil || !got.SpeculativeOff || got.TokensPerSecond != 80 {
+		t.Fatalf("choice = %+v, %v; want speculation off at 80 tokens per second", got, err)
 	}
 }

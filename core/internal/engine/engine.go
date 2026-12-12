@@ -69,6 +69,8 @@ type Resources struct {
 	Source              string  // "estimate" or "measured"; "" when !Known
 	TokensPerSecond     float64 // measured only; 0 = not known
 	GPUExpertLayers     int     // experts placement, measured: layers whose experts stayed on the GPU; 0 = not known
+	// SpeculationSlower: measured only; answers with drafts were slower than answers without.
+	SpeculationSlower bool
 }
 
 type State string

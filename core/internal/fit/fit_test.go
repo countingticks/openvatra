@@ -110,6 +110,16 @@ func TestKVStepping(t *testing.T) {
 	})
 }
 
+func TestChoiceKeepsSpeculativeOffOutOfJSONUntilSet(t *testing.T) {
+	b, err := json.Marshal(Choice{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "speculativeOff") {
+		t.Fatalf("json = %s, want no speculativeOff", b)
+	}
+}
+
 func TestChoiceKeepsTheCachePairOutOfJSON(t *testing.T) {
 	b, err := json.Marshal(Choice{CacheK: "q4_0"})
 	if err != nil {
@@ -263,6 +273,15 @@ func TestChoiceCarriesTheMeasuredSpeed(t *testing.T) {
 	got := Check(small, machine(12, 32), measured, 8192, PlaceGPU, nil)
 	if got.TokensPerSecond != 24 || got.Source != "measured" {
 		t.Fatalf("choice = %+v, want measured at 24 tokens per second", got)
+	}
+}
+
+func TestChoiceCarriesSlowSpeculation(t *testing.T) {
+	slower := func(engine.Spec) engine.Resources {
+		return engine.Resources{VRAMBytes: gib, Known: true, Source: "measured", SpeculationSlower: true}
+	}
+	if got := Check(small, machine(12, 32), slower, 8192, PlaceGPU, nil); !got.SpeculativeOff {
+		t.Fatalf("choice = %+v, want SpeculativeOff", got)
 	}
 }
 

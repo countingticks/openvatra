@@ -46,13 +46,14 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 			if rowK, rowV, _ := llamaserver.CacheTypes(engine.Spec{CacheK: row.CacheK, CacheV: row.CacheV}); rowK != k || rowV != v {
 				continue
 			}
+			slower := llamacpp.SpeculationSlower(row.Drafted, row.Plain)
 			if row.Memory {
 				return engine.Resources{VRAMBytes: row.VRAMBytes, RAMBytes: row.RAMBytes, Known: true, Source: "measured",
-					TokensPerSecond: row.TokensPerSecond, GPUExpertLayers: row.GPUExpertLayers}
+					TokensPerSecond: row.TokensPerSecond, GPUExpertLayers: row.GPUExpertLayers, SpeculationSlower: slower}
 			}
 			res := needs(s)
 			if res.Known {
-				res.TokensPerSecond = row.TokensPerSecond
+				res.TokensPerSecond, res.SpeculationSlower = row.TokensPerSecond, slower
 			}
 			return res
 		}
@@ -129,11 +130,32 @@ func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamac
 			if err == nil && m.PlainTokensPerSecond > 0 {
 				err = db.RecordFitPlainSpeed(context.Background(), key, place, m.PlainTokensPerSecond)
 			}
+			if err == nil && m.SampleTokensPerSecond > 0 && place.Speculative != llamaserver.ModeOff {
+				engineID := ""
+				if rows != nil {
+					engineID = rows.Engine()
+				}
+				err = db.RecordFitSample(context.Background(), key, place, engineID, m.Drafted, m.SampleTokensPerSecond)
+			}
 		}
 		if err != nil {
 			logger.Warn("could not keep a measurement", "model", m.Spec.Model, "err", err)
 		}
 	}
+}
+
+// engineName names the build that runs, so samples measured on another one are not mixed in (decision 63): "" for a
+// kind that is not known.
+func engineName(b llamaserver.Build, pinned string) string {
+	switch b.Kind {
+	case "cuda":
+		return "cuda " + b.Tag
+	case "custom":
+		return "custom " + b.Path
+	case "bundled":
+		return "bundled " + pinned
+	}
+	return ""
 }
 
 // visionOf reports whether chat model m sees images under c: a projector was found and its arguments don't turn it off.
@@ -192,6 +214,9 @@ func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding b
 		var choice *fit.Choice
 		if !embedding {
 			choice = chosen(c, m, r, needs, mixed)
+		}
+		if choice != nil && choice.SpeculativeOff {
+			logger.Info("speculation off: answers with drafts were slower", "model", id)
 		}
 		spec := specFor(c, m, embedding, choice, r)
 		if choice != nil {
@@ -305,8 +330,20 @@ func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor,
 	if m.Kind != models.KindChat {
 		return nil
 	}
-	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil, r)), context, placement,
-		kvPairs(modelArgs(c, m.ID), mixed))
+	args := modelArgs(c, m.ID)
+	pairs := kvPairs(args, mixed)
+	spec := specFor(c, m, false, nil, r)
+	choice := fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs)
+	if choice.SpeculativeOff {
+		if llamaserver.OwnSpeculation(args) {
+			choice.SpeculativeOff = false
+		} else {
+			// Drafts made this size slower: choose again with the rows measured without them.
+			spec.Speculative = llamaserver.ModeOff
+			choice = fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs)
+			choice.SpeculativeOff = true
+		}
+	}
 	return &choice
 }
 
@@ -326,6 +363,9 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 	if !embedding {
 		spec.Shape = loadShape(c, m)
 		spec.Speculative = c.Speculative(m.ID)
+		if choice != nil && choice.SpeculativeOff {
+			spec.Speculative = llamaserver.ModeOff
+		}
 		var vram uint64
 		if r.GPU != nil {
 			vram = r.GPU.TotalBytes

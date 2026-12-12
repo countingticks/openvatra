@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -36,8 +37,15 @@ type ModelFit struct {
 	TokensPerSecond      float64 // 0 = no answer measured
 	PlainTokensPerSecond float64 // answers with no drafts; 0 = none measured
 	GPUExpertLayers      int     // experts placement, measured: layers whose experts stayed on the GPU; 0 = not known
-	MeasuredAt           time.Time
+	// SampleEngine is the engine build Drafted and Plain were measured on. Drafted and Plain are the last FitSamples
+	// speeds of answers with and without drafts, oldest first; nil = none.
+	SampleEngine   string
+	Drafted, Plain []float64
+	MeasuredAt     time.Time
 }
+
+// FitSamples is how many speeds of each kind a row keeps.
+const FitSamples = 5
 
 // RecordFitMemory stores the memory a load of m at p used, and how many expert layers stayed on the GPU (0 = not
 // known). The row's speed stays, unless the file changed.
@@ -64,6 +72,77 @@ func (s *Store) RecordFitPlainSpeed(ctx context.Context, m FitModel, p FitPlace,
 		"plain_tokens_per_second", "?", "plain_tokens_per_second = excluded.plain_tokens_per_second", tokensPerSecond)
 }
 
+// RecordFitSample adds the speed of one answer from m at p to the row's last FitSamples speeds with drafts or without,
+// as engine measured it; a sample from another engine build starts both lists again (decision 63). The row's memory
+// and speeds stay, unless the file changed.
+func (s *Store) RecordFitSample(ctx context.Context, m FitModel, p FitPlace, engine string, drafted bool, tokensPerSecond float64) error {
+	if s.readOnly != nil {
+		return ErrReadOnly
+	}
+	tx, err := s.writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("record fit sample: %w", err)
+	}
+	defer tx.Rollback()
+	if err := deleteStaleFit(ctx, tx, m, p); err != nil {
+		return err
+	}
+	key, where := fitKey(m, p)
+	var stored sql.NullString
+	var draftedJSON, plainJSON sql.NullString
+	err = tx.QueryRowContext(ctx, "SELECT sample_engine, drafted_speeds, plain_speeds FROM model_fit"+where, key...).
+		Scan(&stored, &draftedJSON, &plainJSON)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("record fit sample: %w", err)
+	}
+	var dList, pList []float64
+	if stored.Valid && stored.String == engine {
+		dList, pList = speedList(draftedJSON), speedList(plainJSON)
+	}
+	if drafted {
+		dList = keepLast(append(dList, tokensPerSecond))
+	} else {
+		pList = keepLast(append(pList, tokensPerSecond))
+	}
+	if err := upsertFit(ctx, tx, s.clock(), m, p,
+		"sample_engine, drafted_speeds, plain_speeds", "?, ?, ?",
+		"sample_engine = excluded.sample_engine, drafted_speeds = excluded.drafted_speeds, plain_speeds = excluded.plain_speeds",
+		engine, speedJSON(dList), speedJSON(pList)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("record fit sample: %w", err)
+	}
+	return nil
+}
+
+func keepLast(l []float64) []float64 {
+	if len(l) > FitSamples {
+		l = l[len(l)-FitSamples:]
+	}
+	return l
+}
+
+// speedList reads a stored list of speeds; anything that is not a JSON array of numbers is no list.
+func speedList(v sql.NullString) []float64 {
+	if !v.Valid {
+		return nil
+	}
+	var l []float64
+	if err := json.Unmarshal([]byte(v.String), &l); err != nil || len(l) == 0 {
+		return nil
+	}
+	return l
+}
+
+func speedJSON(l []float64) any {
+	if len(l) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(l)
+	return string(b)
+}
+
 // recordFit upserts the row for (m, p): a row measured on another file is deleted first, so what it measured does not
 // outlive the file; otherwise only the given columns change.
 func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, marks, updates string, values ...any) error {
@@ -75,6 +154,20 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 		return fmt.Errorf("record fit: %w", err)
 	}
 	defer tx.Rollback()
+	if err := deleteStaleFit(ctx, tx, m, p); err != nil {
+		return err
+	}
+	if err := upsertFit(ctx, tx, s.clock(), m, p, columns, marks, updates, values...); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("record fit: %w", err)
+	}
+	return nil
+}
+
+// fitKey is the values and WHERE clause that name the row for (m, p) apart from its file.
+func fitKey(m FitModel, p FitPlace) ([]any, string) {
 	speculative := p.Speculative
 	if speculative == "" {
 		speculative = "off"
@@ -83,22 +176,29 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 		cacheType(p.CacheK), cacheType(p.CacheV)}
 	const where = " WHERE model_id = ? AND projector = ? AND args = ? AND context = ? AND placement = ? AND layers = ?" +
 		" AND speculative = ? AND cache_k = ? AND cache_v = ?"
+	return key, where
+}
+
+func deleteStaleFit(ctx context.Context, tx *sql.Tx, m FitModel, p FitPlace) error {
+	key, where := fitKey(m, p)
 	stale := append(append([]any{}, key...), m.FileBytes, m.FileMtime.UnixNano())
 	if _, err := tx.ExecContext(ctx, "DELETE FROM model_fit"+where+" AND (file_bytes <> ? OR file_mtime <> ?)", stale...); err != nil {
 		return fmt.Errorf("record fit: %w", err)
 	}
+	return nil
+}
+
+func upsertFit(ctx context.Context, tx *sql.Tx, now time.Time, m FitModel, p FitPlace, columns, marks, updates string, values ...any) error {
+	key, _ := fitKey(m, p)
 	args := append(append(append([]any{}, key...), m.FileBytes, m.FileMtime.UnixNano()), values...)
-	args = append(args, s.clock().UnixMilli())
-	_, err = tx.ExecContext(ctx, `INSERT INTO model_fit
+	args = append(args, now.UnixMilli())
+	_, err := tx.ExecContext(ctx, `INSERT INTO model_fit
 		(model_id, projector, args, context, placement, layers, speculative, cache_k, cache_v, file_bytes, file_mtime,
 		`+columns+`, measured_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+marks+`, ?)
 		ON CONFLICT (model_id, projector, args, context, placement, layers, speculative, cache_k, cache_v)
 		DO UPDATE SET `+updates+`, measured_at = excluded.measured_at`, args...)
 	if err != nil {
-		return fmt.Errorf("record fit: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("record fit: %w", err)
 	}
 	return nil
@@ -115,7 +215,7 @@ type StoredFit struct {
 func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT model_id, projector, args, file_bytes, file_mtime,
 		context, placement, layers, speculative, cache_k, cache_v, vram_bytes, ram_bytes,
-		tokens_per_second, plain_tokens_per_second, gpu_expert_layers, measured_at
+		tokens_per_second, plain_tokens_per_second, gpu_expert_layers, sample_engine, drafted_speeds, plain_speeds, measured_at
 		FROM model_fit`)
 	if err != nil {
 		return nil, fmt.Errorf("model fits: %w", err)
@@ -129,9 +229,10 @@ func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
 		var vram, ram sql.NullInt64
 		var speed, plain sql.NullFloat64
 		var experts sql.NullInt64
+		var engine, drafted, plainList sql.NullString
 		var at int64
 		if err := rows.Scan(&f.Model.ModelID, &projector, &f.Model.Args, &f.Model.FileBytes, &mtime,
-			&f.Context, &f.Placement, &f.Layers, &f.Speculative, &f.CacheK, &f.CacheV, &vram, &ram, &speed, &plain, &experts, &at); err != nil {
+			&f.Context, &f.Placement, &f.Layers, &f.Speculative, &f.CacheK, &f.CacheV, &vram, &ram, &speed, &plain, &experts, &engine, &drafted, &plainList, &at); err != nil {
 			return nil, fmt.Errorf("model fits: %w", err)
 		}
 		f.Model.Projector = projector != 0
@@ -140,6 +241,7 @@ func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
 		f.VRAMBytes, f.RAMBytes = vram.Int64, ram.Int64
 		f.TokensPerSecond, f.PlainTokensPerSecond = speed.Float64, plain.Float64
 		f.GPUExpertLayers = int(experts.Int64)
+		f.SampleEngine, f.Drafted, f.Plain = engine.String, speedList(drafted), speedList(plainList)
 		f.MeasuredAt = time.UnixMilli(at)
 		fits = append(fits, f)
 	}
