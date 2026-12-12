@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DownloadLine } from './DownloadLine'
+import { RecommendedBadge } from './RecommendedBadge'
 import { Button } from '@app/ui/button'
 import {
   useCancelDownloadMutation,
@@ -44,11 +45,7 @@ export function SuggestedRow({ entry, recommended, item }: SuggestedRowProps): R
     <li className="flex flex-col gap-1 border-b border-border px-3 py-2 last:border-b-0">
       <div className="flex min-h-8 items-center gap-2 text-[13px]">
         <span className="min-w-0 truncate font-medium">{entry.name}</span>
-        {recommended && (
-          <span className="shrink-0 rounded-sm bg-soft px-1.5 py-0.5 text-[11px] font-medium text-soft-foreground">
-            Recommended
-          </span>
-        )}
+        {recommended && <RecommendedBadge />}
         {entry.tags
           .filter((tag) => tag !== 'chat')
           .map((tag) => (

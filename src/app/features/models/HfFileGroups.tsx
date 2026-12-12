@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { HfGroupSlot } from './HfGroupSlot'
+import { RecommendedBadge } from './RecommendedBadge'
 import { useSetup } from './useSetup'
 import { useListHfFilesQuery } from '@app/core/generated'
 import { failureReason, fitLook, fitWords, formatSize } from './modelText'
@@ -53,6 +54,7 @@ export function HfFileGroups({ owner, name, onTags }: HfFileGroupsProps): React.
               <look.icon aria-hidden className="size-3.5" />
               {fitWords(group.fit)}
             </span>
+            {group.quant === listing.recommended && <RecommendedBadge />}
             <HfGroupSlot
               repo={listing.repo}
               group={group}

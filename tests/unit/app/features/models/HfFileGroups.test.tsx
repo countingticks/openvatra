@@ -155,6 +155,38 @@ describe('a Hugging Face repo opened to its quants', () => {
     expect(within(line).queryByRole('button')).not.toBeInTheDocument()
   })
 
+  it('marks the recommended quant and keeps the listing order', async () => {
+    const { dialog, chevron } = await openRepo(
+      listing([group(), group({ quant: 'Q8_0', sizeBytes: 8 * GB })], { recommended: 'Q4_K_M' })
+    )
+    fireEvent.click(chevron)
+
+    const q4 = (await within(dialog).findByText('Q4_K_M')).closest('li') as HTMLElement
+    const q8 = within(dialog).getByText('Q8_0').closest('li') as HTMLElement
+    expect(within(q4).getByText('Recommended')).toBeInTheDocument()
+    expect(within(q8).queryByText('Recommended')).not.toBeInTheDocument()
+    expect(q4.compareDocumentPosition(q8) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('marks no quant when none is recommended', async () => {
+    const { dialog, chevron } = await openRepo(listing([group()]))
+    fireEvent.click(chevron)
+
+    await within(dialog).findByText('Q4_K_M')
+    expect(within(dialog).queryByText('Recommended')).not.toBeInTheDocument()
+  })
+
+  it('keeps the mark on the recommended quant once it is installed', async () => {
+    const { dialog, chevron } = await openRepo(
+      listing([group({ installed: true })], { recommended: 'Q4_K_M' })
+    )
+    fireEvent.click(chevron)
+
+    const line = (await within(dialog).findByText('Q4_K_M')).closest('li') as HTMLElement
+    expect(within(line).getByText('Recommended')).toBeInTheDocument()
+    expect(within(line).getByText('Installed')).toBeInTheDocument()
+  })
+
   it('shows the bar and the percent of a download, and Cancel removes it', async () => {
     const { coreHttp, dialog, chevron } = await openRepo(listing([group()]), [item()])
     fireEvent.click(chevron)
