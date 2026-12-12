@@ -30,6 +30,9 @@ type Command struct {
 	Args     []string // without the port
 	PortFlag string   // "--port"
 	Health   string   // "/health"; 200 means ready
+	// Started is called once, right after the process started and before its first health check; exited closes when
+	// the process has gone. nil = not called.
+	Started func(pid int, exited <-chan struct{})
 }
 
 // Runner starts server programs. The zero Runner is ready to use; each Start is its own process.
@@ -66,6 +69,9 @@ func (r *Runner) Start(ctx context.Context, cmd Command, log io.Writer) (Instanc
 		inst.mu.Unlock()
 		close(inst.done)
 	}()
+	if cmd.Started != nil {
+		cmd.Started(c.Process.Pid, inst.done)
+	}
 
 	if err := waitHealthy(ctx, inst.BaseURL()+cmd.Health, begin, inst.done); err != nil {
 		inst.Stop(failStopGrace)

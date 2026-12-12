@@ -65,10 +65,6 @@ func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepare
 	if err != nil {
 		return fail(err)
 	}
-	contextSize := model.Context
-	if contextSize == 0 {
-		contextSize = defaultContextSize
-	}
 	if !w.optionsRead {
 		chat, _, err := e.c.Views.Chat(w.ctx, st.ChatID)
 		if err != nil {
@@ -80,7 +76,19 @@ func (e *Engine) prepare(w *worker, st State, p profile.Profile) (State, prepare
 		}
 	}
 	system := fixedPrompt(p.SystemPrompt(e.now()), w.instructions, w.options.Instructions)
-	e.countFixed(w, lease, st, system)
+	if e.countFixed(w, lease, st, system) {
+		// Counting loaded the model, and a load plans for the memory free at that moment: read the size again, so the
+		// window is the one the server runs with.
+		if model, err = e.c.Model(w.ctx, st.Model); err != nil {
+			return fail(err)
+		}
+		// The chat's counter still shows the size from before the load.
+		e.PublishContext(w.ctx, st.ChatID)
+	}
+	contextSize := model.Context
+	if contextSize == 0 {
+		contextSize = defaultContextSize
+	}
 	in, err := e.input(w.ctx, st, system)
 	if err != nil {
 		return fail(err)
@@ -542,23 +550,24 @@ func (e *Engine) compact(w *worker, lease sched.Lease, st State, in budget.Input
 }
 
 // countFixed counts the fixed part once per run. Without a counter, or when counting fails, it stays 0 and the
-// budget estimates it.
-func (e *Engine) countFixed(w *worker, lease sched.Lease, st State, system string) {
+// budget estimates it. True means the counter answered in this call, so the model is loaded.
+func (e *Engine) countFixed(w *worker, lease sched.Lease, st State, system string) bool {
 	if w.counted {
-		return
+		return false
 	}
 	w.counted = true
 	if e.c.Counter == nil {
-		return
+		return false
 	}
 	n, err := e.c.Counter.Count(lease.Context(), st.Model, system)
 	if err != nil {
 		if w.ctx.Err() == nil {
 			e.log.Warn("fixed part not counted", "run", st.ID, "chat", st.ChatID, "err", err)
 		}
-		return
+		return false
 	}
 	w.fixedTokens = n
+	return true
 }
 
 // appendCompleted stores the answer and empties the live buffer in one step under the live lock, so Partials never

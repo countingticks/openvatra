@@ -269,8 +269,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// no NVIDIA answer: `auto` then probes with the bundled build (which lists NVIDIA cards too), and the report
 	// never waits for itself.
 	env.Older = func() string { return llamaserver.NewestOlder(*enginesDir, env.Tag) }
-	// Set below; Failed reads it at call time. After a CUDA build failed to start in this run, every resolve (loads,
-	// Effective, the hardware probe, /api/engines) picks the bundled build instead.
+	// Set below; Failed and the hardware report read it at call time. After a CUDA build failed to start in this run,
+	// every resolve (loads, Effective, the hardware probe, /api/engines) picks the bundled build instead.
 	var llama *llamaserver.Engine
 	env.Failed = func() string {
 		if llama == nil {
@@ -281,6 +281,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 	probeEnv := env
 	hardware := hw.NewChecker(func() string {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).Resolve(probeEnv)
+	}, func() []int {
+		if llama == nil {
+			return nil
+		}
+		return llama.ChatPIDs()
 	}, logger)
 	env.NVIDIA = func() bool {
 		g := hardware.Get().GPU
@@ -321,7 +326,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	emb.Refresh(resolve())
 	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
 	var files *attachments.Service
-	lc := llamacpp.New(llamacpp.Config{
+	// Declared first: its own List asks it what is loaded.
+	var lc *llamacpp.Provider
+	lc = llamacpp.New(llamacpp.Config{
 		Image: func(ctx context.Context, ref string) (string, []byte, error) {
 			if files == nil {
 				return "", nil, provider.ErrImageGone
@@ -332,7 +339,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 			return mime, data, err
 		},
-		Plan:           planFunc(resolve, hardware.Get, needs, logger, mixedKV),
+		Plan: planFunc(resolve, hardware.Get, needs, logger, mixedKV,
+			func() uint64 { return hardware.EngineFree(enginePath().Path) }),
 		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: emb.Get,
@@ -345,7 +353,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 				return nil, err
 			}
 			emb.Update(c, found)
-			return toProviderModels(c, found, hardware.Get(), needs, mixedKV()), nil
+			return toProviderModels(c, found, hardware.Get(), needs, mixedKV(), lc.LoadedSpec), nil
 		},
 	})
 	providerSeam.Register(lc)
@@ -447,11 +455,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 			Fallback: fallbackReason(wantedBuild(), b),
 		})
 	}
-	// The list and the models event show the choice each model loads with, for the config and hardware of the moment.
+	// The list and the models event show what a loaded model runs with, and for the others the choice each loads with,
+	// for the config and hardware of the moment.
 	choose := func(m models.Model) *fit.Choice {
-		c := resolve()
-		size, placement := c.Size(m.ID)
-		return choiceFor(c, m, hardware.Get(), needs, size, placement, mixedKV())
+		return currentChoice(resolve(), m, hardware.Get(), needs, mixedKV(), lc.LoadedSpec)
 	}
 	fitAt := fitFunc(resolve, hardware.Get, needs, mixedKV)
 	feed.Start(ctx, eventLog, lc, listModels, choose, dl)

@@ -25,6 +25,8 @@ func videoAdapters() ([]adapter, error) { return nil, errUnsupported }
 
 func videoMemoryUsed() (map[uint64]uint64, error) { return nil, errUnsupported }
 
+func videoMemoryOf(pids []int) (map[uint64]uint64, error) { return nil, errUnsupported }
+
 func readCounter(path string) ([]counterValue, error) { return nil, errUnsupported }
 
 func hideWindow(cmd *exec.Cmd) {}

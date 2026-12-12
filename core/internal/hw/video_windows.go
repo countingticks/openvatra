@@ -5,6 +5,7 @@ package hw
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"syscall"
 	"unsafe"
 
@@ -108,6 +109,25 @@ func videoMemoryUsed() (map[uint64]uint64, error) {
 		}
 	}
 	return used, nil
+}
+
+// videoMemoryOf is the dedicated video memory the processes pids hold, by adapter LUID. No pids: an empty map,
+// without a read.
+func videoMemoryOf(pids []int) (map[uint64]uint64, error) {
+	held := map[uint64]uint64{}
+	if len(pids) == 0 {
+		return held, nil
+	}
+	values, err := readCounter(`\GPU Process Memory(*)\Dedicated Usage`)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range values {
+		if pid, luid, ok := processOf(v.instance); ok && slices.Contains(pids, pid) {
+			held[luid] += v.value
+		}
+	}
+	return held, nil
 }
 
 // pdhItem mirrors PDH_FMT_COUNTERVALUE_ITEM_W for the large-integer format.

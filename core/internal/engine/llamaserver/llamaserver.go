@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -32,6 +33,7 @@ type Engine struct {
 	mu       sync.Mutex
 	failed   string // the CUDA build that didn't start in this core run while the bundled one did
 	fallback error  // failed's start error
+	chatPIDs map[int]struct{}
 }
 
 // New: build is read on every Command, Start and Check, so a Settings change applies to the next load.
@@ -64,6 +66,31 @@ func (e *Engine) Fallback() error {
 	return e.fallback
 }
 
+// ChatPIDs are the chat servers whose process is alive, starting and stopping ones included, in ascending order; nil
+// when there is none. The embedding server is left out on purpose: it stays loaded beside the chat model, so its
+// memory counts as used (decision 75). It takes only e.mu, as the hardware checker calls it under its own lock.
+func (e *Engine) ChatPIDs() []int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Sorted(maps.Keys(e.chatPIDs))
+}
+
+// trackChat keeps pid in ChatPIDs until exited closes. Called without e.mu.
+func (e *Engine) trackChat(pid int, exited <-chan struct{}) {
+	e.mu.Lock()
+	if e.chatPIDs == nil {
+		e.chatPIDs = map[int]struct{}{}
+	}
+	e.chatPIDs[pid] = struct{}{}
+	e.mu.Unlock()
+	go func() {
+		<-exited
+		e.mu.Lock()
+		delete(e.chatPIDs, pid)
+		e.mu.Unlock()
+	}()
+}
+
 func (e *Engine) currentBuild() Build {
 	if e.build == nil {
 		return Build{}
@@ -77,6 +104,16 @@ func (e *Engine) Describe() seam.Descriptor {
 
 // FitMarginMiB is the free VRAM llama.cpp's fit leaves on each GPU (decision 43 Q1).
 const FitMarginMiB = 384
+
+// FitMargin is the margin, in MiB, for a build that reports engineFree bytes free where available really are: its fit
+// doesn't see other programs, so what it wrongly counts as free is added (decision 78). FitMarginMiB when it reports
+// no more than that, or nothing (0).
+func FitMargin(engineFree, available uint64) int {
+	if engineFree <= available {
+		return FitMarginMiB
+	}
+	return FitMarginMiB + int((engineFree-available+1<<20-1)>>20)
+}
 
 // CacheRAM is the RAM prompt cache, in MiB, for a chat model that needs needBytes of RAM: a quarter of the RAM the
 // model leaves under 70% of the machine's, at most 4 GiB, and none when that is under 512 MiB. llama.cpp's own
@@ -111,7 +148,11 @@ func (e *Engine) command(spec engine.Spec, path string) engine.Command {
 		// decides how many expert layers stay on the GPU. It aborts when -ngl is set, so experts passes none.
 		// -lv 4 makes it print the buffer sizes core measures (measure.go).
 		if spec.Placement.Kind == engine.PlaceExperts {
-			args = append(args, "--fit", "on", "-fitt", strconv.Itoa(FitMarginMiB))
+			margin := FitMarginMiB
+			if spec.FitMarginMiB > 0 {
+				margin = spec.FitMarginMiB
+			}
+			args = append(args, "--fit", "on", "-fitt", strconv.Itoa(margin))
 		} else {
 			args = append(args, "--fit", "off")
 		}
@@ -286,7 +327,9 @@ func (e *Engine) start(ctx context.Context, spec engine.Spec, path string) (engi
 	if spec.Placement.Kind == engine.PlaceExperts {
 		m.layers = max(spec.Shape.Layers, 0)
 	}
-	inst, err := e.runner.Start(ctx, e.command(spec, path), io.MultiWriter(m, logs.Prefixed(out, spec.Model)))
+	cmd := e.command(spec, path)
+	cmd.Started = e.trackChat
+	inst, err := e.runner.Start(ctx, cmd, io.MultiWriter(m, logs.Prefixed(out, spec.Model)))
 	if err != nil {
 		return nil, err
 	}

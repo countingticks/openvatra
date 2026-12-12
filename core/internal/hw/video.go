@@ -32,6 +32,24 @@ func adapterOf(instance string) (luid uint64, ok bool) {
 	return high<<32 | low, true
 }
 
+// processOf reads the process and the adapter out of a GPU counter instance named
+// pid_<n>_luid_0x<high>_0x<low>_phys_<n>.
+func processOf(instance string) (pid int, luid uint64, ok bool) {
+	rest, found := strings.CutPrefix(instance, "pid_")
+	if !found {
+		return 0, 0, false
+	}
+	number, rest, _ := strings.Cut(rest, "_")
+	n, err := strconv.ParseUint(number, 10, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	if luid, ok = adapterOf(rest); !ok {
+		return 0, 0, false
+	}
+	return int(n), luid, true
+}
+
 // parseHex reads "0x" and 1 to 8 hex digits of either case.
 func parseHex(s string) (uint64, bool) {
 	s, found := strings.CutPrefix(s, "0x")
@@ -42,8 +60,9 @@ func parseHex(s string) (uint64, bool) {
 	return n, err == nil
 }
 
-// pickGPU is the GPU models run on, with the free memory Windows reports when it can. devices is never written to.
-func pickGPU(devices []GPU, adapters []adapter, used map[uint64]uint64) *GPU {
+// pickGPU is the GPU models run on, with the free memory Windows reports when it can; own is what core's chat servers
+// hold of used, by adapter. devices is never written to.
+func pickGPU(devices []GPU, adapters []adapter, used, own map[uint64]uint64) *GPU {
 	if len(devices) == 0 {
 		return nil
 	}
@@ -63,7 +82,9 @@ func pickGPU(devices []GPU, adapters []adapter, used map[uint64]uint64) *GPU {
 			taken[j] = true
 			if a.dedicatedBytes*2 >= d.TotalBytes {
 				picked[i].Live = true
-				picked[i].FreeBytes = a.dedicatedBytes - min(u, a.dedicatedBytes)
+				u = min(u, a.dedicatedBytes)
+				picked[i].FreeBytes = a.dedicatedBytes - u
+				picked[i].OwnBytes = min(own[a.luid], u)
 			} else {
 				// Integrated graphics: its total is mostly system memory, so Windows' dedicated number says nothing.
 				integrated[i] = true

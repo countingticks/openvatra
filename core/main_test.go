@@ -665,6 +665,36 @@ func TestPlanModel(t *testing.T) {
 	})
 }
 
+func TestExpertsMargin(t *testing.T) {
+	const mib = 1 << 20
+	experts := engine.Spec{Placement: engine.Placement{Kind: engine.PlaceExperts}}
+	embedding := experts
+	embedding.Embedding = true
+	live := hw.Report{GPU: &hw.GPU{FreeBytes: 3742 * mib, OwnBytes: 7000 * mib, Live: true}}
+	notLive := hw.Report{GPU: &hw.GPU{FreeBytes: 3742 * mib}}
+	cases := map[string]struct {
+		spec  engine.Spec
+		r     hw.Report
+		want  int
+		calls int
+	}{
+		"experts on a live GPU":  {experts, live, 1086, 1},
+		"the GPU placement":      {engine.Spec{}, live, 0, 0},
+		"an embedding spec":      {embedding, live, 0, 0},
+		"a GPU that is not live": {experts, notLive, 0, 0},
+		"no GPU":                 {experts, hw.Report{}, 0, 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			got := expertsMargin(tc.spec, tc.r, func() uint64 { calls++; return 11444 * mib })
+			if got != tc.want || calls != tc.calls {
+				t.Fatalf("margin = %d after %d calls, want %d after %d", got, calls, tc.want, tc.calls)
+			}
+		})
+	}
+}
+
 func TestKVPairs(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1187,7 +1217,7 @@ func TestToProviderModels(t *testing.T) {
 	resolve := func(m llamacpp.LlamaCppSettings) llamacpp.Resolved { return m.Resolve("") }
 
 	t.Run("a chat model with a projector has Vision", func(t *testing.T) {
-		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds), false)
+		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds), false, nil)
 		// Nothing is known about the hardware, so the chat model loads at fit's default.
 		if len(got) != 2 || !reflect.DeepEqual(got[0], provider.Model{ID: "qwen", Kind: provider.ModelChat, Vision: true, Context: fit.DefaultContext}) {
 			t.Fatalf("models = %+v", got)
@@ -1195,21 +1225,28 @@ func TestToProviderModels(t *testing.T) {
 	})
 	t.Run("a chat model carries its thinking caps", func(t *testing.T) {
 		withThinking := []models.Model{{ID: "gpt", Kind: models.KindChat, Thinking: models.Thinking{Mode: models.ThinkingAlways, Efforts: []string{"low", "medium", "xhigh"}}}}
-		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), withThinking, hw.Report{}, plain(unknownNeeds), false)
+		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), withThinking, hw.Report{}, plain(unknownNeeds), false, nil)
 		if len(got) != 1 || !reflect.DeepEqual(got[0].Thinking, provider.Thinking{Mode: provider.ThinkingAlways, Efforts: []string{"low", "medium", "xhigh"}}) {
 			t.Fatalf("models = %+v", got)
 		}
 	})
 	t.Run("--no-mmproj takes Vision away", func(t *testing.T) {
-		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Args: "--no-mmproj"}}}), found, hw.Report{}, plain(unknownNeeds), false)
+		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Args: "--no-mmproj"}}}), found, hw.Report{}, plain(unknownNeeds), false, nil)
 		if got[0].Vision {
 			t.Fatalf("models = %+v", got)
 		}
 	})
 	t.Run("unreadable models are left out and embedding models have no Vision", func(t *testing.T) {
-		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds), false)
+		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds), false, nil)
 		if len(got) != 2 || !reflect.DeepEqual(got[1], provider.Model{ID: "embed", Kind: provider.ModelEmbedding}) {
 			t.Fatalf("models = %+v", got)
+		}
+	})
+	t.Run("a loaded model has the context it was started with", func(t *testing.T) {
+		loaded := func(id string) (engine.Spec, bool) { return engine.Spec{Model: id, Context: 12288}, id == "qwen" }
+		got := toProviderModels(resolve(llamacpp.LlamaCppSettings{}), found, hw.Report{}, plain(unknownNeeds), false, loaded)
+		if got[0].Context != 12288 {
+			t.Fatalf("models = %+v, want a context of 12288", got)
 		}
 	})
 }
@@ -1370,6 +1407,47 @@ func (f *measuredFixture) record(t *testing.T, c llamacpp.Resolved, m llamacpp.M
 	} else {
 		rec(m)
 	}
+}
+
+func TestCurrentChoice(t *testing.T) {
+	f := newMeasuredFixture(t, estimateOf(1<<30))
+	size := 200000
+	tooLong := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{"qwen": {Context: &size}}}.Resolve("")
+	// running answers the spec c starts at 16384 on the GPU, with Speculative as given.
+	running := func(c llamacpp.Resolved, speculative string) func(string) (engine.Spec, bool) {
+		spec := specFor(c, f.m, false, &fit.Choice{Context: 16384, Placement: fit.PlaceGPU}, f.report)
+		spec.Speculative = speculative
+		return func(id string) (engine.Spec, bool) { return spec, id == "qwen" }
+	}
+	cases := map[string]struct {
+		c       llamacpp.Resolved
+		loaded  func(string) (engine.Spec, bool)
+		context int
+		capped  bool
+		off     bool
+	}{
+		"nothing loaded":             {c: resolved(""), context: 131072},
+		"another model is loaded":    {c: resolved(""), loaded: func(string) (engine.Spec, bool) { return engine.Spec{}, false }, context: 131072},
+		"loaded at 16384":            {c: resolved(""), loaded: running(resolved(""), "auto"), context: 16384},
+		"started with drafts off":    {c: resolved(""), loaded: running(resolved(""), llamaserver.ModeOff), context: 16384, off: true},
+		"the user's own speculation": {c: resolved("--spec-default"), loaded: running(resolved("--spec-default"), llamaserver.ModeOff), context: 16384},
+		"a stored size too long":     {c: tooLong, loaded: running(tooLong, "auto"), context: 16384, capped: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := currentChoice(tc.c, f.m, f.report, f.needs, false, tc.loaded)
+			if got == nil || got.Context != tc.context || got.Placement != fit.PlaceGPU || got.Fit != fit.FitFits ||
+				got.Capped != tc.capped || got.SpeculativeOff != tc.off {
+				t.Fatalf("choice = %+v, want the GPU at %d, capped %v, speculation off %v", got, tc.context, tc.capped, tc.off)
+			}
+		})
+	}
+	t.Run("an embedding model has none", func(t *testing.T) {
+		m := models.Model{ID: "embed", Kind: models.KindEmbedding}
+		if got := currentChoice(resolved(""), m, f.report, f.needs, false, nil); got != nil {
+			t.Fatalf("choice = %+v, want nil", got)
+		}
+	})
 }
 
 func TestAutoPrefersAMeasuredSizeThatFits(t *testing.T) {

@@ -164,15 +164,17 @@ func visionOf(c llamacpp.Resolved, m models.Model) bool {
 }
 
 // toProviderModels is the models folder as the provider seam shows it: readable chat and embedding models, in order.
-// A chat model's Context is the size it loads with under r.
-func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor, mixed bool) []provider.Model {
+// A chat model's Context is currentChoice's: what it runs with while it is loaded, else the size it loads with under r.
+func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor, mixed bool,
+	loaded func(id string) (engine.Spec, bool),
+) []provider.Model {
 	out := make([]provider.Model, 0, len(found))
 	for _, m := range found {
 		switch m.Kind {
 		case models.KindChat:
 			out = append(out, provider.Model{
 				ID: m.ID, Kind: provider.ModelChat, Vision: visionOf(c, m),
-				Context:  chosen(c, m, r, needs, mixed).Context,
+				Context:  currentChoice(c, m, r, needs, mixed, loaded).Context,
 				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Efforts: m.Thinking.Efforts},
 			})
 		case models.KindEmbedding:
@@ -184,9 +186,9 @@ func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, ne
 
 // planFunc builds the provider's planner: look the model up on disk and say what to start for it, at the size and
 // placement fit chooses for the hardware (the cached report). mixedKV says whether the build the load starts on runs
-// q8_0 keys with q4_0 values; read once per call.
+// q8_0 keys with q4_0 values; read once per call. engineFree is what that build reports as free VRAM (expertsMargin).
 func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
-	logger *slog.Logger, mixedKV func() bool,
+	logger *slog.Logger, mixedKV func() bool, engineFree func() uint64,
 ) func(id string, embedding bool) (engine.Spec, error) {
 	return func(id string, embedding bool) (engine.Spec, error) {
 		c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
@@ -194,8 +196,29 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 		if err != nil {
 			return engine.Spec{}, err
 		}
-		return planModel(c, found, id, embedding, hardware(), needs, logger, mixedKV())
+		r := hardware()
+		spec, err := planModel(c, found, id, embedding, r, needs, logger, mixedKV())
+		if err != nil || embedding {
+			return spec, err
+		}
+		spec.FitMarginMiB = expertsMargin(spec, r, engineFree)
+		attrs := []any{"model", id, "context", spec.Context, "placement", fit.PlacementName(spec.Placement)}
+		if r.GPU != nil {
+			attrs = append(attrs, "freeMiB", r.GPU.FreeBytes>>20, "ownMiB", r.GPU.OwnBytes>>20, "live", r.GPU.Live)
+		}
+		logger.Info("model planned", attrs...)
+		return spec, nil
 	}
+}
+
+// expertsMargin is the free VRAM llama.cpp's fit must leave for spec, in MiB, so that it doesn't fill what other
+// programs hold; 0 (the engine's default) for anything but an experts placement on a GPU with a live reading, and
+// engineFree is not called then: it may run the build once.
+func expertsMargin(spec engine.Spec, r hw.Report, engineFree func() uint64) int {
+	if spec.Embedding || spec.Placement.Kind != engine.PlaceExperts || r.GPU == nil || !r.GPU.Live {
+		return 0
+	}
+	return llamaserver.FitMargin(engineFree(), r.GPU.AvailableBytes())
 }
 
 // planModel is planFunc's answer over the models already found (as fitModel is fitFunc's). A model that refusal
@@ -280,6 +303,30 @@ func runModelFunc(lookup func(context.Context, string) (provider.Model, error),
 func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, mixed bool) *fit.Choice {
 	size, placement := c.Size(m.ID)
 	return choiceFor(c, m, r, needs, size, placement, mixed)
+}
+
+// currentChoice is what m runs with while loaded answers its spec, else what it would load with (chosen): planning a
+// running server again would give it another size than it has (decision 76). nil for a model that is not a chat model;
+// a nil loaded means nothing is loaded.
+func currentChoice(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, mixed bool,
+	loaded func(id string) (engine.Spec, bool),
+) *fit.Choice {
+	if m.Kind != models.KindChat {
+		return nil
+	}
+	if loaded == nil {
+		return chosen(c, m, r, needs, mixed)
+	}
+	spec, ok := loaded(m.ID)
+	if !ok {
+		return chosen(c, m, r, needs, mixed)
+	}
+	choice := fit.Loaded(spec, r, needs(spec))
+	size, _ := c.Size(m.ID)
+	choice.Capped = m.Shape.MaxContext > 0 && size > m.Shape.MaxContext
+	turnedOff := c.Speculative(m.ID) == "auto" && spec.Speculative == llamaserver.ModeOff
+	choice.SpeculativeOff = (choice.SpeculativeOff || turnedOff) && !llamaserver.OwnSpeculation(modelArgs(c, m.ID))
+	return &choice
 }
 
 // fitFunc answers what a context size (0 = auto) and placement would mean for chat model id, in place of the stored

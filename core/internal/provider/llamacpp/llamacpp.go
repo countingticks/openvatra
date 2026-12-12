@@ -195,10 +195,7 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 
 	// Changed settings swap like another model. A server that exited by itself counts as absent even before its
 	// watcher empties the slot.
-	current := func() bool {
-		l := s.cur
-		return l != nil && l.id == model && l.key == key && !exited(l)
-	}
+	current := func() bool { return s.serves(model, key) }
 	s.mu.Lock()
 	if !current() {
 		// Plan without the lock (it reads the disk and the database), and before anything is stopped, so an unknown
@@ -241,6 +238,29 @@ func (r *Provider) acquire(ctx context.Context, kind provider.Kind, model string
 	}
 	var once sync.Once
 	return l, func() { once.Do(func() { r.finish(s, l) }) }, nil
+}
+
+// LoadedSpec is what the chat slot's server for id was started with, while it loads too; false when id isn't there,
+// its server has exited, or its settings changed since: the next request then reloads it. It takes the slot's lock, so
+// call it without one.
+func (r *Provider) LoadedSpec(id string) (engine.Spec, bool) {
+	key := ""
+	if r.cfg.Key != nil {
+		key = r.cfg.Key(id, false)
+	}
+	s := &r.slots[provider.KindChat]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.serves(id, key) {
+		return engine.Spec{}, false
+	}
+	return s.cur.spec, true
+}
+
+// serves reports whether the slot holds id, planned with key, and its server has not exited. The caller holds s.mu.
+func (s *slot) serves(id, key string) bool {
+	l := s.cur
+	return l != nil && l.id == id && l.key == key && !exited(l)
 }
 
 // exited reports whether l loaded and its server has since stopped. The caller holds the slot's mutex.

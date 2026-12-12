@@ -27,6 +27,51 @@ func TestAdapterOf(t *testing.T) {
 	}
 }
 
+func TestProcessOf(t *testing.T) {
+	tests := []struct {
+		in   string
+		pid  int
+		luid uint64
+		ok   bool
+	}{
+		{"pid_15468_luid_0x00000000_0x0000DED7_phys_0", 15468, 0xDED7, true},
+		{"luid_0x00000000_0x0000DED7_phys_0", 0, 0, false},
+		{"", 0, 0, false},
+		{"pid_x_luid_0x0_0x1_phys_0", 0, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			pid, luid, ok := processOf(tt.in)
+			if pid != tt.pid || luid != tt.luid || ok != tt.ok {
+				t.Fatalf("processOf(%q) = %d, %#x, %v; want %d, %#x, %v", tt.in, pid, luid, ok, tt.pid, tt.luid, tt.ok)
+			}
+		})
+	}
+}
+
+func TestPickGPUOwnMemory(t *testing.T) {
+	card := GPU{Name: "Card", Vendor: VendorOther, TotalBytes: 8192 * mib, FreeBytes: 8000 * mib}
+	adapters := []adapter{{luid: 1, name: "Card", dedicatedBytes: 8000 * mib}}
+	tests := []struct {
+		name                   string
+		used, own              map[uint64]uint64
+		wantOwn, wantAvailable uint64 // MiB
+	}{
+		{"core's share of the use", map[uint64]uint64{1: 7000 * mib}, map[uint64]uint64{1: 7000 * mib}, 7000, 8000},
+		{"never above the use", map[uint64]uint64{1: 3000 * mib}, map[uint64]uint64{1: 7000 * mib}, 3000, 8000},
+		{"memory on another adapter", map[uint64]uint64{1: 7000 * mib}, map[uint64]uint64{2: 7000 * mib}, 0, 1000},
+		{"a device that isn't live", nil, map[uint64]uint64{1: 7000 * mib}, 0, 8000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := pickGPU([]GPU{card}, adapters, tt.used, tt.own)
+			if got.OwnBytes != tt.wantOwn*mib || got.AvailableBytes() != tt.wantAvailable*mib {
+				t.Fatalf("own %d MiB, available %d MiB; want %d and %d", got.OwnBytes/mib, got.AvailableBytes()/mib, tt.wantOwn, tt.wantAvailable)
+			}
+		})
+	}
+}
+
 func TestPickGPU(t *testing.T) {
 	const name = "NVIDIA GeForce RTX 4070 SUPER"
 	card := GPU{Name: name, Vendor: VendorNVIDIA, TotalBytes: 12213 * mib, FreeBytes: 11033 * mib}
@@ -61,7 +106,7 @@ func TestPickGPU(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			before := append([]GPU(nil), tt.devices...)
-			got := pickGPU(tt.devices, tt.adapters, tt.used)
+			got := pickGPU(tt.devices, tt.adapters, tt.used, nil)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}

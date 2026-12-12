@@ -121,6 +121,8 @@ func TestCommand(t *testing.T) {
 		"gpu at 32768": {engine.Spec{Path: "P", Context: 32768}, chat([]string{"-c", "32768", "-ngl", "all", "--fit", "off"})},
 		"experts": {engine.Spec{Path: "P", Context: 8192, Placement: engine.Placement{Kind: engine.PlaceExperts}},
 			chat([]string{"-c", "8192", "--fit", "on", "-fitt", "384"})},
+		"experts with a margin": {engine.Spec{Path: "P", Context: 8192, Placement: engine.Placement{Kind: engine.PlaceExperts}, FitMarginMiB: 1086},
+			chat([]string{"-c", "8192", "--fit", "on", "-fitt", "1086"})},
 		"layers 20":  {engine.Spec{Path: "P", Placement: layers(20)}, chat([]string{"-ngl", "20", "--fit", "off"})},
 		"layers 0":   {engine.Spec{Path: "P", Placement: layers(0)}, chat([]string{"-ngl", "0", "--fit", "off"})},
 		"cpu":        {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}}, chat([]string{"-ngl", "0", "--fit", "off"})},
@@ -167,6 +169,28 @@ func TestCommand(t *testing.T) {
 			want := engine.Command{Path: fakeServer, Args: tc.want, PortFlag: "--port", Health: "/health"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("command = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestFitMargin(t *testing.T) {
+	const mib = 1 << 20
+	tests := []struct {
+		name                  string
+		engineFree, available uint64
+		want                  int
+	}{
+		{"the engine misses other programs", 11444 * mib, 10742 * mib, 1086},
+		{"the engine reports less", 10742 * mib, 11444 * mib, 384},
+		{"the same", 10742 * mib, 10742 * mib, 384},
+		{"the engine can't say", 0, 10742 * mib, 384},
+		{"one byte rounds up", 10742*mib + 1, 10742 * mib, 385},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := FitMargin(tt.engineFree, tt.available); got != tt.want {
+				t.Fatalf("FitMargin(%d, %d) = %d, want %d", tt.engineFree, tt.available, got, tt.want)
 			}
 		})
 	}
@@ -334,6 +358,68 @@ func TestStartLogsWithModelPrefix(t *testing.T) {
 	if !strings.Contains(out.String(), "[fake] fake-server args: -m model.gguf --host 127.0.0.1 -c 8192 --fit on -fitt 384 -lv 4 -fa on -ctk q8_0 -ctv q8_0 -np 1 -ub 1024 --cache-ram 0 --mmproj mmproj.gguf --port ") {
 		t.Fatalf("log = %q, want the arguments line", out.String())
 	}
+}
+
+// waitPIDs waits (with a deadline) until e lists n chat servers.
+func waitPIDs(t *testing.T, e *Engine, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(e.ChatPIDs()) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("ChatPIDs = %v, want %d", e.ChatPIDs(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestChatPIDs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	t.Run("a chat server while it runs", func(t *testing.T) {
+		e := New(fakeBuild, nil)
+		inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer inst.Stop(5 * time.Second)
+		if got := e.ChatPIDs(); len(got) != 1 || got[0] <= 0 {
+			t.Fatalf("ChatPIDs = %v, want one", got)
+		}
+		inst.Stop(5 * time.Second)
+		waitPIDs(t, e, 0)
+	})
+	t.Run("an embedding server never counts", func(t *testing.T) {
+		e := New(fakeBuild, nil)
+		inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Embedding: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer inst.Stop(5 * time.Second)
+		if got := e.ChatPIDs(); got != nil {
+			t.Fatalf("ChatPIDs = %v, want nil", got)
+		}
+	})
+	t.Run("a chat server that is still loading", func(t *testing.T) {
+		e := New(fakeBuild, nil)
+		started := make(chan error, 1)
+		go func() {
+			inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Args: []string{"-load-time", "1s"}})
+			if err == nil {
+				defer inst.Stop(5 * time.Second)
+			}
+			started <- err
+		}()
+		waitPIDs(t, e, 1)
+		select {
+		case err := <-started:
+			t.Fatalf("Start returned (%v) before its server was listed", err)
+		default:
+		}
+		if err := <-started; err != nil {
+			t.Fatal(err)
+		}
+		waitPIDs(t, e, 0)
+	})
 }
 
 // missingExe is the path of a llama-server that can't start.

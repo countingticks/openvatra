@@ -173,6 +173,55 @@ func TestPortFlagAndPortComeAfterTheCommandsArgs(t *testing.T) {
 	}
 }
 
+func TestStartedGetsTheProcessBeforeItIsReady(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var (
+		calls, pid int
+		findErr    error
+		after      time.Duration
+		exited     <-chan struct{}
+		r          Runner
+	)
+	begin := time.Now()
+	inst, err := r.Start(ctx, Command{Path: fakeServer, Args: []string{"-load-time", "1s"}, PortFlag: "-port", Health: "/health",
+		Started: func(p int, done <-chan struct{}) {
+			calls, pid, exited, after = calls+1, p, done, time.Since(begin)
+			_, findErr = os.FindProcess(p)
+		}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Stop(time.Second)
+	if calls != 1 || pid <= 0 || findErr != nil {
+		t.Fatalf("Started called %d times, pid %d, %v; want once with a running process", calls, pid, findErr)
+	}
+	if after >= time.Second {
+		t.Fatalf("Started called after %v, when the server was ready", after)
+	}
+	select {
+	case <-exited:
+		t.Fatal("exited is closed while the server runs")
+	default:
+	}
+	inst.Stop(5 * time.Second)
+	select {
+	case <-exited:
+	default:
+		t.Fatal("exited is not closed after Stop")
+	}
+}
+
+func TestStartedIsNotCalledForAMissingProgram(t *testing.T) {
+	called := false
+	var r Runner
+	_, err := r.Start(context.Background(), Command{Path: filepath.Join(t.TempDir(), "nope.exe"), PortFlag: "--port", Health: "/health",
+		Started: func(int, <-chan struct{}) { called = true }}, nil)
+	if err == nil || called {
+		t.Fatalf("err = %v, Started called = %v; want an error and no call", err, called)
+	}
+}
+
 func TestStopTwiceAndWait(t *testing.T) {
 	inst, _, err := startFake(t, 10*time.Second, context.Background())
 	if err != nil {
