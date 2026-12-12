@@ -261,6 +261,48 @@ func TestCheckerLiveFailureKeepsLlamaCppsNumber(t *testing.T) {
 	}
 }
 
+func TestEngineFree(t *testing.T) {
+	const own, other = `C:\engine\llama-server.exe`, `C:\cuda\llama-server.exe`
+	cases := map[string]struct {
+		path     string
+		out      string // what the other build lists
+		err      error
+		want     uint64 // MiB
+		listings int    // after two calls, the report's own included
+	}{
+		"the report's own build":          {path: own, want: 11000, listings: 1},
+		"another build is listed once":    {path: other, out: "  CUDA0: NVIDIA GeForce RTX 4070 (12000 MiB, 10600 MiB free)\n", want: 10600, listings: 2},
+		"no device of that name":          {path: other, out: "  CUDA0: Another Card (12000 MiB, 10600 MiB free)\n", listings: 2},
+		"a failing listing is kept":       {path: other, err: errors.New("exit status 1"), listings: 2},
+		"no build: 0 without any listing": {path: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := own
+			c, _ := fakeChecker(&path, "", nil)
+			used := uint64(5000 * mib) // the report's free memory is live; the build's number stays its own
+			clock := time.Unix(1000, 0)
+			live(c, &used, &clock)
+			listings := 0
+			c.listDevices = func(_ context.Context, path string) ([]byte, error) {
+				listings++
+				if path == own {
+					return []byte(rtx), nil
+				}
+				return []byte(tc.out), tc.err
+			}
+			for range 2 {
+				if got := c.EngineFree(tc.path); got != tc.want*mib {
+					t.Fatalf("EngineFree = %d MiB, want %d", got/mib, tc.want)
+				}
+			}
+			if listings != tc.listings {
+				t.Fatalf("listed %d times, want %d", listings, tc.listings)
+			}
+		})
+	}
+}
+
 func TestCheckerReportsDoNotShareTheirGPU(t *testing.T) {
 	path := `C:\engine\llama-server.exe`
 	c, _ := fakeChecker(&path, rtx, nil)

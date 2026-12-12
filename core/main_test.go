@@ -665,6 +665,36 @@ func TestPlanModel(t *testing.T) {
 	})
 }
 
+func TestExpertsMargin(t *testing.T) {
+	const mib = 1 << 20
+	experts := engine.Spec{Placement: engine.Placement{Kind: engine.PlaceExperts}}
+	embedding := experts
+	embedding.Embedding = true
+	live := hw.Report{GPU: &hw.GPU{FreeBytes: 3742 * mib, OwnBytes: 7000 * mib, Live: true}}
+	notLive := hw.Report{GPU: &hw.GPU{FreeBytes: 3742 * mib}}
+	cases := map[string]struct {
+		spec  engine.Spec
+		r     hw.Report
+		want  int
+		calls int
+	}{
+		"experts on a live GPU":  {experts, live, 1086, 1},
+		"the GPU placement":      {engine.Spec{}, live, 0, 0},
+		"an embedding spec":      {embedding, live, 0, 0},
+		"a GPU that is not live": {experts, notLive, 0, 0},
+		"no GPU":                 {experts, hw.Report{}, 0, 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			got := expertsMargin(tc.spec, tc.r, func() uint64 { calls++; return 11444 * mib })
+			if got != tc.want || calls != tc.calls {
+				t.Fatalf("margin = %d after %d calls, want %d after %d", got, calls, tc.want, tc.calls)
+			}
+		})
+	}
+}
+
 func TestKVPairs(t *testing.T) {
 	tests := []struct {
 		name  string

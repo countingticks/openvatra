@@ -339,7 +339,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 			return mime, data, err
 		},
-		Plan:           planFunc(resolve, hardware.Get, needs, logger, mixedKV),
+		Plan: planFunc(resolve, hardware.Get, needs, logger, mixedKV,
+			func() uint64 { return hardware.EngineFree(enginePath().Path) }),
 		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: emb.Get,

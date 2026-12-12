@@ -186,9 +186,9 @@ func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, ne
 
 // planFunc builds the provider's planner: look the model up on disk and say what to start for it, at the size and
 // placement fit chooses for the hardware (the cached report). mixedKV says whether the build the load starts on runs
-// q8_0 keys with q4_0 values; read once per call.
+// q8_0 keys with q4_0 values; read once per call. engineFree is what that build reports as free VRAM (expertsMargin).
 func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
-	logger *slog.Logger, mixedKV func() bool,
+	logger *slog.Logger, mixedKV func() bool, engineFree func() uint64,
 ) func(id string, embedding bool) (engine.Spec, error) {
 	return func(id string, embedding bool) (engine.Spec, error) {
 		c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
@@ -201,6 +201,7 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 		if err != nil || embedding {
 			return spec, err
 		}
+		spec.FitMarginMiB = expertsMargin(spec, r, engineFree)
 		attrs := []any{"model", id, "context", spec.Context, "placement", fit.PlacementName(spec.Placement)}
 		if r.GPU != nil {
 			attrs = append(attrs, "freeMiB", r.GPU.FreeBytes>>20, "ownMiB", r.GPU.OwnBytes>>20, "live", r.GPU.Live)
@@ -208,6 +209,16 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 		logger.Info("model planned", attrs...)
 		return spec, nil
 	}
+}
+
+// expertsMargin is the free VRAM llama.cpp's fit must leave for spec, in MiB, so that it doesn't fill what other
+// programs hold; 0 (the engine's default) for anything but an experts placement on a GPU with a live reading, and
+// engineFree is not called then: it may run the build once.
+func expertsMargin(spec engine.Spec, r hw.Report, engineFree func() uint64) int {
+	if spec.Embedding || spec.Placement.Kind != engine.PlaceExperts || r.GPU == nil || !r.GPU.Live {
+		return 0
+	}
+	return llamaserver.FitMargin(engineFree(), r.GPU.AvailableBytes())
 }
 
 // planModel is planFunc's answer over the models already found (as fitModel is fitFunc's). A model that refusal

@@ -121,6 +121,8 @@ func TestCommand(t *testing.T) {
 		"gpu at 32768": {engine.Spec{Path: "P", Context: 32768}, chat([]string{"-c", "32768", "-ngl", "all", "--fit", "off"})},
 		"experts": {engine.Spec{Path: "P", Context: 8192, Placement: engine.Placement{Kind: engine.PlaceExperts}},
 			chat([]string{"-c", "8192", "--fit", "on", "-fitt", "384"})},
+		"experts with a margin": {engine.Spec{Path: "P", Context: 8192, Placement: engine.Placement{Kind: engine.PlaceExperts}, FitMarginMiB: 1086},
+			chat([]string{"-c", "8192", "--fit", "on", "-fitt", "1086"})},
 		"layers 20":  {engine.Spec{Path: "P", Placement: layers(20)}, chat([]string{"-ngl", "20", "--fit", "off"})},
 		"layers 0":   {engine.Spec{Path: "P", Placement: layers(0)}, chat([]string{"-ngl", "0", "--fit", "off"})},
 		"cpu":        {engine.Spec{Path: "P", Placement: engine.Placement{Kind: engine.PlaceCPU}}, chat([]string{"-ngl", "0", "--fit", "off"})},
@@ -167,6 +169,28 @@ func TestCommand(t *testing.T) {
 			want := engine.Command{Path: fakeServer, Args: tc.want, PortFlag: "--port", Health: "/health"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("command = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestFitMargin(t *testing.T) {
+	const mib = 1 << 20
+	tests := []struct {
+		name                  string
+		engineFree, available uint64
+		want                  int
+	}{
+		{"the engine misses other programs", 11444 * mib, 10742 * mib, 1086},
+		{"the engine reports less", 10742 * mib, 11444 * mib, 384},
+		{"the same", 10742 * mib, 10742 * mib, 384},
+		{"the engine can't say", 0, 10742 * mib, 384},
+		{"one byte rounds up", 10742*mib + 1, 10742 * mib, 385},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := FitMargin(tt.engineFree, tt.available); got != tt.want {
+				t.Fatalf("FitMargin(%d, %d) = %d, want %d", tt.engineFree, tt.available, got, tt.want)
 			}
 		})
 	}

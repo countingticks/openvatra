@@ -149,6 +149,8 @@ type Checker struct {
 
 	mu   sync.Mutex // held while measuring, so parallel requests share one run
 	slow *slowPart
+	// What builds other than the report's list, by path; nil devices when the listing failed.
+	otherBuilds map[string][]GPU
 	// The live reading: the memory in use and core's own part of it, by adapter; nil when a read failed.
 	usedNow, ownNow map[uint64]uint64
 	usedAt          time.Time
@@ -173,6 +175,58 @@ func NewChecker(serverPath func() string, chatPIDs func() []int, log *slog.Logge
 func (c *Checker) Get() Report {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.report(c.current())
+}
+
+// EngineFree is the free memory the llama-server at path reports for the report's GPU; 0 when it can't say. Builds
+// report different numbers, none of which sees other programs, and a build's number is the same whatever is loaded
+// (decision 73), so a path other than the report's is listed once per core run, a failure included.
+func (c *Checker) EngineFree(path string) uint64 {
+	if path == "" {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	slow := c.current()
+	gpu := c.report(slow).GPU
+	if gpu == nil {
+		return 0
+	}
+	devices := slow.devices
+	if path != slow.path {
+		devices = c.devicesOf(path)
+	}
+	for _, d := range devices {
+		if d.Name == gpu.Name {
+			return d.FreeBytes
+		}
+	}
+	return 0
+}
+
+// devicesOf is what the build at path lists, asked once. Runs with c.mu held.
+func (c *Checker) devicesOf(path string) []GPU {
+	devices, known := c.otherBuilds[path]
+	if known {
+		return devices
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	defer cancel()
+	out, err := c.listDevices(ctx, path)
+	if err != nil {
+		c.log.Warn("hardware check: listing a build's devices failed", "path", path, "err", err)
+	} else {
+		devices = ParseDevices(out)
+	}
+	if c.otherBuilds == nil {
+		c.otherBuilds = map[string][]GPU{}
+	}
+	c.otherBuilds[path] = devices
+	return devices
+}
+
+// current is the slow part, with the live reading brought up to date. Runs with c.mu held.
+func (c *Checker) current() *slowPart {
 	path := c.serverPath()
 	slow := c.slow
 	if slow == nil || slow.path != path {
@@ -181,7 +235,7 @@ func (c *Checker) Get() Report {
 	if !c.haveUsed || c.now().Sub(c.usedAt) >= usedMaxAge {
 		c.readUsed()
 	}
-	return c.report(slow)
+	return slow
 }
 
 // Refresh measures again, e.g. after the engine changed. It lists the devices again (starting llama-server) only
