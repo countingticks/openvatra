@@ -257,6 +257,10 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	}
 	stats := statsOf(usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
 	stats.SearchTokens, stats.Looped = plan.Parts.Search, looped
+	// Running into the context (no MaxOut) is not the chat's own limit, so it stays unmarked.
+	if res.Stop == provider.StopLength && plan.Request.MaxOut > 0 {
+		stats.Truncated, cutShort = true, true
+	}
 	if _, err := e.appendCompleted(w.ctx, st, withSearch(parts), cutShort, stats); err != nil {
 		return st, stepOutcome{end: true, err: w.ctxErr(err)}
 	}
@@ -331,7 +335,15 @@ func applyOptions(req *provider.Request, o event.ChatOptions, t provider.Thinkin
 	if !req.NoThinking {
 		req.Effort = t.EffortFor(o.Effort)
 	}
-	req.Sampling = presetSampling(o.Preset)
+	req.Sampling, req.MaxOut = presetSampling(o.Preset), 0
+	if o.Preset == "custom" && o.Sampling != nil {
+		s := o.Sampling
+		req.Sampling = provider.Sampling{Temperature: s.Temperature, TopP: s.TopP, MinP: s.MinP,
+			RepeatPenalty: s.RepeatPenalty, TopK: s.TopK, Seed: s.Seed}
+		if s.MaxTokens != nil {
+			req.MaxOut = *s.MaxTokens
+		}
+	}
 }
 
 // decideTitle sets st.WantTitle once, when the worker starts: a run titles its chat when its profile asks for

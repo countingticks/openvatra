@@ -479,9 +479,21 @@
             "enum": [
               "default",
               "precise",
-              "creative"
+              "creative",
+              "custom"
             ],
             "type": "string"
+          },
+          "sampling": {
+            "description": "used while preset is custom; an absent field is the model's own",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatSampling"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "search": {
             "description": "search the web before each answer",
@@ -531,6 +543,55 @@
           "v",
           "data"
         ],
+        "type": "object"
+      },
+      "ChatSampling": {
+        "properties": {
+          "maxTokens": {
+            "description": "the longest answer in tokens, thinking included",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minP": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "repeatPenalty": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "seed": {
+            "description": "absent = a new one for each answer",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "topK": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "topP": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ChatTitled": {
@@ -1556,9 +1617,21 @@
             "enum": [
               "default",
               "precise",
-              "creative"
+              "creative",
+              "custom"
             ],
             "type": "string"
+          },
+          "sampling": {
+            "description": "used while preset is custom; an absent field is the model's own",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatSampling"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "search": {
             "description": "search the web before each answer",
@@ -1959,6 +2032,10 @@
           },
           "tokensPerSecond": {
             "type": "number"
+          },
+          "truncated": {
+            "description": "the answer reached the longest length the chat allows, thinking included",
+            "type": "boolean"
           }
         },
         "required": [

@@ -101,7 +101,7 @@ func (e *Engine) appendSendLocked(ctx context.Context, s Spec) (Ref, error) {
 			return Ref{}, err
 		}
 		head = []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
-		if s.Options != nil && *s.Options != event.DefaultChatOptions() {
+		if s.Options != nil && !s.Options.Equal(event.DefaultChatOptions()) {
 			head = append(head, *s.Options)
 		}
 	} else {

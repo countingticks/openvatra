@@ -129,6 +129,18 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	if req.Sampling.TopP != nil {
 		body["top_p"] = *req.Sampling.TopP
 	}
+	if req.Sampling.MinP != nil {
+		body["min_p"] = *req.Sampling.MinP
+	}
+	if req.Sampling.RepeatPenalty != nil {
+		body["repeat_penalty"] = *req.Sampling.RepeatPenalty
+	}
+	if req.Sampling.TopK != nil {
+		body["top_k"] = *req.Sampling.TopK
+	}
+	if req.Sampling.Seed != nil {
+		body["seed"] = *req.Sampling.Seed
+	}
 	if req.Sampling.DRY {
 		// llama.cpp's suggested DRY values; the window covers a long repeated block, its default of 64 tokens does not.
 		body["dry_multiplier"], body["dry_base"], body["dry_allowed_length"] = 0.8, 1.75, 2

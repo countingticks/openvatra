@@ -849,19 +849,66 @@ func TestUpdateWithBadOptionsAppendsNothing(t *testing.T) {
 	before := f.logLen()
 
 	good := event.DefaultChatOptions()
-	for name, mutate := range map[string]func(*event.ChatOptions){
-		"instructions too long": func(o *event.ChatOptions) { o.Instructions = strings.Repeat("x", 4001) },
-		"effort extreme":        func(o *event.ChatOptions) { o.Effort = "extreme" },
-		"preset wild":           func(o *event.ChatOptions) { o.Preset = "wild" },
+	for name, tc := range map[string]struct {
+		mutate func(*event.ChatOptions)
+		want   string
+	}{
+		"instructions too long": {func(o *event.ChatOptions) { o.Instructions = strings.Repeat("x", 4001) },
+			"options: instructions must be at most 4,000 characters"},
+		"effort extreme": {func(o *event.ChatOptions) { o.Effort = "extreme" }, "options: effort must be low, medium, high, xhigh or max"},
+		"preset wild":    {func(o *event.ChatOptions) { o.Preset = "wild" }, "options: preset must be default, precise, creative or custom"},
 	} {
 		o := good
-		mutate(&o)
-		if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o}); !errors.Is(err, ErrBadOptions) {
-			t.Errorf("%s: Update = %v, want ErrBadOptions", name, err)
+		tc.mutate(&o)
+		if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o}); !errors.Is(err, ErrBadOptions) || err.Error() != tc.want {
+			t.Errorf("%s: Update = %v, want %q", name, err, tc.want)
 		}
+	}
+	ranges := []struct {
+		field        string
+		set          func(*event.ChatSampling, float64)
+		lo, hi       float64
+		below, above float64
+		msg          string
+	}{
+		{"temperature", func(s *event.ChatSampling, v float64) { s.Temperature = &v }, 0, 2, -0.1, 2.1, "temperature must be between 0 and 2"},
+		{"topP", func(s *event.ChatSampling, v float64) { s.TopP = &v }, 0, 1, -0.1, 1.1, "topP must be between 0 and 1"},
+		{"minP", func(s *event.ChatSampling, v float64) { s.MinP = &v }, 0, 1, -0.1, 1.1, "minP must be between 0 and 1"},
+		{"topK", func(s *event.ChatSampling, v float64) { k := int(v); s.TopK = &k }, 0, 200, -1, 201, "topK must be between 0 and 200"},
+		{"repeatPenalty", func(s *event.ChatSampling, v float64) { s.RepeatPenalty = &v }, 1, 2, 0.9, 2.1, "repeatPenalty must be between 1 and 2"},
+		{"maxTokens", func(s *event.ChatSampling, v float64) { k := int(v); s.MaxTokens = &k }, 16, 32768, 15, 32769, "maxTokens must be between 16 and 32768"},
+		{"seed", func(s *event.ChatSampling, v float64) { k := int64(v); s.Seed = &k }, 0, 4294967295, -1, 4294967296, "seed must be between 0 and 4294967295"},
+	}
+	for _, tc := range ranges {
+		for _, v := range []float64{tc.below, tc.above} {
+			o := good
+			o.Preset, o.Sampling = "custom", &event.ChatSampling{}
+			tc.set(o.Sampling, v)
+			_, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o})
+			if !errors.Is(err, ErrBadOptions) || err.Error() != "options: "+tc.msg {
+				t.Errorf("%s %v: Update = %v, want %q", tc.field, v, err, "options: "+tc.msg)
+			}
+		}
+	}
+	o := good
+	o.Preset, o.Sampling = "custom", &event.ChatSampling{Temperature: ptr(3.0), TopP: ptr(2.0)}
+	if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o}); err == nil || err.Error() != "options: temperature must be between 0 and 2" {
+		t.Errorf("two fields out of range: %v, want the first", err)
 	}
 	if got := f.logLen(); got != before {
 		t.Errorf("log grew from %d to %d", before, got)
+	}
+
+	// The ends of each range are accepted (and do append, so this comes last).
+	for _, tc := range ranges {
+		for _, v := range []float64{tc.lo, tc.hi} {
+			o := good
+			o.Preset, o.Sampling = "custom", &event.ChatSampling{}
+			tc.set(o.Sampling, v)
+			if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o}); err != nil {
+				t.Errorf("%s %v: Update = %v, want it accepted", tc.field, v, err)
+			}
+		}
 	}
 }
 
@@ -1493,6 +1540,7 @@ func TestSettingsValidateRefusesLongInstructionsAndBadLastOptions(t *testing.T) 
 	for name, s := range map[string]Settings{
 		"instructions": {Instructions: strings.Repeat("é", 4001)},
 		"preset":       {LastOptions: &LastOptions{Effort: "low", Preset: "wild"}},
+		"sampling":     {LastOptions: &LastOptions{Effort: "low", Preset: "custom", Sampling: &event.ChatSampling{TopP: ptr(1.5)}}},
 	} {
 		if s.Validate() == nil {
 			t.Errorf("%s: Validate = nil, want an error", name)
@@ -1686,5 +1734,75 @@ func TestFileSize(t *testing.T) {
 		if got := fileSize(tt.n); got != tt.want {
 			t.Errorf("fileSize(%d) = %q, want %q", tt.n, got, tt.want)
 		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestUpdateStoresACustomSamplingAndRemembersIt(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	ref := f.send(SendInput{RequestID: "r1", Model: "m1", Text: "hello"})
+	f.waitFor("run.finished", "run:"+ref.RunID)
+
+	custom := func() event.ChatOptions {
+		return event.ChatOptions{Thinking: true, Effort: "medium", Preset: "custom",
+			Sampling: &event.ChatSampling{Temperature: ptr(0.4), Seed: ptr(int64(7))}}
+	}
+	o := custom()
+	chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !chat.Options.Equal(custom()) {
+		t.Fatalf("options = %+v, sampling %+v", chat.Options, chat.Options.Sampling)
+	}
+	last := config.Get[Settings](f.cfg, ID).LastOptions
+	if last == nil || last.Preset != "custom" || !last.Sampling.Equal(custom().Sampling) {
+		t.Fatalf("lastOptions = %+v", last)
+	}
+
+	// The same options again, as new pointers, write nothing.
+	logLen := f.logLen()
+	entry, err := f.cfg.Section(ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o = custom()
+	if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.logLen(); got != logLen {
+		t.Errorf("log grew from %d to %d", logLen, got)
+	}
+	if again, _ := f.cfg.Section(ID); again.Rev != entry.Rev {
+		t.Errorf("config rev went from %d to %d", entry.Rev, again.Rev)
+	}
+
+	// A new chat without options starts with it.
+	second := f.send(SendInput{RequestID: "r2", Model: "m1", Text: "new"})
+	if got := f.chatOptions(second.ChatID); got.Preset != "custom" || !got.Sampling.Equal(custom().Sampling) {
+		t.Errorf("new chat options = %+v, sampling %+v", got, got.Sampling)
+	}
+
+	// Another preset keeps the values for the way back to custom.
+	o = custom()
+	o.Preset = "precise"
+	chat, _, err = f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Options.Preset != "precise" || !chat.Options.Sampling.Equal(custom().Sampling) {
+		t.Errorf("options = %+v, sampling %+v", chat.Options, chat.Options.Sampling)
+	}
+
+	// An empty sampling is stored as none.
+	o = custom()
+	o.Sampling = &event.ChatSampling{}
+	chat, _, err = f.svc.Update(bg, ref.ChatID, ChatChange{Options: &o})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Options.Sampling != nil {
+		t.Errorf("sampling = %+v, want nil", chat.Options.Sampling)
 	}
 }

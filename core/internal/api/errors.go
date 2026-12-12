@@ -92,7 +92,7 @@ var errorTable = []mapped{
 	{run.ErrBadFocus, http.StatusBadRequest, "bad_request", "focus: at most 1,000 characters"},
 	{run.ErrNoVision, http.StatusConflict, "model_no_vision", "This model can't see images."},
 	{chats.ErrBadOptions, http.StatusBadRequest, "bad_request",
-		"options: effort low, medium, high, xhigh or max; preset default, precise or creative; instructions at most 4,000 characters"},
+		""},
 	{chats.ErrBadBranch, http.StatusBadRequest, "bad_request", "seq must be a finished answer of this chat"},
 	{chats.ErrNoChatModel, http.StatusConflict, "no_chat_model", "no chat model is installed"},
 	{store.ErrReadOnly, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},

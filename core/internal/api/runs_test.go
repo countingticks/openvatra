@@ -978,6 +978,29 @@ func TestChatOptionsOverPatchAndStart(t *testing.T) {
 		`{"options":{"thinking":true,"effort":"low","preset":"default","instructions":"`+strings.Repeat("x", 4001)+`"}}`),
 		400, "bad_request")
 
+	custom := `{"thinking":true,"effort":"low","preset":"custom","instructions":"","sampling":{"temperature":0.4,"topK":0,"seed":7}}`
+	rec = f.call(http.MethodPatch, "/api/chats/"+ref.ChatID, `{"options":`+custom+`}`)
+	wantSampling := func(where string, c *event.ChatOptions) {
+		t.Helper()
+		if c == nil || c.Preset != "custom" || c.Sampling == nil || c.Sampling.Temperature == nil || *c.Sampling.Temperature != 0.4 ||
+			c.Sampling.TopK == nil || *c.Sampling.TopK != 0 || c.Sampling.Seed == nil || *c.Sampling.Seed != 7 || c.Sampling.TopP != nil {
+			t.Errorf("%s options = %+v", where, c)
+		}
+	}
+	var customBody ChatBody
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &customBody) != nil {
+		t.Fatalf("PATCH custom = %d %s", rec.Code, rec.Body)
+	}
+	wantSampling("PATCH", customBody.Chat.Options)
+	f.get("/api/chats/"+ref.ChatID, &customBody)
+	wantSampling("GET", customBody.Chat.Options)
+	rec = f.call(http.MethodPatch, "/api/chats/"+ref.ChatID,
+		`{"options":{"thinking":true,"effort":"low","preset":"custom","instructions":"","sampling":{"topK":500}}}`)
+	wantErrorCode(t, rec, 400, "bad_request")
+	if !strings.Contains(rec.Body.String(), "options: topK must be between 0 and 200") {
+		t.Errorf("body = %s", rec.Body)
+	}
+
 	second := f.start(`{"requestId":"r2","text":"new","options":` + opts + `}`)
 	f.waitFor("run.finished", second.RunID)
 	f.get("/api/chats/"+second.ChatID, &body)

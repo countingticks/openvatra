@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,10 +36,11 @@ type Settings struct {
 
 // LastOptions is the part of a chat's options a new chat starts from; instructions stay with their chat.
 type LastOptions struct {
-	Thinking bool   `json:"thinking"`
-	Effort   string `json:"effort" enum:"low,medium,high,xhigh,max"`
-	Preset   string `json:"preset" enum:"default,precise,creative"`
-	Search   bool   `json:"search,omitempty" doc:"search the web before each answer"`
+	Thinking bool                `json:"thinking"`
+	Effort   string              `json:"effort" enum:"low,medium,high,xhigh,max"`
+	Preset   string              `json:"preset" enum:"default,precise,creative,custom"`
+	Search   bool                `json:"search,omitempty" doc:"search the web before each answer"`
+	Sampling *event.ChatSampling `json:"sampling,omitempty" doc:"used while preset is custom; an absent field is the model's own"`
 }
 
 func (s Settings) Validate() error {
@@ -47,23 +50,78 @@ func (s Settings) Validate() error {
 	if utf8.RuneCountInString(s.Instructions) > maxInstructionRunes {
 		return errors.New("instructions must be at most 4,000 characters")
 	}
-	if l := s.LastOptions; l != nil && !validEffortPreset(l.Effort, l.Preset) {
-		return errors.New("lastOptions: effort must be low, medium, high, xhigh or max; preset default, precise or creative")
+	if l := s.LastOptions; l != nil {
+		if msg := effortPresetProblem(l.Effort, l.Preset); msg != "" {
+			return errors.New("lastOptions: " + msg)
+		}
+		if _, err := checkSampling(l.Sampling); err != nil {
+			return errors.New("lastOptions: " + err.Error())
+		}
 	}
 	return nil
 }
 
-func validEffortPreset(effort, preset string) bool {
-	return slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort) &&
-		slices.Contains([]string{"default", "precise", "creative"}, preset)
+// effortPresetProblem is the sentence for an unknown effort or preset, or "".
+func effortPresetProblem(effort, preset string) string {
+	if !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort) {
+		return "effort must be low, medium, high, xhigh or max"
+	}
+	if !slices.Contains([]string{"default", "precise", "creative", "custom"}, preset) {
+		return "preset must be default, precise, creative or custom"
+	}
+	return ""
 }
 
-// checkOptions is o with its instructions trimmed, or ErrBadOptions.
+// checkSampling is s as it is stored (nil when no field is set), or the sentence for the first field out of range.
+func checkSampling(s *event.ChatSampling) (*event.ChatSampling, error) {
+	if s == nil || *s == (event.ChatSampling{}) {
+		return nil, nil
+	}
+	in := func(name string, v *float64, lo, hi float64) error {
+		if v != nil && (*v < lo || *v > hi || math.IsNaN(*v)) {
+			return fmt.Errorf("%s must be between %v and %v", name, lo, hi)
+		}
+		return nil
+	}
+	inInt := func(name string, v *int, lo, hi int) error {
+		if v != nil && (*v < lo || *v > hi) {
+			return fmt.Errorf("%s must be between %v and %v", name, lo, hi)
+		}
+		return nil
+	}
+	for _, err := range []error{
+		in("temperature", s.Temperature, 0, 2),
+		in("topP", s.TopP, 0, 1),
+		in("minP", s.MinP, 0, 1),
+		inInt("topK", s.TopK, 0, 200),
+		in("repeatPenalty", s.RepeatPenalty, 1, 2),
+		inInt("maxTokens", s.MaxTokens, 16, 32768),
+	} {
+		if err != nil {
+			return nil, err
+		}
+	}
+	if s.Seed != nil && (*s.Seed < 0 || *s.Seed > math.MaxUint32) {
+		return nil, fmt.Errorf("seed must be between 0 and %d", uint32(math.MaxUint32))
+	}
+	c := *s
+	return &c, nil
+}
+
+// checkOptions is o with its instructions trimmed and its sampling checked, or an error wrapping ErrBadOptions.
 func checkOptions(o event.ChatOptions) (event.ChatOptions, error) {
 	o.Instructions = strings.TrimSpace(o.Instructions)
-	if !validEffortPreset(o.Effort, o.Preset) || utf8.RuneCountInString(o.Instructions) > maxInstructionRunes {
-		return event.ChatOptions{}, ErrBadOptions
+	if msg := effortPresetProblem(o.Effort, o.Preset); msg != "" {
+		return event.ChatOptions{}, fmt.Errorf("%w: %s", ErrBadOptions, msg)
 	}
+	if utf8.RuneCountInString(o.Instructions) > maxInstructionRunes {
+		return event.ChatOptions{}, fmt.Errorf("%w: instructions must be at most 4,000 characters", ErrBadOptions)
+	}
+	sampling, err := checkSampling(o.Sampling)
+	if err != nil {
+		return event.ChatOptions{}, fmt.Errorf("%w: %s", ErrBadOptions, err)
+	}
+	o.Sampling = sampling
 	return o, nil
 }
 
@@ -72,8 +130,9 @@ func DefaultSettings() Settings { return Settings{} }
 
 var ErrNoChatModel = errors.New("no chat model is installed")
 
-// ErrBadOptions is chat options with an unknown effort or preset, or instructions that are too long.
-var ErrBadOptions = errors.New("bad chat options")
+// ErrBadOptions is chat options with an unknown effort or preset, a sampling out of range, or instructions that are
+// too long; the error's text names the field.
+var ErrBadOptions = errors.New("options")
 
 // Config is what a Service needs.
 type Config struct {
@@ -158,7 +217,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		}
 		options = &o
 	} else if l := config.Get[Settings](s.c.Config, ID).LastOptions; l != nil {
-		options = &event.ChatOptions{Thinking: l.Thinking, Effort: l.Effort, Preset: l.Preset, Search: l.Search}
+		options = &event.ChatOptions{Thinking: l.Thinking, Effort: l.Effort, Preset: l.Preset, Search: l.Search, Sampling: l.Sampling}
 	} else {
 		// A first chat searches the web; chats made before search existed keep the defaults (search off).
 		o := event.DefaultChatOptions()
@@ -261,9 +320,9 @@ func (s *Service) rememberModel(model string) {
 
 // rememberOptions stores o, without its instructions, as lastOptions.
 func (s *Service) rememberOptions(o event.ChatOptions) {
-	last := LastOptions{Thinking: o.Thinking, Effort: o.Effort, Preset: o.Preset, Search: o.Search}
+	last := LastOptions{Thinking: o.Thinking, Effort: o.Effort, Preset: o.Preset, Search: o.Search, Sampling: o.Sampling}
 	s.updateSettings("the chat options", func(v *Settings) bool {
-		if v.LastOptions != nil && *v.LastOptions == last {
+		if v.LastOptions != nil && reflect.DeepEqual(*v.LastOptions, last) {
 			return false
 		}
 		v.LastOptions = &last
@@ -441,7 +500,7 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 		if err != nil {
 			return store.ChatRow{}, 0, err
 		}
-		if o != chat.Options {
+		if !o.Equal(chat.Options) {
 			options = &o
 			payloads = append(payloads, o)
 		}
