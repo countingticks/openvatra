@@ -19,8 +19,9 @@ import (
 // EngineID is the engine's id in the queue and in /api/downloads/{id}.
 const EngineID = "engine-cuda"
 
-// Engine is the CUDA build of llama.cpp that the driver supports: two zips from the same release as the bundled build, unpacked together into
-// <Dir>\<tag>-cuda. Main resolves "does that folder exist for the current tag" itself; core only puts it there.
+// Engine is the CUDA build of llama.cpp picked for the driver: two zips from the same release as the bundled build,
+// unpacked together into <Dir>\<tag>-cuda. Main resolves "does that folder exist for the current tag" itself; core
+// only puts it there.
 type Engine struct {
 	Tag   string
 	CUDA  string         // the CUDA version of the picked variant, "13.5"
