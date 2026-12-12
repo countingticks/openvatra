@@ -843,6 +843,32 @@ func TestModelKeyFuncIncludesTheEnginePath(t *testing.T) {
 	}
 }
 
+func TestFallbackReason(t *testing.T) {
+	pinned := llamaserver.Build{Path: "pinned.exe", Kind: "cuda", Tag: "b2"}
+	older := llamaserver.Build{Path: "older.exe", Kind: "cuda", Tag: "b1", Older: true}
+	bundled := llamaserver.Build{Path: "bundled.exe", Kind: "bundled"}
+	custom := llamaserver.Build{Path: "own.exe", Kind: "custom"}
+	for _, tc := range []struct {
+		name          string
+		wanted, inUse llamaserver.Build
+		want          string
+	}{
+		{"pinned CUDA wanted, bundled in use", pinned, bundled,
+			"The fast engine didn't start, so the compatible one is used until you quit and reopen OpenVatra."},
+		{"older CUDA wanted, bundled in use", older, bundled,
+			"The previous fast engine didn't start, so the compatible one is used until the update finishes."},
+		{"CUDA in use", pinned, pinned, ""},
+		{"bundled wanted", bundled, bundled, ""},
+		{"custom", custom, custom, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fallbackReason(tc.wanted, tc.inUse); got != tc.want {
+				t.Fatalf("fallbackReason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNotifyOnModelSections(t *testing.T) {
 	st, err := store.Open(t.TempDir(), event.NewBus(16))
 	if err != nil {

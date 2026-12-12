@@ -315,23 +315,14 @@ func TestStartLogsWithModelPrefix(t *testing.T) {
 	}
 }
 
-// olderThenBundled is a build func that offers a missing older CUDA build until the engine records a fallback, then
-// the fake server as the bundled build, the way main's resolver does. reads counts the calls.
-func olderThenBundled(t *testing.T, e **Engine, reads *int) func() Build {
-	missing := filepath.Join(t.TempDir(), "missing.exe")
-	return func() Build {
-		*reads++
-		if *e != nil && (*e).Fallback() != nil {
-			return fakeBuild()
-		}
-		return Build{Path: missing, Kind: "cuda", Older: true}
-	}
-}
+// missingExe is the path of a llama-server that can't start.
+func missingExe(t *testing.T) string { return filepath.Join(t.TempDir(), "missing.exe") }
 
-func TestStartFallsBackWhenAnOlderBuildFails(t *testing.T) {
-	var e *Engine
+// checkFallsBack starts b, a missing CUDA build, and wants the fake server running and b recorded as failed.
+func checkFallsBack(t *testing.T, b Build) {
+	t.Helper()
 	reads := 0
-	e = New(olderThenBundled(t, &e, &reads), nil)
+	e := New(func() Build { reads++; return b }, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"})
@@ -339,31 +330,94 @@ func TestStartFallsBackWhenAnOlderBuildFails(t *testing.T) {
 		t.Fatalf("start after the fallback: %v", err)
 	}
 	inst.Stop(5 * time.Second)
-	if reads != 2 {
-		t.Fatalf("build read %d times, want 2", reads)
+	if reads != 1 {
+		t.Fatalf("build read %d times, want 1", reads)
+	}
+	if got := e.Failed(); got != b.Path {
+		t.Fatalf("Failed = %q, want %q", got, b.Path)
 	}
 	if fb := e.Fallback(); fb == nil || !strings.Contains(fb.Error(), "missing.exe") {
-		t.Fatalf("Fallback = %v, want the older build's start error", fb)
+		t.Fatalf("Fallback = %v, want the CUDA build's start error", fb)
 	}
 }
 
-func TestStartDoesNotFallBackForThePinnedBuild(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing.exe")
-	reads := 0
-	e := New(func() Build { reads++; return Build{Path: missing, Kind: "cuda", Tag: "b1"} }, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"}); err == nil {
-		t.Fatal("start of a missing pinned build succeeded")
+func TestStartFallsBackWhenAnOlderBuildFails(t *testing.T) {
+	checkFallsBack(t, Build{Path: missingExe(t), Kind: "cuda", Tag: "b1", Older: true, Retry: fakeServer})
+}
+
+func TestStartFallsBackWhenThePinnedBuildFails(t *testing.T) {
+	checkFallsBack(t, Build{Path: missingExe(t), Kind: "cuda", Tag: "b1", Retry: fakeServer})
+}
+
+func TestStartKeepsTheEngineWhenBothBuildsFail(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		older        bool
+		namesMissing bool
+	}{
+		{"pinned gives its own error", false, true},
+		{"older gives the bundled build's error", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := Build{Path: missingExe(t), Kind: "cuda", Tag: "b1", Older: tc.older, Retry: fakeServer}
+			e := New(func() Build { return b }, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Args: []string{"--exit", "3"}})
+			if err == nil {
+				t.Fatal("start succeeded although both builds fail")
+			}
+			if got := strings.Contains(err.Error(), "missing.exe"); got != tc.namesMissing {
+				t.Fatalf("err = %v; names missing.exe = %v, want %v", err, got, tc.namesMissing)
+			}
+			if e.Failed() != "" || e.Fallback() != nil {
+				t.Fatalf("Failed = %q, Fallback = %v; want neither", e.Failed(), e.Fallback())
+			}
+		})
 	}
-	if reads != 1 || e.Fallback() != nil {
-		t.Fatalf("build read %d times, Fallback = %v; want 1 read and no fallback", reads, e.Fallback())
+}
+
+func TestStartDoesNotRecordARetryThatRanOutOfTime(t *testing.T) {
+	b := Build{Path: missingExe(t), Kind: "cuda", Tag: "b1", Retry: fakeServer}
+	e := New(func() Build { return b }, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Args: []string{"--load-time", "10s"}})
+	if err == nil {
+		t.Fatal("start that outlives its timeout succeeded")
+	}
+	if strings.Contains(err.Error(), "missing.exe") {
+		t.Fatalf("err = %v, want the retry's timeout", err)
+	}
+	if e.Failed() != "" {
+		t.Fatalf("Failed = %q, want none", e.Failed())
+	}
+}
+
+func TestStartDoesNotRetryOtherBuilds(t *testing.T) {
+	for _, kind := range []string{"bundled", "custom"} {
+		t.Run(kind, func(t *testing.T) {
+			// Retry is set, which the resolver never does for these kinds, so the kind alone decides.
+			b := Build{Path: missingExe(t), Kind: kind, Retry: fakeServer}
+			e := New(func() Build { return b }, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"}); err == nil {
+				t.Fatal("start of a missing build succeeded")
+			}
+			if e.Failed() != "" || e.Fallback() != nil {
+				t.Fatalf("Failed = %q, Fallback = %v; want neither", e.Failed(), e.Fallback())
+			}
+		})
 	}
 }
 
 func TestStartDoesNotFallBackOnTimeout(t *testing.T) {
 	reads := 0
-	e := New(func() Build { reads++; return Build{Path: fakeServer, Kind: "cuda", Tag: "b1", Older: true} }, nil)
+	e := New(func() Build {
+		reads++
+		return Build{Path: fakeServer, Kind: "cuda", Tag: "b1", Older: true, Retry: fakeServer}
+	}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Args: []string{"--load-time", "10s"}}); err == nil {
@@ -375,16 +429,20 @@ func TestStartDoesNotFallBackOnTimeout(t *testing.T) {
 }
 
 func TestStartRetriesOnlyOnce(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing.exe")
-	reads := 0
-	e := New(func() Build { reads++; return Build{Path: missing, Kind: "cuda", Tag: "b1", Older: true} }, nil)
+	second := filepath.Join(t.TempDir(), "second.exe")
+	b := Build{Path: missingExe(t), Kind: "cuda", Tag: "b1", Older: true, Retry: second}
+	e := New(func() Build { return b }, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"}); err == nil {
-		t.Fatal("start of a missing older build succeeded")
+	_, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"})
+	if err == nil {
+		t.Fatal("start of two missing builds succeeded")
 	}
-	if reads != 2 {
-		t.Fatalf("build read %d times, want 2", reads)
+	if !strings.Contains(err.Error(), "second.exe") {
+		t.Fatalf("err = %v, want the retry's, naming second.exe", err)
+	}
+	if e.Failed() != "" {
+		t.Fatalf("Failed = %q, want none", e.Failed())
 	}
 }
 

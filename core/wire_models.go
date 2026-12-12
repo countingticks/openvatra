@@ -375,10 +375,11 @@ func removeOlderEngines(enginesDir, tag string, logger *slog.Logger) {
 func startFunc(llama *llamaserver.Engine, logger *slog.Logger) func(context.Context, engine.Spec) (engine.Instance, error) {
 	return func(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
 		logger.Info("starting llama-server", "model", spec.Model, "embedding", spec.Embedding)
-		before := llama.Fallback()
+		before := llama.Failed()
 		inst, err := llama.Start(ctx, spec)
-		if fb := llama.Fallback(); before == nil && fb != nil {
-			logger.Warn("older CUDA build failed to start; using the bundled build", "model", spec.Model, "err", fb)
+		if failed := llama.Failed(); failed != before {
+			logger.Warn("CUDA build failed to start; using the bundled build", "model", spec.Model, "path", failed,
+				"err", llama.Fallback())
 		}
 		if err != nil {
 			return nil, err
@@ -388,8 +389,19 @@ func startFunc(llama *llamaserver.Engine, logger *slog.Logger) func(context.Cont
 	}
 }
 
-// modelKeyFunc is the provider's settings key: the model's own settings plus the engine build it would start on, so
-// a build switch, a custom path or the pinned CUDA build arriving reloads a loaded model on its next request.
+// fallbackReason is the sentence GET /api/engines shows when the settings ask for a CUDA build (wanted) and loads use
+// the bundled one because it didn't start; "" otherwise.
+func fallbackReason(wanted, inUse llamaserver.Build) string {
+	if wanted.Kind == "cuda" && inUse.Kind == "bundled" {
+		return llamaserver.FallbackReason(wanted.Older)
+	}
+	return ""
+}
+
+// modelKeyFunc is the provider's settings key: the model's own settings plus the engine build the settings ask for, so
+// a build switch, a custom path or the pinned CUDA build arriving reloads a loaded model on its next request. build
+// ignores a CUDA build's failed start (decision 59): falling back must not reload the model that just loaded on the
+// bundled build.
 func modelKeyFunc(resolve func() llamacpp.Resolved, build func() llamaserver.Build) func(id string, embedding bool) string {
 	return func(id string, embedding bool) string {
 		return resolve().Key(id, embedding) + "\x00" + build().Path

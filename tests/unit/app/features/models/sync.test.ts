@@ -72,6 +72,45 @@ describe('registerModels', () => {
     )
   })
 
+  it('refetches getEngines when a model turns ready, not while it stays ready', async () => {
+    const { store, engineFetches } = await storeWithEngines()
+    const modelState = async (state: Model['state'], busy = false): Promise<void> => {
+      const data = { models: [{ ...model, state, busy }] }
+      store.dispatch(coreEvent({ time: 1, stream: 'system', type: 'model.state', v: 1, data }))
+      await vi.waitFor(() =>
+        expect(coreApi.endpoints.listModels.select()(store.getState()).data).toEqual(data)
+      )
+    }
+    await modelState('loading')
+    expect(fetchingEngines(store)).toBe(false)
+
+    await modelState('ready')
+    await vi.waitFor(() => expect(engineFetches()).toBe(2))
+    await vi.waitFor(() => expect(fetchingEngines(store)).toBe(false))
+
+    await modelState('ready', true)
+    await modelState('stopped')
+    expect(fetchingEngines(store)).toBe(false)
+    expect(engineFetches()).toBe(2)
+  })
+
+  it('refetches getEngines when the engine settings change, not for another section', async () => {
+    const { store, engineFetches } = await storeWithEngines()
+    const changed = (section: string): Event => ({
+      time: 1,
+      stream: 'system',
+      type: 'config.changed',
+      v: 1,
+      data: { section, rev: 2 }
+    })
+
+    store.dispatch(coreEvent(changed('chat')))
+    expect(fetchingEngines(store)).toBe(false)
+
+    store.dispatch(coreEvent(changed('engine.llamaserver')))
+    await vi.waitFor(() => expect(engineFetches()).toBe(2))
+  })
+
   it('download.progress fills listDownloads', async () => {
     const { store } = await storeWithEngines()
 

@@ -49,6 +49,8 @@ type Env struct {
 	// Older is the folder of the CUDA build to use while the pinned one is missing, "" = none; nil = none. Called
 	// only when the pinned build is missing.
 	Older func() string
+	// Failed is the path of the CUDA build that didn't start in this core run, "" = none; nil = none.
+	Failed func() string
 }
 
 // Build is the llama-server a load starts.
@@ -57,33 +59,48 @@ type Build struct {
 	Kind  string // "bundled" | "cuda" | "custom" | "" (none known)
 	Tag   string // llama.cpp tag of a CUDA build ("b12994"); "" for bundled, custom and none
 	Older bool   // a CUDA build other than the pinned one
+	Retry string // the bundled llama-server to try when this CUDA build doesn't start; "" for other kinds or none known
 }
 
 // ResolveBuild is Resolve with what kind of build it picked. The rule: the chosen path, else the CUDA build when
 // it was chosen (or auto on an NVIDIA GPU) and is on disk for the pinned tag, else the newest older CUDA build
-// while the pinned one is missing (a pin bump must not drop the user to the slow build), else the bundled one.
+// while the pinned one is missing (a pin bump must not drop the user to the slow build), else the bundled one. A CUDA
+// build that is env.Failed gives the bundled one: a failed pinned build never leads to an older one, and a failed older
+// one doesn't stop the pinned one, whose path differs.
 func (s LlamaServerSettings) ResolveBuild(env Env) Build {
 	if s.Path != nil {
 		return Build{Path: *s.Path, Kind: "custom"}
 	}
-	if s.wantsCUDA(env) {
-		pinned := pinnedExe(env)
-		if isFile(pinned) {
-			return Build{Path: pinned, Kind: "cuda", Tag: env.Tag}
-		}
-		if env.Older != nil {
-			if dir := env.Older(); dir != "" {
-				return Build{
-					Path:  filepath.Join(dir, "llama-server.exe"),
-					Kind:  "cuda",
-					Tag:   strings.TrimSuffix(filepath.Base(dir), "-cuda"),
-					Older: true,
-				}
+	var bundled Build
+	if env.LlamaDir != "" {
+		bundled = Build{Path: filepath.Join(env.LlamaDir, "llama-server.exe"), Kind: "bundled"}
+	}
+	if !s.wantsCUDA(env) {
+		return bundled
+	}
+	cuda := cudaBuild(env)
+	if cuda.Path == "" || (env.Failed != nil && env.Failed() == cuda.Path) {
+		return bundled
+	}
+	cuda.Retry = bundled.Path
+	return cuda
+}
+
+// cudaBuild is the CUDA build on disk: the pinned one, else the one Older offers, else the zero Build.
+func cudaBuild(env Env) Build {
+	pinned := pinnedExe(env)
+	if isFile(pinned) {
+		return Build{Path: pinned, Kind: "cuda", Tag: env.Tag}
+	}
+	if env.Older != nil {
+		if dir := env.Older(); dir != "" {
+			return Build{
+				Path:  filepath.Join(dir, "llama-server.exe"),
+				Kind:  "cuda",
+				Tag:   strings.TrimSuffix(filepath.Base(dir), "-cuda"),
+				Older: true,
 			}
 		}
-	}
-	if env.LlamaDir != "" {
-		return Build{Path: filepath.Join(env.LlamaDir, "llama-server.exe"), Kind: "bundled"}
 	}
 	return Build{}
 }
