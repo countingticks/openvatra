@@ -292,6 +292,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	enginePath := func() llamaserver.Build {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(env)
 	}
+	// Only the bundled Vulkan build is known to run q8_0 keys with q4_0 values (decision 51).
+	mixedKV := func() bool { return enginePath().Kind == "bundled" }
 	resolve := func() llamacpp.Resolved {
 		return config.Get[llamacpp.LlamaCppSettings](cfg, llamacpp.ID).Resolve(home)
 	}
@@ -319,7 +321,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 			return mime, data, err
 		},
-		Plan:           planFunc(resolve, hardware.Get, needs, logger),
+		Plan:           planFunc(resolve, hardware.Get, needs, logger, mixedKV),
 		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: emb.Get,
@@ -332,7 +334,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 				return nil, err
 			}
 			emb.Update(c, found)
-			return toProviderModels(c, found, hardware.Get(), needs), nil
+			return toProviderModels(c, found, hardware.Get(), needs, mixedKV()), nil
 		},
 	})
 	providerSeam.Register(lc)
@@ -442,9 +444,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	choose := func(m models.Model) *fit.Choice {
 		c := resolve()
 		size, placement := c.Size(m.ID)
-		return choiceFor(c, m, hardware.Get(), needs, size, placement)
+		return choiceFor(c, m, hardware.Get(), needs, size, placement, mixedKV())
 	}
-	fitAt := fitFunc(resolve, hardware.Get, needs)
+	fitAt := fitFunc(resolve, hardware.Get, needs, mixedKV)
 	feed.Start(ctx, eventLog, lc, listModels, choose, dl)
 	defer lc.Close() // after the server is down, so no request is mid-stream
 	// Runs need a writable database; without one the run and chat routes answer 503 and /v1 takes no lease.
