@@ -57,6 +57,27 @@ func TestEngineContract(t *testing.T) {
 	})
 }
 
+func TestOwnSpeculation(t *testing.T) {
+	cases := map[string]struct {
+		args []string
+		want bool
+	}{
+		"--spec-type value":  {[]string{"--spec-type", "none"}, true},
+		"--spec-type=value":  {[]string{"--spec-type=none"}, true},
+		"--spec-default":     {[]string{"--spec-default"}, true},
+		"no args":            {nil, false},
+		"another flag":       {[]string{"--temp", "0.7"}, false},
+		"a draft size alone": {[]string{"--spec-draft-n-max", "5"}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := OwnSpeculation(tc.args); got != tc.want {
+				t.Fatalf("OwnSpeculation(%v) = %v, want %v", tc.args, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCacheRAM(t *testing.T) {
 	gib := uint64(1) << 30
 	for _, tc := range []struct {

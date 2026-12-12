@@ -632,6 +632,9 @@
             ],
             "type": "string"
           },
+          "speculativeOff": {
+            "type": "boolean"
+          },
           "tokensPerSecond": {
             "type": "number"
           },

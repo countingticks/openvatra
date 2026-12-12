@@ -55,6 +55,8 @@ type Choice struct {
 	ExpertLayers    int `json:"expertLayers,omitempty"`
 	// TokensPerSecond is how fast answers came on this size and placement; 0 = not known.
 	TokensPerSecond float64 `json:"tokensPerSecond"`
+	// SpeculativeOff: Faster answers is on Auto, but the model loads without it: it was slower on this PC.
+	SpeculativeOff bool `json:"speculativeOff,omitempty"`
 	// CacheK and CacheV are the KV cache types the choice was built with; internal until a model option shows them
 	// (decision 50).
 	CacheK string `json:"-"`
@@ -248,7 +250,7 @@ func (f fitter) build(context int, placement string, layers int) Choice {
 	c := Choice{
 		Context: context, Placement: placement, Layers: layers, Fit: fit,
 		VRAMBytes: res.VRAMBytes, RAMBytes: res.RAMBytes, Source: res.Source,
-		TokensPerSecond: res.TokensPerSecond, CacheK: f.pair.K, CacheV: f.pair.V,
+		TokensPerSecond: res.TokensPerSecond, SpeculativeOff: res.SpeculationSlower, CacheK: f.pair.K, CacheV: f.pair.V,
 	}
 	if placement == PlaceExperts && res.GPUExpertLayers > 0 {
 		c.GPUExpertLayers, c.ExpertLayers = res.GPUExpertLayers, f.shape.Layers

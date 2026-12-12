@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,6 +211,15 @@ func SpeculativeMode(spec engine.Spec) string {
 		return ModeMTPNgram
 	}
 	return ModeNgram
+}
+
+// OwnSpeculation reports whether the user's args set speculation themselves: --spec-type (with a value, or as
+// --spec-type=value) or --spec-default.
+func OwnSpeculation(args []string) bool {
+	if _, found := lastArg(args, "--spec-type"); found {
+		return true
+	}
+	return slices.Contains(args, "--spec-default")
 }
 
 // speculativeArgs are llama-server's flags for mode. MTP drafts 3 tokens with a q8_0 draft cache (decision 3);
