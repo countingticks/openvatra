@@ -242,9 +242,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	var cuda *downloads.Engine
 	if *llamaManifest != "" && *enginesDir != "" {
-		if cuda, err = downloads.LoadEngine(*llamaManifest, *enginesDir); err != nil {
+		driverCUDA := hw.CUDAVersion()
+		if cuda, err = downloads.LoadEngine(*llamaManifest, *enginesDir, driverCUDA); err != nil {
 			logger.Warn("no CUDA engine offered", "err", err) // a build bug at worst: the rest of core is unaffected
 			cuda = nil
+		} else if cuda != nil {
+			logger.Info("CUDA engine offered", "tag", cuda.Tag, "cuda", cuda.CUDA, "driver", driverCUDA)
 		}
 	}
 	env := llamaserver.Env{LlamaDir: *llamaDir, EnginesDir: *enginesDir}

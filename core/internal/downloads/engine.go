@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/countingticks/openvatra/core/internal/catalog"
@@ -18,10 +19,11 @@ import (
 // EngineID is the engine's id in the queue and in /api/downloads/{id}.
 const EngineID = "engine-cuda"
 
-// Engine is the CUDA build of llama.cpp: two zips from the same release as the bundled build, unpacked together into
+// Engine is the CUDA build of llama.cpp that the driver supports: two zips from the same release as the bundled build, unpacked together into
 // <Dir>\<tag>-cuda. Main resolves "does that folder exist for the current tag" itself; core only puts it there.
 type Engine struct {
 	Tag   string
+	CUDA  string         // the CUDA version of the picked variant, "13.5"
 	Files []catalog.File // the engine zip, then the CUDA runtime zip
 	Dir   string         // the engines folder
 	// Extract unpacks one zip into dest. nil means Windows' own tar.exe; tests replace it.
@@ -53,8 +55,27 @@ type manifestAsset struct {
 	SHA256 string `json:"sha256"`
 }
 
-// LoadEngine reads the CUDA pin from resources/llama/llama.json. (nil, nil) means the manifest has no cuda section.
-func LoadEngine(manifestPath, enginesDir string) (*Engine, error) {
+type cudaVariant struct {
+	manifestAsset
+	CUDA    string        `json:"cuda"`
+	Runtime manifestAsset `json:"runtime"`
+}
+
+// cudaPattern is a CUDA version as the manifest writes it: "13.5".
+var cudaPattern = regexp.MustCompile(`^\d{1,2}\.\d$`)
+
+// cudaNumber turns "13.5" into 13050, the form cuDriverGetVersion reports.
+func cudaNumber(v string) int {
+	major, minor, _ := strings.Cut(v, ".")
+	ma, _ := strconv.Atoi(major)
+	mi, _ := strconv.Atoi(minor)
+	return ma*1000 + mi*10
+}
+
+// LoadEngine reads the CUDA pin from resources/llama/llama.json and picks the variant for the driver: the newest one
+// it supports (driverCUDA, as hw.CUDAVersion gives it), or the oldest when none fits. (nil, nil) means the manifest
+// has no cuda section. Every variant is validated, picked or not, so a bad pin shows up on every PC.
+func LoadEngine(manifestPath, enginesDir string, driverCUDA int) (*Engine, error) {
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return nil, err
@@ -62,8 +83,7 @@ func LoadEngine(manifestPath, enginesDir string) (*Engine, error) {
 	var m struct {
 		Tag  string `json:"tag"`
 		Cuda *struct {
-			manifestAsset
-			Runtime manifestAsset `json:"runtime"`
+			Variants []cudaVariant `json:"variants"`
 		} `json:"cuda"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -75,11 +95,33 @@ func LoadEngine(manifestPath, enginesDir string) (*Engine, error) {
 	if !tagPattern.MatchString(m.Tag) {
 		return nil, errors.New("llama manifest: bad tag")
 	}
-	e := &Engine{Tag: m.Tag, Dir: enginesDir}
-	for _, a := range []manifestAsset{m.Cuda.manifestAsset, m.Cuda.Runtime} {
-		if !assetPattern.MatchString(a.Asset) || !shaPattern.MatchString(a.SHA256) || a.Size <= 0 {
-			return nil, fmt.Errorf("llama manifest: bad cuda asset %q", a.Asset)
+	if len(m.Cuda.Variants) == 0 {
+		return nil, errors.New("llama manifest: no cuda variants")
+	}
+	var picked, oldest *cudaVariant
+	for i := range m.Cuda.Variants {
+		v := &m.Cuda.Variants[i]
+		if !cudaPattern.MatchString(v.CUDA) {
+			return nil, fmt.Errorf("llama manifest: bad cuda version %q", v.CUDA)
 		}
+		for _, a := range []manifestAsset{v.manifestAsset, v.Runtime} {
+			if !assetPattern.MatchString(a.Asset) || !shaPattern.MatchString(a.SHA256) || a.Size <= 0 {
+				return nil, fmt.Errorf("llama manifest: bad cuda asset %q", a.Asset)
+			}
+		}
+		n := cudaNumber(v.CUDA)
+		if oldest == nil || n < cudaNumber(oldest.CUDA) {
+			oldest = v
+		}
+		if n <= driverCUDA && (picked == nil || n > cudaNumber(picked.CUDA)) {
+			picked = v
+		}
+	}
+	if picked == nil {
+		picked = oldest
+	}
+	e := &Engine{Tag: m.Tag, Dir: enginesDir, CUDA: picked.CUDA}
+	for _, a := range []manifestAsset{picked.manifestAsset, picked.Runtime} {
 		e.Files = append(e.Files, catalog.File{Name: a.Asset, SizeBytes: a.Size, SHA256: a.SHA256})
 	}
 	return e, nil
@@ -141,7 +183,8 @@ func (e *Engine) finish(ctx context.Context, downloadDir string) error {
 	if err := os.Rename(tmp, e.finalDir()); err != nil {
 		return err
 	}
-	discard(downloadDir, e.Files)
+	// The whole folder: after a driver update it may hold another variant's zips, which nothing else would clean up.
+	_ = os.RemoveAll(downloadDir)
 	return nil
 }
 

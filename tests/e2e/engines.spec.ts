@@ -6,7 +6,8 @@ import { appArgs, createUserDataDir, removeUserDataDir, waitForCore } from './te
 let app: ElectronApplication
 let userDataDir: string
 
-type Manifest = { tag: string; cuda: { size: number; runtime: { size: number } } }
+type Variant = { size: number; runtime: { size: number } }
+type Manifest = { tag: string; cuda: { variants: Variant[] } }
 
 test.afterAll(async () => {
   await app?.close()
@@ -30,5 +31,6 @@ test("core reads the CUDA build from the test profile's own engines folder", asy
   expect(res.ok).toBe(true)
   const body = (await res.json()) as { cuda: string; cudaBytes: number }
   expect(body.cuda).toBe('ready')
-  expect(body.cudaBytes).toBe(manifest.cuda.size + manifest.cuda.runtime.size)
+  // The PC's driver decides which variant is offered.
+  expect(manifest.cuda.variants.map((v) => v.size + v.runtime.size)).toContain(body.cudaBytes)
 })

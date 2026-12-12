@@ -3,13 +3,29 @@
   "asset": "llama-b12994-bin-win-vulkan-x64.zip",
   "sha256": "6daa04a134478f33c2ea53fff10136ebcc20d372bbaab453f6ec7dc68e8b6361",
   "cuda": {
-    "asset": "llama-b12994-bin-win-cuda-12.4-x64.zip",
-    "size": 375588184,
-    "sha256": "126c6cf7d95debfd542614fcc17b0753dabe2c85b1c25d8a66a77413e067bab4",
-    "runtime": {
-      "asset": "cudart-llama-bin-win-cuda-12.4-x64.zip",
-      "size": 391443627,
-      "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
-    }
+    "variants": [
+      {
+        "cuda": "13.5",
+        "asset": "llama-b12994-bin-win-cuda-13.5-x64.zip",
+        "size": 234787569,
+        "sha256": "9c40cc70c46b83ffb57d64d73497cfa37fc70fee81601b99a80a1012787dd6dc",
+        "runtime": {
+          "asset": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "size": 426314199,
+          "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+        }
+      },
+      {
+        "cuda": "12.4",
+        "asset": "llama-b12994-bin-win-cuda-12.4-x64.zip",
+        "size": 375588184,
+        "sha256": "126c6cf7d95debfd542614fcc17b0753dabe2c85b1c25d8a66a77413e067bab4",
+        "runtime": {
+          "asset": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "size": 391443627,
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+        }
+      }
+    ]
   }
 }

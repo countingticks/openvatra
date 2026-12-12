@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -215,44 +216,131 @@ func writeManifest(t *testing.T, body string) string {
 
 const goodSHA = "be47cb0829cc229624e4f2fce2567fbaa9d8453adcced9f5f103862d20b2c33b"
 
-func TestLoadEngineReadsTheCudaPin(t *testing.T) {
-	p := writeManifest(t, `{"tag":"b12078","asset":"v.zip","sha256":"`+goodSHA+`","cuda":{"asset":"a.zip","size":5,"sha256":"`+goodSHA+`","runtime":{"asset":"r.zip","size":7,"sha256":"`+goodSHA+`"}}}`)
-	e, err := LoadEngine(p, `C:\engines`)
-	if err != nil || e == nil {
-		t.Fatalf("LoadEngine = %v, %v", e, err)
+// variantJSON is one cuda variant; ver "13.5" names its files "a13.5.zip" and "r13.5.zip".
+func variantJSON(ver, asset string) string {
+	if asset == "-" { // an empty asset name
+		asset = ""
+	} else if asset == "" {
+		asset = "a" + ver + ".zip"
 	}
-	if e.Tag != "b12078" || len(e.Files) != 2 || e.Files[0].Name != "a.zip" || e.Files[1].SizeBytes != 7 {
-		t.Fatalf("got %+v", e)
+	return `{"cuda":"` + ver + `","asset":"` + asset + `","size":5,"sha256":"` + goodSHA + `","runtime":{"asset":"r` + ver + `.zip","size":7,"sha256":"` + goodSHA + `"}}`
+}
+
+func cudaManifest(tag string, variants ...string) string {
+	return `{"tag":"` + tag + `","cuda":{"variants":[` + strings.Join(variants, ",") + `]}}`
+}
+
+func TestLoadEngineReadsTheCudaPin(t *testing.T) {
+	cases := []struct {
+		driver int
+		want   string
+	}{
+		{13050, "13.5"}, {13060, "13.5"}, {14000, "13.5"}, {13040, "12.4"}, {12040, "12.4"}, {12000, "12.4"}, {0, "12.4"},
+	}
+	orders := map[string][]string{
+		"newest first": {variantJSON("13.5", ""), variantJSON("12.4", "")},
+		"oldest first": {variantJSON("12.4", ""), variantJSON("13.5", "")},
+	}
+	for name, variants := range orders {
+		p := writeManifest(t, cudaManifest("b12078", variants...))
+		for _, c := range cases {
+			t.Run(fmt.Sprintf("%s/%d", name, c.driver), func(t *testing.T) {
+				e, err := LoadEngine(p, `C:\engines`, c.driver)
+				if err != nil || e == nil {
+					t.Fatalf("LoadEngine = %v, %v", e, err)
+				}
+				if e.Tag != "b12078" || e.CUDA != c.want || len(e.Files) != 2 ||
+					e.Files[0].Name != "a"+c.want+".zip" || e.Files[1].Name != "r"+c.want+".zip" || e.Files[1].SizeBytes != 7 {
+					t.Fatalf("got %+v", e)
+				}
+			})
+		}
 	}
 }
 
 func TestLoadEngineWithoutCudaIsNil(t *testing.T) {
-	e, err := LoadEngine(writeManifest(t, `{"tag":"b1","asset":"v.zip","sha256":"`+goodSHA+`"}`), "x")
+	e, err := LoadEngine(writeManifest(t, `{"tag":"b1","asset":"v.zip","sha256":"`+goodSHA+`"}`), "x", 13050)
 	if e != nil || err != nil {
 		t.Fatalf("got %v, %v", e, err)
 	}
 }
 
 func TestLoadEngineRejectsNamesThatCouldEscapeTheFolder(t *testing.T) {
-	cuda := func(asset string) string {
-		return `{"tag":"b1","cuda":{"asset":"` + asset + `","size":5,"sha256":"` + goodSHA + `","runtime":{"asset":"r.zip","size":7,"sha256":"` + goodSHA + `"}}}`
-	}
-	for _, asset := range []string{`../evil.zip`, `a/b.zip`, `a.exe`, ``} {
-		if _, err := LoadEngine(writeManifest(t, cuda(asset)), "x"); err == nil {
+	cuda := func(asset string) string { return cudaManifest("b1", variantJSON("12.4", asset)) }
+	for _, asset := range []string{`../evil.zip`, `a/b.zip`, `a.exe`, `-`} {
+		if _, err := LoadEngine(writeManifest(t, cuda(asset)), "x", 12040); err == nil {
 			t.Fatalf("asset %q was accepted", asset)
+		}
+		// The variant the driver doesn't pick is checked too.
+		body := cudaManifest("b1", variantJSON("13.5", ""), variantJSON("12.4", asset))
+		if _, err := LoadEngine(writeManifest(t, body), "x", 13050); err == nil {
+			t.Fatalf("asset %q was accepted in the variant that is not picked", asset)
 		}
 	}
 	for _, tag := range []string{`..`, `b1/../x`, ``} {
 		body := strings.Replace(cuda("a.zip"), `"tag":"b1"`, `"tag":"`+tag+`"`, 1)
-		if _, err := LoadEngine(writeManifest(t, body), "x"); err == nil {
+		if _, err := LoadEngine(writeManifest(t, body), "x", 12040); err == nil {
 			t.Fatalf("tag %q was accepted", tag)
 		}
 	}
-	if _, err := LoadEngine(writeManifest(t, strings.Replace(cuda("a.zip"), goodSHA, "nothex", 1)), "x"); err == nil {
+	if _, err := LoadEngine(writeManifest(t, strings.Replace(cuda("a.zip"), goodSHA, "nothex", 1)), "x", 12040); err == nil {
 		t.Fatal("a bad checksum was accepted")
 	}
-	if _, err := LoadEngine(filepath.Join(t.TempDir(), "missing.json"), "x"); err == nil {
+	if _, err := LoadEngine(filepath.Join(t.TempDir(), "missing.json"), "x", 12040); err == nil {
 		t.Fatal("a missing file was accepted")
+	}
+}
+
+func TestLoadEngineRejectsABadVariantList(t *testing.T) {
+	bodies := map[string]string{
+		"missing":            `{"tag":"b1","cuda":{}}`,
+		"empty":              cudaManifest("b1"),
+		"version 13":         cudaManifest("b1", variantJSON("13", "")),
+		"version 13.5.1":     cudaManifest("b1", variantJSON("13.5.1", "")),
+		"version x":          cudaManifest("b1", variantJSON("x", "")),
+		"bad but not picked": cudaManifest("b1", variantJSON("13.5", ""), variantJSON("x", "")),
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			if e, err := LoadEngine(writeManifest(t, body), "x", 13050); err == nil {
+				t.Fatalf("accepted: %+v", e)
+			}
+		})
+	}
+}
+
+func TestLoadEngineReadsTheShippedManifest(t *testing.T) {
+	for driver, want := range map[int]string{13050: "13.5", 0: "12.4"} {
+		e, err := LoadEngine("../../../resources/llama/llama.json", "x", driver)
+		if err != nil || e == nil {
+			t.Fatalf("driver %d: %v, %v", driver, e, err)
+		}
+		if e.CUDA != want || len(e.Files) != 2 {
+			t.Fatalf("driver %d: got %+v", driver, e)
+		}
+		for _, f := range e.Files {
+			if !strings.Contains(f.Name, "cuda-"+want+"-") {
+				t.Fatalf("driver %d: %s is not a %s build", driver, f.Name, want)
+			}
+		}
+	}
+}
+
+func TestEngineFinishRemovesAnotherVariantsZips(t *testing.T) {
+	f := newEngineFixture(t, false, fakeExtract)
+	folder := filepath.Join(f.engine.Dir, testTag+"-cuda.download")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "other.zip.part"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.StartEngine(); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(t, Done)
+	if exists(folder) {
+		t.Fatal("the download folder is still there")
 	}
 }
 
