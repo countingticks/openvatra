@@ -860,6 +860,54 @@ func TestChangedKeyWhosePlanFailsKeepsTheServer(t *testing.T) {
 	}
 }
 
+func TestLoadedSpec(t *testing.T) {
+	loaded := func(t *testing.T, p *Provider, id string, want bool) {
+		t.Helper()
+		spec, ok := p.LoadedSpec(id)
+		if ok != want || (ok && spec.Model != id) {
+			t.Fatalf("LoadedSpec(%q) = %+v, %v; want %v", id, spec, ok, want)
+		}
+	}
+	t.Run("the chat model with its settings", func(t *testing.T) {
+		k := newKeyProvider(0)
+		loaded(t, k.Provider, "a", false)
+		k.use(t, provider.KindChat, "a")
+		loaded(t, k.Provider, "a", true)
+		loaded(t, k.Provider, "b", false)
+		k.key.Store("two")
+		loaded(t, k.Provider, "a", false)
+	})
+	t.Run("the embedding slot never counts", func(t *testing.T) {
+		k := newKeyProvider(0)
+		k.use(t, provider.KindEmbedding, "embed")
+		loaded(t, k.Provider, "embed", false)
+	})
+	t.Run("while it loads", func(t *testing.T) {
+		started, gate := make(chan struct{}), make(chan struct{})
+		p := newTestProvider(&eventLog{}, func(string) func() error {
+			return func() error { close(started); <-gate; return nil }
+		})
+		done := acquireAsync(p, "a")
+		<-started
+		loaded(t, p, "a", true)
+		close(gate)
+		<-done
+		loaded(t, p, "a", true)
+	})
+	t.Run("not after its server exited", func(t *testing.T) {
+		keep := &instances{}
+		p := New(Config{Plan: testPlan, Start: testStartKeep(&eventLog{}, keep), LoadTimeout: time.Second})
+		_, release, err := p.Acquire(context.Background(), provider.KindChat, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		loaded(t, p, "a", true)
+		keep.get("a").exit()
+		loaded(t, p, "a", false)
+	})
+}
+
 // blockingPlan is testPlan, except that a plan for id signals on entered and then waits until gate is closed.
 type blockingPlan struct {
 	id      string

@@ -149,6 +149,28 @@ func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement 
 	return c
 }
 
+// Loaded is the choice a running server has: the size, placement, cache pair and shape it was started with, at what
+// needs says it takes. It is labelled against the whole card, so what other programs hold never makes it too big
+// (decision 76).
+func Loaded(spec engine.Spec, r hw.Report, needs Needs) Choice {
+	if r.GPU != nil {
+		gpu := *r.GPU
+		gpu.Live = false
+		r.GPU = &gpu
+	}
+	pair := CachePair{spec.CacheK, spec.CacheV}
+	f := fitter{shape: spec.Shape, r: r, needs: needs, pairs: []CachePair{pair}, pair: pair}
+	placement, layers := PlacementName(spec.Placement), 0
+	if placement == PlaceLayers {
+		layers = spec.Placement.Layers
+	}
+	if !f.known() {
+		return Choice{Context: spec.Context, Placement: placement, Layers: layers, Fit: FitUnknown, Source: "unknown",
+			CacheK: pair.K, CacheV: pair.V}
+	}
+	return f.build(spec.Context, placement, layers)
+}
+
 type fitter struct {
 	shape engine.Shape
 	r     hw.Report

@@ -321,7 +321,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	emb.Refresh(resolve())
 	// Set below once the database is known to be writable; read at call time, so the provider can be made first.
 	var files *attachments.Service
-	lc := llamacpp.New(llamacpp.Config{
+	// Declared first: its own List asks it what is loaded.
+	var lc *llamacpp.Provider
+	lc = llamacpp.New(llamacpp.Config{
 		Image: func(ctx context.Context, ref string) (string, []byte, error) {
 			if files == nil {
 				return "", nil, provider.ErrImageGone
@@ -345,7 +347,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 				return nil, err
 			}
 			emb.Update(c, found)
-			return toProviderModels(c, found, hardware.Get(), needs, mixedKV()), nil
+			return toProviderModels(c, found, hardware.Get(), needs, mixedKV(), lc.LoadedSpec), nil
 		},
 	})
 	providerSeam.Register(lc)
@@ -447,11 +449,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 			Fallback: fallbackReason(wantedBuild(), b),
 		})
 	}
-	// The list and the models event show the choice each model loads with, for the config and hardware of the moment.
+	// The list and the models event show what a loaded model runs with, and for the others the choice each loads with,
+	// for the config and hardware of the moment.
 	choose := func(m models.Model) *fit.Choice {
-		c := resolve()
-		size, placement := c.Size(m.ID)
-		return choiceFor(c, m, hardware.Get(), needs, size, placement, mixedKV())
+		return currentChoice(resolve(), m, hardware.Get(), needs, mixedKV(), lc.LoadedSpec)
 	}
 	fitAt := fitFunc(resolve, hardware.Get, needs, mixedKV)
 	feed.Start(ctx, eventLog, lc, listModels, choose, dl)

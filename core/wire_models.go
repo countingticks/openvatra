@@ -164,15 +164,17 @@ func visionOf(c llamacpp.Resolved, m models.Model) bool {
 }
 
 // toProviderModels is the models folder as the provider seam shows it: readable chat and embedding models, in order.
-// A chat model's Context is the size it loads with under r.
-func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor, mixed bool) []provider.Model {
+// A chat model's Context is currentChoice's: what it runs with while it is loaded, else the size it loads with under r.
+func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor, mixed bool,
+	loaded func(id string) (engine.Spec, bool),
+) []provider.Model {
 	out := make([]provider.Model, 0, len(found))
 	for _, m := range found {
 		switch m.Kind {
 		case models.KindChat:
 			out = append(out, provider.Model{
 				ID: m.ID, Kind: provider.ModelChat, Vision: visionOf(c, m),
-				Context:  chosen(c, m, r, needs, mixed).Context,
+				Context:  currentChoice(c, m, r, needs, mixed, loaded).Context,
 				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Efforts: m.Thinking.Efforts},
 			})
 		case models.KindEmbedding:
@@ -280,6 +282,30 @@ func runModelFunc(lookup func(context.Context, string) (provider.Model, error),
 func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, mixed bool) *fit.Choice {
 	size, placement := c.Size(m.ID)
 	return choiceFor(c, m, r, needs, size, placement, mixed)
+}
+
+// currentChoice is what m runs with while loaded answers its spec, else what it would load with (chosen): planning a
+// running server again would give it another size than it has (decision 76). nil for a model that is not a chat model;
+// a nil loaded means nothing is loaded.
+func currentChoice(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, mixed bool,
+	loaded func(id string) (engine.Spec, bool),
+) *fit.Choice {
+	if m.Kind != models.KindChat {
+		return nil
+	}
+	if loaded == nil {
+		return chosen(c, m, r, needs, mixed)
+	}
+	spec, ok := loaded(m.ID)
+	if !ok {
+		return chosen(c, m, r, needs, mixed)
+	}
+	choice := fit.Loaded(spec, r, needs(spec))
+	size, _ := c.Size(m.ID)
+	choice.Capped = m.Shape.MaxContext > 0 && size > m.Shape.MaxContext
+	turnedOff := c.Speculative(m.ID) == "auto" && spec.Speculative == llamaserver.ModeOff
+	choice.SpeculativeOff = (choice.SpeculativeOff || turnedOff) && !llamaserver.OwnSpeculation(modelArgs(c, m.ID))
+	return &choice
 }
 
 // fitFunc answers what a context size (0 = auto) and placement would mean for chat model id, in place of the stored

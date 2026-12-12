@@ -202,6 +202,39 @@ func TestAutoIsCheckWithNothingChosen(t *testing.T) {
 	}
 }
 
+func TestLoaded(t *testing.T) {
+	twentyLayers := engine.Spec{Shape: big, Context: 8192, Placement: engine.Placement{Kind: engine.PlaceLayers, Layers: 20},
+		CacheK: "q8_0", CacheV: "q8_0"}
+	measured := func(engine.Spec) engine.Resources {
+		return engine.Resources{VRAMBytes: 6 * gib, Known: true, Source: "measured", TokensPerSecond: 24}
+	}
+	tests := []struct {
+		name  string
+		spec  engine.Spec
+		hw    hw.Report
+		needs Needs
+		want  Choice // the bytes are not compared
+	}{
+		{"the gpu at the spec's size and cache", engine.Spec{Shape: small, Context: 32768, CacheK: "q4_0", CacheV: "q4_0"}, machine(12, 32), needs,
+			Choice{Context: 32768, Placement: PlaceGPU, Fit: FitFits, Source: "estimate", CacheK: "q4_0", CacheV: "q4_0"}},
+		{"the spec's layers, not the most that fit", twentyLayers, machine(24, 64), needs,
+			Choice{Context: 8192, Placement: PlaceLayers, Layers: 20, Fit: FitSlower, Source: "estimate", CacheK: "q8_0", CacheV: "q8_0"}},
+		{"unknown hardware keeps the spec's numbers", twentyLayers, machine(0, 0), needs,
+			Choice{Context: 8192, Placement: PlaceLayers, Layers: 20, Fit: FitUnknown, Source: "unknown", CacheK: "q8_0", CacheV: "q8_0"}},
+		{"measured with its speed", engine.Spec{Shape: small, Context: 32768}, machine(12, 32), measured,
+			Choice{Context: 32768, Placement: PlaceGPU, Fit: FitFits, Source: "measured", TokensPerSecond: 24}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Loaded(tt.spec, tt.hw, tt.needs)
+			got.VRAMBytes, got.RAMBytes = 0, 0
+			if got != tt.want {
+				t.Fatalf("choice = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLabelEdges(t *testing.T) {
 	const context = 8192
 	gpu := needs(engine.Spec{Shape: small, Context: context})
