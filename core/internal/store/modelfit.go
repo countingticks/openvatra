@@ -17,12 +17,15 @@ type FitModel struct {
 	FileMtime time.Time
 }
 
-// FitPlace is the size, placement and speculative mode a load used. Layers is 0 unless Placement is "layers".
+// FitPlace is the size, placement, speculative mode and KV cache a load used. Layers is 0 unless Placement is
+// "layers".
 type FitPlace struct {
 	Context     int
 	Placement   string // gpu, experts, layers, cpu
 	Layers      int
 	Speculative string // llamaserver mode: off, ngram, mtp+ngram; "" is stored as off (decision 19)
+	// CacheK and CacheV are the KV cache types the load used; "" is stored as q8_0.
+	CacheK, CacheV string
 }
 
 // ModelFit is what was measured for one place.
@@ -76,9 +79,10 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 	if speculative == "" {
 		speculative = "off"
 	}
-	key := []any{m.ModelID, boolInt(m.Projector), m.Args, p.Context, p.Placement, p.Layers, speculative}
+	key := []any{m.ModelID, boolInt(m.Projector), m.Args, p.Context, p.Placement, p.Layers, speculative,
+		cacheType(p.CacheK), cacheType(p.CacheV)}
 	const where = " WHERE model_id = ? AND projector = ? AND args = ? AND context = ? AND placement = ? AND layers = ?" +
-		" AND speculative = ?"
+		" AND speculative = ? AND cache_k = ? AND cache_v = ?"
 	stale := append(append([]any{}, key...), m.FileBytes, m.FileMtime.UnixNano())
 	if _, err := tx.ExecContext(ctx, "DELETE FROM model_fit"+where+" AND (file_bytes <> ? OR file_mtime <> ?)", stale...); err != nil {
 		return fmt.Errorf("record fit: %w", err)
@@ -86,9 +90,10 @@ func (s *Store) recordFit(ctx context.Context, m FitModel, p FitPlace, columns, 
 	args := append(append(append([]any{}, key...), m.FileBytes, m.FileMtime.UnixNano()), values...)
 	args = append(args, s.clock().UnixMilli())
 	_, err = tx.ExecContext(ctx, `INSERT INTO model_fit
-		(model_id, projector, args, context, placement, layers, speculative, file_bytes, file_mtime, `+columns+`, measured_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, `+marks+`, ?)
-		ON CONFLICT (model_id, projector, args, context, placement, layers, speculative)
+		(model_id, projector, args, context, placement, layers, speculative, cache_k, cache_v, file_bytes, file_mtime,
+		`+columns+`, measured_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+marks+`, ?)
+		ON CONFLICT (model_id, projector, args, context, placement, layers, speculative, cache_k, cache_v)
 		DO UPDATE SET `+updates+`, measured_at = excluded.measured_at`, args...)
 	if err != nil {
 		return fmt.Errorf("record fit: %w", err)
@@ -109,7 +114,7 @@ type StoredFit struct {
 // matches a model's rows itself. No order is promised.
 func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT model_id, projector, args, file_bytes, file_mtime,
-		context, placement, layers, speculative, vram_bytes, ram_bytes,
+		context, placement, layers, speculative, cache_k, cache_v, vram_bytes, ram_bytes,
 		tokens_per_second, plain_tokens_per_second, gpu_expert_layers, measured_at
 		FROM model_fit`)
 	if err != nil {
@@ -126,7 +131,7 @@ func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
 		var experts sql.NullInt64
 		var at int64
 		if err := rows.Scan(&f.Model.ModelID, &projector, &f.Model.Args, &f.Model.FileBytes, &mtime,
-			&f.Context, &f.Placement, &f.Layers, &f.Speculative, &vram, &ram, &speed, &plain, &experts, &at); err != nil {
+			&f.Context, &f.Placement, &f.Layers, &f.Speculative, &f.CacheK, &f.CacheV, &vram, &ram, &speed, &plain, &experts, &at); err != nil {
 			return nil, fmt.Errorf("model fits: %w", err)
 		}
 		f.Model.Projector = projector != 0
@@ -142,6 +147,14 @@ func (s *Store) AllModelFits(ctx context.Context) ([]StoredFit, error) {
 		return nil, fmt.Errorf("model fits: %w", err)
 	}
 	return fits, nil
+}
+
+// cacheType is t as stored: "" is core's default, q8_0.
+func cacheType(t string) string {
+	if t == "" {
+		return "q8_0"
+	}
+	return t
 }
 
 func boolInt(b bool) int {

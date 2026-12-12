@@ -108,6 +108,9 @@ func TestCommand(t *testing.T) {
 			chat([]string{"-c", "16384", "-ngl", "all", "--fit", "off"}, "--mmproj", "M", "--temp", "0.7")},
 		"a user's -ctk comes after the default": {engine.Spec{Path: "P", Args: []string{"-ctk", "f16"}},
 			chat([]string{"-ngl", "all", "--fit", "off"}, "-ctk", "f16")},
+		"the spec's cache types": {engine.Spec{Path: "P", CacheK: "q4_0", CacheV: "q4_0"},
+			with("-ngl", "all", "--fit", "off", "-lv", "4", "-fa", "on", "-ctk", "q4_0", "-ctv", "q4_0", "-np", "1", "-ub", "1024",
+				"--cache-ram", "0")},
 		"embedding": {engine.Spec{Path: "P", Embedding: true, Context: 8192, Projector: "M", Placement: layers(3), CacheRAMMiB: 2048},
 			with("--embeddings")},
 		"cache size after -ub": {engine.Spec{Path: "P", CacheRAMMiB: 2048},
@@ -143,6 +146,28 @@ func TestCommand(t *testing.T) {
 			want := engine.Command{Path: fakeServer, Args: tc.want, PortFlag: "--port", Health: "/health"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("command = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestCacheTypes(t *testing.T) {
+	tests := []struct {
+		name     string
+		spec     engine.Spec
+		k, v     string
+		fromArgs bool
+	}{
+		{"empty spec", engine.Spec{}, "q8_0", "q8_0", false},
+		{"the spec's pair", engine.Spec{CacheK: "q8_0", CacheV: "q4_0"}, "q8_0", "q4_0", false},
+		{"a user's -ctv= wins", engine.Spec{CacheV: "q4_0", Args: []string{"-ctv=f16"}}, "q8_0", "f16", true},
+		{"a user's --cache-type-k", engine.Spec{Args: []string{"--cache-type-k", "q4_0"}}, "q4_0", "q8_0", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k, v, fromArgs := CacheTypes(tt.spec)
+			if k != tt.k || v != tt.v || fromArgs != tt.fromArgs {
+				t.Fatalf("CacheTypes = %q, %q, %v, want %q, %q, %v", k, v, fromArgs, tt.k, tt.v, tt.fromArgs)
 			}
 		})
 	}
@@ -433,6 +458,10 @@ func TestNeeds(t *testing.T) {
 			engine.Resources{RAMBytes: 4000*mib + fixed, Known: true, Source: "estimate"}},
 		{"embedding", engine.Spec{Shape: dense, Context: 8192, Embedding: true}, engine.Resources{}},
 		{"zero context", engine.Spec{Shape: dense}, engine.Resources{}},
+		{"q4_0 values from the spec", engine.Spec{Shape: dense, Context: 8192, CacheV: "q4_0"},
+			engine.Resources{VRAMBytes: 4000*mib + fixed - 8192*32*4*128*(34-18)/32, Known: true, Source: "estimate"}},
+		{"a user's -ctv wins over the spec's", engine.Spec{Shape: dense, Context: 8192, CacheV: "q4_0", Args: []string{"-ctv", "q8_0"}},
+			engine.Resources{VRAMBytes: 4000*mib + fixed, Known: true, Source: "estimate"}},
 	}
 	qwen := engine.Shape{
 		FileBytes: 4000 * mib, ProjectorBytes: 100 * mib, Layers: 40, AttentionLayers: 10, KVHeads: 2, KeyLen: 256, ValueLen: 256,

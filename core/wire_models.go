@@ -22,9 +22,10 @@ import (
 // needsFor gives the Needs for what spec would start: its measurements first, then the engine's estimate.
 type needsFor func(spec engine.Spec) fit.Needs
 
-// measuredNeeds answers from the measured rows where one matches the size, placement and speculative mode asked about,
-// and from needs otherwise. A row with only a speed keeps the estimate's memory and adds the speed. Another mode's row
-// measured another draft cache and speed, so turning Faster answers off falls back to the estimate (decision 4).
+// measuredNeeds answers from the measured rows where one matches the size, placement, speculative mode and KV cache
+// types asked about, and from needs otherwise. A row with only a speed keeps the estimate's memory and adds the speed.
+// Another mode's row measured another draft cache and speed, so turning Faster answers off falls back to the estimate
+// (decision 4).
 func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 	return func(s engine.Spec) engine.Resources {
 		placement, layers := fit.PlacementName(s.Placement), 0
@@ -32,12 +33,17 @@ func measuredNeeds(rows []store.ModelFit, needs fit.Needs) fit.Needs {
 			layers = s.Placement.Layers
 		}
 		mode := llamaserver.SpeculativeMode(s)
+		k, v, _ := llamaserver.CacheTypes(s)
 		for _, row := range rows {
 			rowMode := row.Speculative
 			if rowMode == "" {
 				rowMode = llamaserver.ModeOff
 			}
 			if row.Context != s.Context || row.Placement != placement || row.Layers != layers || rowMode != mode {
+				continue
+			}
+			// Another cache pair's row measured another KV cache.
+			if rowK, rowV, _ := llamaserver.CacheTypes(engine.Spec{CacheK: row.CacheK, CacheV: row.CacheV}); rowK != k || rowV != v {
 				continue
 			}
 			if row.Memory {
@@ -109,6 +115,8 @@ func recordFunc(db *store.Store, rows *fitRows, logger *slog.Logger) func(llamac
 		if err == nil {
 			place := store.FitPlace{Context: m.Spec.Context, Placement: fit.PlacementName(m.Spec.Placement),
 				Speculative: llamaserver.SpeculativeMode(m.Spec)}
+			// The types the server really ran with, a user's -ctk/-ctv included.
+			place.CacheK, place.CacheV, _ = llamaserver.CacheTypes(m.Spec)
 			if place.Placement == fit.PlaceLayers {
 				place.Layers = m.Spec.Placement.Layers
 			}
@@ -135,14 +143,14 @@ func visionOf(c llamacpp.Resolved, m models.Model) bool {
 
 // toProviderModels is the models folder as the provider seam shows it: readable chat and embedding models, in order.
 // A chat model's Context is the size it loads with under r.
-func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor) []provider.Model {
+func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, needs needsFor, mixed bool) []provider.Model {
 	out := make([]provider.Model, 0, len(found))
 	for _, m := range found {
 		switch m.Kind {
 		case models.KindChat:
 			out = append(out, provider.Model{
 				ID: m.ID, Kind: provider.ModelChat, Vision: visionOf(c, m),
-				Context:  chosen(c, m, r, needs).Context,
+				Context:  chosen(c, m, r, needs, mixed).Context,
 				Thinking: provider.Thinking{Mode: m.Thinking.Mode, Efforts: m.Thinking.Efforts},
 			})
 		case models.KindEmbedding:
@@ -153,9 +161,10 @@ func toProviderModels(c llamacpp.Resolved, found []models.Model, r hw.Report, ne
 }
 
 // planFunc builds the provider's planner: look the model up on disk and say what to start for it, at the size and
-// placement fit chooses for the hardware (the cached report).
+// placement fit chooses for the hardware (the cached report). mixedKV says whether the build the load starts on runs
+// q8_0 keys with q4_0 values; read once per call.
 func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
-	logger *slog.Logger,
+	logger *slog.Logger, mixedKV func() bool,
 ) func(id string, embedding bool) (engine.Spec, error) {
 	return func(id string, embedding bool) (engine.Spec, error) {
 		c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
@@ -163,14 +172,14 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 		if err != nil {
 			return engine.Spec{}, err
 		}
-		return planModel(c, found, id, embedding, hardware(), needs, logger)
+		return planModel(c, found, id, embedding, hardware(), needs, logger, mixedKV())
 	}
 }
 
 // planModel is planFunc's answer over the models already found (as fitModel is fitFunc's). A model that refusal
 // turns down gets no spec, so the provider starts nothing and keeps what is loaded.
 func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding bool, r hw.Report, needs needsFor,
-	logger *slog.Logger,
+	logger *slog.Logger, mixed bool,
 ) (engine.Spec, error) {
 	for _, m := range found {
 		if m.ID != id {
@@ -182,7 +191,7 @@ func planModel(c llamacpp.Resolved, found []models.Model, id string, embedding b
 		}
 		var choice *fit.Choice
 		if !embedding {
-			choice = chosen(c, m, r, needs)
+			choice = chosen(c, m, r, needs, mixed)
 		}
 		spec := specFor(c, m, embedding, choice, r)
 		if choice != nil {
@@ -243,14 +252,14 @@ func runModelFunc(lookup func(context.Context, string) (provider.Model, error),
 }
 
 // chosen is choiceFor with the size and placement stored for m.
-func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor) *fit.Choice {
+func chosen(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, mixed bool) *fit.Choice {
 	size, placement := c.Size(m.ID)
-	return choiceFor(c, m, r, needs, size, placement)
+	return choiceFor(c, m, r, needs, size, placement, mixed)
 }
 
 // fitFunc answers what a context size (0 = auto) and placement would mean for chat model id, in place of the stored
 // ones. Nothing is loaded, written or published.
-func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor,
+func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs needsFor, mixedKV func() bool,
 ) func(id string, context int, placement string) (fit.Choice, error) {
 	return func(id string, context int, placement string) (fit.Choice, error) {
 		c := resolve()
@@ -258,19 +267,19 @@ func fitFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs 
 		if err != nil {
 			return fit.Choice{}, err
 		}
-		return fitModel(c, found, id, hardware(), needs, context, placement)
+		return fitModel(c, found, id, hardware(), needs, context, placement, mixedKV())
 	}
 }
 
 // fitModel is fitFunc over the models already found. An id that is not a chat model is an unknown model.
 func fitModel(c llamacpp.Resolved, found []models.Model, id string, r hw.Report, needs needsFor, context int,
-	placement string,
+	placement string, mixed bool,
 ) (fit.Choice, error) {
 	for _, m := range found {
 		if m.ID != id {
 			continue
 		}
-		if choice := choiceFor(c, m, r, needs, context, placement); choice != nil {
+		if choice := choiceFor(c, m, r, needs, context, placement, mixed); choice != nil {
 			return *choice, nil
 		}
 		break
@@ -289,13 +298,25 @@ func loadShape(c llamacpp.Resolved, m models.Model) engine.Shape {
 
 // choiceFor is the context size and placement chat model m loads with: the user's own (options.context and
 // options.placement; callers pass c.Size), with fit filling in what is auto (context 0, placement "auto"). nil for a
-// model that is not a chat model.
-func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, context int, placement string) *fit.Choice {
+// model that is not a chat model. mixed allows q8_0 keys with q4_0 values when fit steps the KV cache down.
+func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor, context int, placement string,
+	mixed bool,
+) *fit.Choice {
 	if m.Kind != models.KindChat {
 		return nil
 	}
-	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil, r)), context, placement)
+	choice := fit.Check(loadShape(c, m), r, needs(specFor(c, m, false, nil, r)), context, placement,
+		kvPairs(modelArgs(c, m.ID), mixed))
 	return &choice
+}
+
+// kvPairs are the KV cache pairs fit may step through for a model with args: none when the user set -ctk or -ctv
+// (their args win, decision 51), else fit.Pairs(mixed).
+func kvPairs(args []string, mixed bool) []fit.CachePair {
+	if _, _, fromArgs := llamaserver.CacheTypes(engine.Spec{Args: args}); fromArgs {
+		return nil
+	}
+	return fit.Pairs(mixed)
 }
 
 // specFor is what to start for one model: core's choices, then the user's own arguments. choice is the chat model's
@@ -312,6 +333,7 @@ func specFor(c llamacpp.Resolved, m models.Model, embedding bool, choice *fit.Ch
 		spec.UBatch = llamaserver.UBatch(vram)
 		if choice != nil {
 			spec.Context, spec.Placement = choice.Context, choice.Spec()
+			spec.CacheK, spec.CacheV = choice.CacheK, choice.CacheV
 		}
 		// Embedding servers never take images, so a projector would only cost memory there.
 		if c.UseMMProj(m.ID) {

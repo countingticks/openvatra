@@ -34,6 +34,8 @@ type Spec struct {
 	Threads, ThreadsBatch int
 	// UBatch is llama-server's -ub for a chat server; 0 = 1024.
 	UBatch int
+	// CacheK and CacheV are the KV cache types for a chat server, as llama-server spells them; "" = q8_0.
+	CacheK, CacheV string
 }
 
 type PlaceKind int

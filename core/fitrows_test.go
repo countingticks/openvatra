@@ -109,7 +109,7 @@ func TestRecordFuncMakesItsRowVisible(t *testing.T) {
 	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	spec := engine.Spec{Model: "qwen", Path: path, Context: 8192, Shape: engine.Shape{FileBytes: 1000}}
+	spec := engine.Spec{Model: "qwen", Path: path, Context: 8192, Shape: engine.Shape{FileBytes: 1000}, CacheV: "q4_0"}
 	key, err := fitModelKey(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -123,5 +123,12 @@ func TestRecordFuncMakesItsRowVisible(t *testing.T) {
 	})
 	if got := vramOf(t, rows, key); len(got) != 1 || got[0] != 10 {
 		t.Errorf("after the record: rows = %v, want [10]", got)
+	}
+	got, err := rows.For(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].CacheK != "q8_0" || got[0].CacheV != "q4_0" {
+		t.Errorf("after the record: rows = %+v, want one at q8_0/q4_0", got)
 	}
 }
