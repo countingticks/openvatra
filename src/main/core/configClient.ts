@@ -28,6 +28,7 @@ export interface LlamacppSection {
   modelsDir: string | null
   embeddingModel: string | null
   idleUnloadMinutes: number | null
+  vramHeadroomMiB?: number | null
   options: Record<string, ModelOptions>
 }
 

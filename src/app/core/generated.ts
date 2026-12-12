@@ -822,6 +822,7 @@ export type LlamaCppSettings = {
   options: {
     [key: string]: ModelOptions
   }
+  vramHeadroomMiB?: number | null
 }
 export type SearchSettings = {
   provider: 'duckduckgo' | 'brave' | 'google' | 'tavily' | 'searxng'

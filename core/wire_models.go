@@ -201,7 +201,7 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 		if err != nil || embedding {
 			return spec, err
 		}
-		spec.FitMarginMiB = expertsMargin(spec, r, engineFree)
+		spec.FitMarginMiB = expertsMargin(spec, r, c.VRAMHeadroomMiB, engineFree)
 		attrs := []any{"model", id, "context", spec.Context, "placement", fit.PlacementName(spec.Placement)}
 		if r.GPU != nil {
 			attrs = append(attrs, "freeMiB", r.GPU.FreeBytes>>20, "ownMiB", r.GPU.OwnBytes>>20, "live", r.GPU.Live)
@@ -211,14 +211,20 @@ func planFunc(resolve func() llamacpp.Resolved, hardware func() hw.Report, needs
 	}
 }
 
-// expertsMargin is the free VRAM llama.cpp's fit must leave for spec, in MiB, so that it doesn't fill what other
-// programs hold; 0 (the engine's default) for anything but an experts placement on a GPU with a live reading, and
-// engineFree is not called then: it may run the build once.
-func expertsMargin(spec engine.Spec, r hw.Report, engineFree func() uint64) int {
-	if spec.Embedding || spec.Placement.Kind != engine.PlaceExperts || r.GPU == nil || !r.GPU.Live {
+// headroomBytes is the VRAM headroom setting of c in bytes.
+func headroomBytes(c llamacpp.Resolved) int64 { return int64(c.VRAMHeadroomMiB) << 20 }
+
+// expertsMargin is the free VRAM llama.cpp's fit must leave for spec, in MiB: the user's headroom, plus what the build
+// wrongly counts as free when the GPU has a live reading. 0 (the engine's default) for an embedding spec or any placement
+// but experts. engineFree is called only on a live GPU: it may run the build once.
+func expertsMargin(spec engine.Spec, r hw.Report, headroomMiB int, engineFree func() uint64) int {
+	if spec.Embedding || spec.Placement.Kind != engine.PlaceExperts {
 		return 0
 	}
-	return llamaserver.FitMargin(engineFree(), r.GPU.AvailableBytes())
+	if r.GPU == nil || !r.GPU.Live {
+		return max(headroomMiB, 1)
+	}
+	return llamaserver.FitMargin(engineFree(), r.GPU.AvailableBytes(), headroomMiB)
 }
 
 // planModel is planFunc's answer over the models already found (as fitModel is fitFunc's). A model that refusal
@@ -321,7 +327,7 @@ func currentChoice(c llamacpp.Resolved, m models.Model, r hw.Report, needs needs
 	if !ok {
 		return chosen(c, m, r, needs, mixed)
 	}
-	choice := fit.Loaded(spec, r, needs(spec))
+	choice := fit.Loaded(spec, r, needs(spec), headroomBytes(c))
 	size, _ := c.Size(m.ID)
 	choice.Capped = m.Shape.MaxContext > 0 && size > m.Shape.MaxContext
 	turnedOff := c.Speculative(m.ID) == "auto" && spec.Speculative == llamaserver.ModeOff
@@ -382,14 +388,14 @@ func choiceFor(c llamacpp.Resolved, m models.Model, r hw.Report, needs needsFor,
 	args := modelArgs(c, m.ID)
 	pairs := kvPairs(args, kvCache, mixed)
 	spec := specFor(c, m, false, nil, r)
-	choice := fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs)
+	choice := fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs, headroomBytes(c))
 	if choice.SpeculativeOff {
 		if llamaserver.OwnSpeculation(args) {
 			choice.SpeculativeOff = false
 		} else {
 			// Drafts made this size slower: choose again with the rows measured without them.
 			spec.Speculative = llamaserver.ModeOff
-			choice = fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs)
+			choice = fit.Check(loadShape(c, m), r, needs(spec), context, placement, pairs, headroomBytes(c))
 			choice.SpeculativeOff = true
 		}
 	}

@@ -39,6 +39,8 @@ func TestSettingsValidateNamesTheField(t *testing.T) {
 		{"empty embeddingModel", func(s *LlamaCppSettings) { s.EmbeddingModel = settingsPtr("") }, "embeddingModel must not be empty"},
 		{"idle 0", func(s *LlamaCppSettings) { s.IdleUnloadMinutes = settingsPtr(0) }, "idleUnloadMinutes must be between 1 and 1440"},
 		{"idle 1441", func(s *LlamaCppSettings) { s.IdleUnloadMinutes = settingsPtr(1441) }, "idleUnloadMinutes must be between 1 and 1440"},
+		{"headroom -1", func(s *LlamaCppSettings) { s.VRAMHeadroomMiB = settingsPtr(-1) }, "vramHeadroomMiB must be between 0 and 8192"},
+		{"headroom 8193", func(s *LlamaCppSettings) { s.VRAMHeadroomMiB = settingsPtr(8193) }, "vramHeadroomMiB must be between 0 and 8192"},
 		{"nil options", func(s *LlamaCppSettings) { s.Options = nil }, "options must be an object"},
 		{"empty model id", func(s *LlamaCppSettings) { s.Options = map[string]ModelOptions{"": {}} }, "options has an empty model id"},
 		{"NUL in args", func(s *LlamaCppSettings) { s.Options = map[string]ModelOptions{"m": {Args: "a\x00b"}} }, `options for "m": args must not contain a NUL character`},
@@ -65,6 +67,13 @@ func TestSettingsValidateNamesTheField(t *testing.T) {
 	ok := DefaultSettings()
 	ok.ModelsDir, ok.EmbeddingModel, ok.IdleUnloadMinutes = settingsPtr(abs), settingsPtr("nomic"), nil
 	ok.Options["m"] = ModelOptions{Args: `--temp 0.7 --no-mmproj --alias "my model"`}
+	for _, n := range []int{0, 8192} {
+		ok.VRAMHeadroomMiB = settingsPtr(n)
+		if err := ok.Validate(); err != nil {
+			t.Fatalf("vramHeadroomMiB %d rejected: %v", n, err)
+		}
+	}
+	ok.VRAMHeadroomMiB = nil
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("valid value rejected: %v", err)
 	}
@@ -243,14 +252,16 @@ func TestSettingsKey(t *testing.T) {
 		change              func(*LlamaCppSettings)
 		chatDiff, embedDiff bool
 	}{
-		"the same settings": {func(*LlamaCppSettings) {}, false, false},
-		"args":              {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Args: "--jinja"} }, true, true},
-		"context":           {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Context: settingsPtr(4096)} }, true, false},
-		"placement":         {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Placement: "cpu"} }, true, false},
-		"speculative":       {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Speculative: "off"} }, true, false},
-		"kv cache":          {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{KVCache: "f16"} }, true, false},
-		"kv cache auto":     {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{KVCache: "auto"} }, false, false},
-		"models folder":     {func(s *LlamaCppSettings) { s.ModelsDir = settingsPtr(`E:\models`) }, true, true},
+		"the same settings":       {func(*LlamaCppSettings) {}, false, false},
+		"args":                    {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Args: "--jinja"} }, true, true},
+		"context":                 {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Context: settingsPtr(4096)} }, true, false},
+		"placement":               {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Placement: "cpu"} }, true, false},
+		"speculative":             {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{Speculative: "off"} }, true, false},
+		"kv cache":                {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{KVCache: "f16"} }, true, false},
+		"kv cache auto":           {func(s *LlamaCppSettings) { s.Options["m"] = ModelOptions{KVCache: "auto"} }, false, false},
+		"headroom":                {func(s *LlamaCppSettings) { s.VRAMHeadroomMiB = settingsPtr(1024) }, true, false},
+		"headroom at its default": {func(s *LlamaCppSettings) { s.VRAMHeadroomMiB = settingsPtr(384) }, false, false},
+		"models folder":           {func(s *LlamaCppSettings) { s.ModelsDir = settingsPtr(`E:\models`) }, true, true},
 		"another model's options": {func(s *LlamaCppSettings) {
 			s.Options["other"] = ModelOptions{Args: "--x 1", Context: settingsPtr(8192), Placement: "cpu", Speculative: "off"}
 		}, false, false},
@@ -299,5 +310,26 @@ func TestSettingsNullContextIsAuto(t *testing.T) {
 	}
 	if c, p := s.Resolve("").Size("m"); c != 0 || p != "auto" {
 		t.Errorf("Size = %d %q, want 0 auto", c, p)
+	}
+}
+
+func TestSettingsVRAMHeadroomDefaultsWhenMissing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		json string
+		want int
+	}{
+		"without the key": {`{"options":{}}`, DefaultVRAMHeadroomMiB},
+		"with 0":          {`{"options":{},"vramHeadroomMiB":0}`, 0},
+		"with 1024":       {`{"options":{},"vramHeadroomMiB":1024}`, 1024},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s LlamaCppSettings
+			if err := json.Unmarshal([]byte(tc.json), &s); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Resolve("").VRAMHeadroomMiB; got != tc.want {
+				t.Fatalf("VRAMHeadroomMiB = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }

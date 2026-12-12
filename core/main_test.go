@@ -667,6 +667,12 @@ func TestPlanModel(t *testing.T) {
 					spec.CacheV, err, tc.kind, tc.k, tc.v)
 			}
 		}
+		headroom := 8192
+		roomy := llamacpp.LlamaCppSettings{VRAMHeadroomMiB: &headroom, Options: map[string]llamacpp.ModelOptions{}}.Resolve("")
+		spec, err := planModel(roomy, kvHeavy, "heavy", false, gpu12, plain(llamaserver.New(nil, nil).Needs), logger, true)
+		if err != nil || spec.Placement.Kind == engine.PlaceGPU {
+			t.Fatalf("with 8 GiB kept free: placement %+v, err %v, want not the GPU", spec.Placement, err)
+		}
 	})
 }
 
@@ -686,17 +692,31 @@ func TestExpertsMargin(t *testing.T) {
 		"experts on a live GPU":  {experts, live, 1086, 1},
 		"the GPU placement":      {engine.Spec{}, live, 0, 0},
 		"an embedding spec":      {embedding, live, 0, 0},
-		"a GPU that is not live": {experts, notLive, 0, 0},
-		"no GPU":                 {experts, hw.Report{}, 0, 0},
+		"a GPU that is not live": {experts, notLive, 384, 0},
+		"no GPU":                 {experts, hw.Report{}, 384, 0},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
-			got := expertsMargin(tc.spec, tc.r, func() uint64 { calls++; return 11444 * mib })
+			got := expertsMargin(tc.spec, tc.r, 384, func() uint64 { calls++; return 11444 * mib })
 			if got != tc.want || calls != tc.calls {
 				t.Fatalf("margin = %d after %d calls, want %d after %d", got, calls, tc.want, tc.calls)
 			}
 		})
+	}
+}
+
+func TestExpertsMarginFollowsTheHeadroom(t *testing.T) {
+	experts := engine.Spec{Placement: engine.Placement{Kind: engine.PlaceExperts}}
+	notLive := hw.Report{GPU: &hw.GPU{FreeBytes: 3742 << 20}}
+	if got := expertsMargin(experts, notLive, 0, func() uint64 { t.Fatal("engineFree called"); return 0 }); got != 1 {
+		t.Fatalf("margin = %d, want 1 for a headroom of 0", got)
+	}
+}
+
+func TestDefaultHeadroomMatchesTheEngine(t *testing.T) {
+	if llamacpp.DefaultVRAMHeadroomMiB != llamaserver.FitMarginMiB {
+		t.Fatalf("default headroom = %d MiB, want the engine's %d", llamacpp.DefaultVRAMHeadroomMiB, llamaserver.FitMarginMiB)
 	}
 }
 

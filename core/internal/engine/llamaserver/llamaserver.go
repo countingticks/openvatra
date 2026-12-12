@@ -106,13 +106,14 @@ func (e *Engine) Describe() seam.Descriptor {
 const FitMarginMiB = 384
 
 // FitMargin is the margin, in MiB, for a build that reports engineFree bytes free where available really are: its fit
-// doesn't see other programs, so what it wrongly counts as free is added (decision 78). FitMarginMiB when it reports
-// no more than that, or nothing (0).
-func FitMargin(engineFree, available uint64) int {
+// doesn't see other programs, so what it wrongly counts as free is added to headroomMiB (decision 78). headroomMiB
+// when it reports no more than that, or nothing (0). Never below 1: Spec.FitMarginMiB 0 means FitMarginMiB.
+func FitMargin(engineFree, available uint64, headroomMiB int) int {
+	margin := max(headroomMiB, 1)
 	if engineFree <= available {
-		return FitMarginMiB
+		return margin
 	}
-	return FitMarginMiB + int((engineFree-available+1<<20-1)>>20)
+	return margin + int((engineFree-available+1<<20-1)>>20)
 }
 
 // CacheRAM is the RAM prompt cache, in MiB, for a chat model that needs needBytes of RAM: a quarter of the RAM the

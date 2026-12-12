@@ -20,9 +20,12 @@ const ID = "provider.llamacpp"
 type LlamaCppSettings struct {
 	ModelsDir *string `json:"modelsDir"` // nil = %USERPROFILE%\OpenVatra\Models
 	// EmbeddingModel is a model id; nil means Automatic. Only an embedding model counts (see models.ResolveEmbedding).
-	EmbeddingModel    *string                 `json:"embeddingModel"`
-	IdleUnloadMinutes *int                    `json:"idleUnloadMinutes"` // nil = never
-	Options           map[string]ModelOptions `json:"options"`
+	EmbeddingModel    *string `json:"embeddingModel"`
+	IdleUnloadMinutes *int    `json:"idleUnloadMinutes"` // nil = never
+	// VRAMHeadroomMiB is the video memory core keeps free for other programs; nil = DefaultVRAMHeadroomMiB. A pointer so a
+	// section stored before this field is not read as 0 (decision 82).
+	VRAMHeadroomMiB *int                    `json:"vramHeadroomMiB,omitempty"`
+	Options         map[string]ModelOptions `json:"options"`
 }
 
 // ModelOptions are one model's own settings.
@@ -42,6 +45,12 @@ type ModelOptions struct {
 	// GPU). The -ctk and -ctv arguments win over it.
 	KVCache string `json:"kvCache,omitempty" enum:"auto,f16,q8_0,q4_0"`
 }
+
+// The VRAM headroom core leaves free, in MiB: the default (what llama.cpp's fit leaves too) and the most a user may set.
+const (
+	DefaultVRAMHeadroomMiB = 384
+	MaxVRAMHeadroomMiB     = 8192
+)
 
 // The context sizes a user may set.
 const (
@@ -79,6 +88,9 @@ func (s LlamaCppSettings) Validate() error {
 	}
 	if n := s.IdleUnloadMinutes; n != nil && (*n < 1 || *n > 1440) {
 		return errors.New("idleUnloadMinutes must be between 1 and 1440")
+	}
+	if n := s.VRAMHeadroomMiB; n != nil && (*n < 0 || *n > MaxVRAMHeadroomMiB) {
+		return fmt.Errorf("vramHeadroomMiB must be between 0 and %d", MaxVRAMHeadroomMiB)
 	}
 	if s.Options == nil {
 		return errors.New("options must be an object")
@@ -124,6 +136,7 @@ func (s LlamaCppSettings) Validate() error {
 type Resolved struct {
 	ModelsDir, EmbeddingModel string
 	IdleUnloadMinutes         int // 0 = never
+	VRAMHeadroomMiB           int
 	args                      map[string][]string
 	sizes                     map[string]size
 	speculativeOff            map[string]bool
@@ -150,6 +163,10 @@ func (s LlamaCppSettings) Resolve(home string) Resolved {
 	}
 	if s.IdleUnloadMinutes != nil {
 		r.IdleUnloadMinutes = *s.IdleUnloadMinutes
+	}
+	r.VRAMHeadroomMiB = DefaultVRAMHeadroomMiB
+	if s.VRAMHeadroomMiB != nil {
+		r.VRAMHeadroomMiB = *s.VRAMHeadroomMiB
 	}
 	for id, o := range s.Options {
 		// Text that does not split only gets here by skipping Validate; such a model runs with no arguments.
@@ -222,14 +239,15 @@ func (r Resolved) KVCache(id string) string {
 }
 
 // Key is what model id's server starts with from these settings, so a loaded model whose key changed reloads. A chat
-// server takes the models folder, its args, size, speculative and KV cache; an embedding server only the folder and
-// its args.
+// server takes the models folder, its args, size, speculative, KV cache and VRAM headroom; an embedding server only
+// the folder and its args.
 // Args are joined with \x01 and fields with \x00, so ["-a b"] and ["-a", "b"] differ.
 func (r Resolved) Key(id string, embedding bool) string {
 	fields := []string{r.ModelsDir, strings.Join(r.args[id], "\x01")}
 	if !embedding {
 		context, placement := r.Size(id)
-		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id), r.KVCache(id))
+		fields = append(fields, strconv.Itoa(context), placement, r.Speculative(id), r.KVCache(id),
+			strconv.Itoa(r.VRAMHeadroomMiB))
 	}
 	return strings.Join(fields, "\x00")
 }

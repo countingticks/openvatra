@@ -1647,6 +1647,12 @@
               "$ref": "#/components/schemas/ModelOptions"
             },
             "type": "object"
+          },
+          "vramHeadroomMiB": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
