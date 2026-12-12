@@ -87,6 +87,10 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	if err != nil {
 		return provider.Result{}, err
 	}
+	var thinkingBudget *int
+	if p.cfg.ThinkingBudget != nil {
+		thinkingBudget = p.cfg.ThinkingBudget(req.Model)
+	}
 	l, release, err := p.acquire(ctx, provider.KindChat, req.Model)
 	if err != nil {
 		return provider.Result{}, err
@@ -103,6 +107,11 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 	}
 	if req.MaxOut > 0 {
 		body["max_tokens"] = req.MaxOut
+	}
+	if thinkingBudget != nil {
+		// llama.cpp ignores these for a model without thinking tags and while thinking is off.
+		body["thinking_budget_tokens"] = *thinkingBudget
+		body["reasoning_budget_message"] = "Answer now."
 	}
 	kwargs := map[string]any{}
 	if req.NoThinking {

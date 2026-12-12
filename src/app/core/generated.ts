@@ -814,6 +814,7 @@ export type ModelOptions = {
   kvCache?: 'auto' | 'f16' | 'q8_0' | 'q4_0'
   placement?: 'auto' | 'gpu' | 'experts' | 'layers' | 'cpu'
   speculative?: 'auto' | 'off'
+  thinkingBudget?: number | null
 }
 export type LlamaCppSettings = {
   embeddingModel: string | null

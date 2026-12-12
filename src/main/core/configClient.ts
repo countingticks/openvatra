@@ -21,6 +21,7 @@ export type ModelOptions = {
   placement?: 'auto' | 'gpu' | 'experts' | 'layers' | 'cpu'
   speculative?: 'auto' | 'off'
   kvCache?: 'auto' | 'f16' | 'q8_0' | 'q4_0'
+  thinkingBudget?: number | null
 }
 
 /** The provider.llamacpp section: where the models are and how they run. */

@@ -39,6 +39,10 @@ func TestSettingsValidateNamesTheField(t *testing.T) {
 		{"empty embeddingModel", func(s *LlamaCppSettings) { s.EmbeddingModel = settingsPtr("") }, "embeddingModel must not be empty"},
 		{"idle 0", func(s *LlamaCppSettings) { s.IdleUnloadMinutes = settingsPtr(0) }, "idleUnloadMinutes must be between 1 and 1440"},
 		{"idle 1441", func(s *LlamaCppSettings) { s.IdleUnloadMinutes = settingsPtr(1441) }, "idleUnloadMinutes must be between 1 and 1440"},
+		{"thinking budget -1", func(s *LlamaCppSettings) { s.Options = map[string]ModelOptions{"m": {ThinkingBudget: settingsPtr(-1)}} }, `options for "m": thinkingBudget must be between 0 and 32768`},
+		{"thinking budget 32769", func(s *LlamaCppSettings) {
+			s.Options = map[string]ModelOptions{"m": {ThinkingBudget: settingsPtr(32769)}}
+		}, `options for "m": thinkingBudget must be between 0 and 32768`},
 		{"headroom -1", func(s *LlamaCppSettings) { s.VRAMHeadroomMiB = settingsPtr(-1) }, "vramHeadroomMiB must be between 0 and 8192"},
 		{"headroom 8193", func(s *LlamaCppSettings) { s.VRAMHeadroomMiB = settingsPtr(8193) }, "vramHeadroomMiB must be between 0 and 8192"},
 		{"nil options", func(s *LlamaCppSettings) { s.Options = nil }, "options must be an object"},
@@ -192,6 +196,10 @@ func TestSettingsValidateContextAndPlacement(t *testing.T) {
 		{"kvCache q8_0", ModelOptions{KVCache: "q8_0"}, ""},
 		{"kvCache q4_0", ModelOptions{KVCache: "q4_0"}, ""},
 		{"kvCache empty", ModelOptions{KVCache: ""}, ""},
+		{"thinkingBudget -1", ModelOptions{ThinkingBudget: settingsPtr(-1)}, `options for "m": thinkingBudget must be between 0 and 32768`},
+		{"thinkingBudget 32769", ModelOptions{ThinkingBudget: settingsPtr(32769)}, `options for "m": thinkingBudget must be between 0 and 32768`},
+		{"thinkingBudget 0", ModelOptions{ThinkingBudget: settingsPtr(0)}, ""},
+		{"thinkingBudget 32768", ModelOptions{ThinkingBudget: settingsPtr(32768)}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -329,6 +337,32 @@ func TestSettingsVRAMHeadroomDefaultsWhenMissing(t *testing.T) {
 			}
 			if got := s.Resolve("").VRAMHeadroomMiB; got != tc.want {
 				t.Fatalf("VRAMHeadroomMiB = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSettingsThinkingBudget(t *testing.T) {
+	for name, tc := range map[string]struct {
+		json string
+		want *int
+	}{
+		"null":    {`{"options":{"m":{"thinkingBudget":null}}}`, nil},
+		"missing": {`{"options":{"m":{}}}`, nil},
+		"0":       {`{"options":{"m":{"thinkingBudget":0}}}`, settingsPtr(0)},
+		"1024":    {`{"options":{"m":{"thinkingBudget":1024}}}`, settingsPtr(1024)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s LlamaCppSettings
+			if err := json.Unmarshal([]byte(tc.json), &s); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Validate(); err != nil {
+				t.Fatalf("rejected: %v", err)
+			}
+			got := s.Resolve("").ThinkingBudget("m")
+			if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+				t.Fatalf("ThinkingBudget = %v, want %v", got, tc.want)
 			}
 		})
 	}
