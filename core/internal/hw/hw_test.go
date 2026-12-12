@@ -170,6 +170,10 @@ func TestSystemCalls(t *testing.T) {
 	if free, err := DiskFree(t.TempDir()); err != nil || free == 0 {
 		t.Fatalf("DiskFree = %d, %v", free, err)
 	}
+	if _, err := videoAdapters(); err != nil { // a CI machine may have none, which is not an error
+		t.Fatalf("videoAdapters: %v", err)
+	}
+	_, _ = videoMemoryUsed() // CI may have no GPU counters; it must not panic
 	if _, err := DiskFree(`Q:\does\not\exist`); err == nil {
 		t.Fatal("DiskFree on a missing drive should fail")
 	}

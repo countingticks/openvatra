@@ -38,6 +38,9 @@ type GPU struct {
 	Vendor     string `json:"vendor"`
 	TotalBytes uint64 `json:"totalBytes"`
 	FreeBytes  uint64 `json:"freeBytes"`
+	// Live: FreeBytes is what Windows says is free now. False means llama.cpp's own number, which doesn't see
+	// other programs.
+	Live bool `json:"-"`
 }
 
 // CPU is what core reads of the processor. Cores are physical cores; PerformanceCores is 0 unless the CPU is hybrid
