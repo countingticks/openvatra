@@ -17,7 +17,7 @@ type Hardware interface {
 // "no GPU" is an answer the UI shows, not a broken request.
 func hardwareRoutes(h Hardware) []Route {
 	return []Route{
-		JSON(http.MethodGet, "/api/hardware", UI, "getHardware", "The PC's hardware, as last measured",
+		JSON(http.MethodGet, "/api/hardware", UI, "getHardware", "The PC's hardware, with the video memory that is free now",
 			func(context.Context, struct{}) (hw.Report, error) { return h.Get(), nil }),
 		JSON(http.MethodPost, "/api/hardware/refresh", UI, "refreshHardware", "Measure the PC's hardware again",
 			func(context.Context, struct{}) (hw.Report, error) { return h.Refresh(), nil }),

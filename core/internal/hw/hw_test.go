@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseDevicesRealOutput(t *testing.T) {
@@ -98,10 +99,13 @@ func fakeChecker(path *string, out string, listErr error) (*Checker, *int) {
 	}
 	c.ram = func() (uint64, error) { return 32 << 30, nil }
 	c.cores = func() (CPU, error) { return CPU{}, nil }
+	// No live numbers unless a test sets them: reports then carry llama.cpp's own.
+	c.adapters = func() ([]adapter, error) { return nil, errors.New("no adapters") }
+	c.used = func() (map[uint64]uint64, error) { return nil, errors.New("no counters") }
 	return c, &runs
 }
 
-func TestCheckerCachesUntilRefresh(t *testing.T) {
+func TestCheckerListsDevicesOnce(t *testing.T) {
 	path := `C:\engine\llama-server.exe`
 	c, runs := fakeChecker(&path, "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n", nil)
 
@@ -115,8 +119,124 @@ func TestCheckerCachesUntilRefresh(t *testing.T) {
 	}
 	c.Refresh()
 	c.Get()
-	if *runs != 2 {
-		t.Fatalf("runs after Refresh = %d, want 2", *runs)
+	if *runs != 1 {
+		t.Fatalf("runs after Refresh with nothing changed = %d, want 1", *runs)
+	}
+}
+
+const rtx = "  Vulkan0: NVIDIA GeForce RTX 4070 (12000 MiB, 11000 MiB free)\n"
+
+// live gives c one adapter of the RTX with 11900 MiB, a movable amount in use and a clock that tests move.
+func live(c *Checker, used *uint64, clock *time.Time) {
+	c.adapters = func() ([]adapter, error) {
+		return []adapter{{luid: 1, name: "NVIDIA GeForce RTX 4070", dedicatedBytes: 11900 * mib}}, nil
+	}
+	c.used = func() (map[uint64]uint64, error) { return map[uint64]uint64{1: *used}, nil }
+	c.now = func() time.Time { return *clock }
+}
+
+func TestCheckerRelistsWhenSomethingChanged(t *testing.T) {
+	path := `C:\engine\llama-server.exe`
+	t.Run("adapters changed", func(t *testing.T) {
+		c, runs := fakeChecker(&path, rtx, nil)
+		luid := uint64(1)
+		c.adapters = func() ([]adapter, error) { return []adapter{{luid: luid, name: "x"}}, nil }
+		c.Get()
+		c.Refresh()
+		if *runs != 1 {
+			t.Fatalf("runs = %d, want 1", *runs)
+		}
+		luid = 2
+		c.Refresh()
+		if *runs != 2 {
+			t.Fatalf("runs after the adapters changed = %d, want 2", *runs)
+		}
+	})
+	t.Run("last listing failed", func(t *testing.T) {
+		c, runs := fakeChecker(&path, "", errors.New("exit status 1"))
+		c.Get()
+		c.Get()
+		if *runs != 1 {
+			t.Fatalf("a failed listing was repeated by Get: runs = %d", *runs)
+		}
+		c.Refresh()
+		if *runs != 2 {
+			t.Fatalf("runs after Refresh = %d, want 2", *runs)
+		}
+	})
+	t.Run("engine path changed", func(t *testing.T) {
+		p := path
+		c, _ := fakeChecker(&p, rtx, nil)
+		var listed []string
+		c.listDevices = func(_ context.Context, path string) ([]byte, error) {
+			listed = append(listed, path)
+			return []byte(rtx), nil
+		}
+		c.Get()
+		p = `C:\other\llama-server.exe`
+		c.Get()
+		if !reflect.DeepEqual(listed, []string{path, p}) {
+			t.Fatalf("listed with %v", listed)
+		}
+	})
+}
+
+func TestCheckerFreeMemoryFollowsUse(t *testing.T) {
+	path := `C:\engine\llama-server.exe`
+	c, runs := fakeChecker(&path, rtx, nil)
+	used := uint64(1000 * mib)
+	clock := time.Unix(1000, 0)
+	live(c, &used, &clock)
+
+	r := c.Get()
+	if r.GPU == nil || !r.GPU.Live || r.GPU.FreeBytes != 10900*mib || r.GPU.TotalBytes != 12000*mib {
+		t.Fatalf("report = %+v", r.GPU)
+	}
+	used = 5000 * mib
+	clock = clock.Add(500 * time.Millisecond)
+	if got := c.Get().GPU.FreeBytes; got != 10900*mib {
+		t.Fatalf("free after 500 ms = %d MiB, want the old 10900", got/mib)
+	}
+	if got := c.Refresh().GPU.FreeBytes; got != 6900*mib {
+		t.Fatalf("free after Refresh = %d MiB, want 6900", got/mib)
+	}
+	used = 2000 * mib
+	clock = clock.Add(time.Second)
+	if got := c.Get().GPU.FreeBytes; got != 9900*mib {
+		t.Fatalf("free after 1 s = %d MiB, want 9900", got/mib)
+	}
+	if *runs != 1 {
+		t.Fatalf("runs = %d, want 1", *runs)
+	}
+}
+
+func TestCheckerLiveFailureKeepsLlamaCppsNumber(t *testing.T) {
+	path := `C:\engine\llama-server.exe`
+	c, _ := fakeChecker(&path, rtx, nil)
+	used := uint64(1000 * mib)
+	clock := time.Unix(1000, 0)
+	live(c, &used, &clock)
+	c.used = func() (map[uint64]uint64, error) { return nil, errors.New("no counters") }
+
+	r := c.Get()
+	if r.GPU == nil || r.GPU.Live || r.GPU.FreeBytes != 11000*mib || r.Error != "" {
+		t.Fatalf("report = %+v, error %q", r.GPU, r.Error)
+	}
+	live(c, &used, &clock)
+	clock = clock.Add(time.Second)
+	if r := c.Get(); r.GPU == nil || !r.GPU.Live || r.GPU.FreeBytes != 10900*mib {
+		t.Fatalf("report after a good reading = %+v", r.GPU)
+	}
+}
+
+func TestCheckerReportsDoNotShareTheirGPU(t *testing.T) {
+	path := `C:\engine\llama-server.exe`
+	c, _ := fakeChecker(&path, rtx, nil)
+	first := c.Get()
+	want := first.GPU.FreeBytes
+	first.GPU.FreeBytes = 1
+	if got := c.Get().GPU.FreeBytes; got != want {
+		t.Fatalf("free = %d, want %d", got, want)
 	}
 }
 
@@ -170,6 +290,10 @@ func TestSystemCalls(t *testing.T) {
 	if free, err := DiskFree(t.TempDir()); err != nil || free == 0 {
 		t.Fatalf("DiskFree = %d, %v", free, err)
 	}
+	if _, err := videoAdapters(); err != nil { // a CI machine may have none, which is not an error
+		t.Fatalf("videoAdapters: %v", err)
+	}
+	_, _ = videoMemoryUsed() // CI may have no GPU counters; it must not panic
 	if _, err := DiskFree(`Q:\does\not\exist`); err == nil {
 		t.Fatal("DiskFree on a missing drive should fail")
 	}

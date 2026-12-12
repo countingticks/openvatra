@@ -21,4 +21,10 @@ func DiskFree(dir string) (uint64, error) { return 0, errUnsupported }
 // CUDAVersion is the newest CUDA version the NVIDIA driver supports; 0 off Windows.
 func CUDAVersion() int { return 0 }
 
+func videoAdapters() ([]adapter, error) { return nil, errUnsupported }
+
+func videoMemoryUsed() (map[uint64]uint64, error) { return nil, errUnsupported }
+
+func readCounter(path string) ([]counterValue, error) { return nil, errUnsupported }
+
 func hideWindow(cmd *exec.Cmd) {}
