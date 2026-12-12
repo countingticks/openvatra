@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
 import type { LlamaServerSettings } from '@app/core/generated'
 import { settingsClosed, settingsOpened } from '@app/store/uiSlice'
@@ -87,6 +87,7 @@ const writes = (http: FakeCoreHttp, method: string, path: string): number =>
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('GpuCard', () => {
@@ -405,22 +406,10 @@ describe('useFreshHardware', () => {
   const advance = async (ms: number): Promise<void> => {
     await act(() => vi.advanceTimersByTimeAsync(ms))
   }
-  const focus = (): Promise<void> =>
-    act(async () => {
-      window.dispatchEvent(new Event('focus'))
-    })
-  const blur = (): Promise<void> =>
-    act(async () => {
-      window.dispatchEvent(new Event('blur'))
-    })
-
-  // The window starts without focus, so no polling runs until a test focuses it.
-  beforeEach(() => {
-    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
-  })
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
+  // Before the card shows, so that its polling timer is a fake one; the clock still moves, which `findBy` needs.
+  const fakeClock = (): void => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  }
 
   it('asks for fresh numbers once when the section opens', async () => {
     const { coreHttp } = show()
@@ -477,42 +466,31 @@ describe('useFreshHardware', () => {
     expect(refreshes(coreHttp)).toBe(2)
   })
 
-  it('reads the hardware at once on focus, then every 3 s while focused', async () => {
+  it('reads the hardware every 3 s, also while the window has no focus', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    fakeClock()
     const { coreHttp } = show()
     await card()
     await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
     const before = reads(coreHttp)
 
-    await focus()
+    await advance(3000)
     expect(reads(coreHttp)).toBe(before + 1)
     await advance(3000)
     expect(reads(coreHttp)).toBe(before + 2)
-    await advance(3000)
-    expect(reads(coreHttp)).toBe(before + 3)
-  })
-
-  it('stops reading after blur, and reads at once when focus comes back', async () => {
-    const { coreHttp } = show()
-    await card()
-    await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-    await focus()
-    await blur()
-    const blurred = reads(coreHttp)
-
-    await advance(10000)
-    expect(reads(coreHttp)).toBe(blurred)
-    await focus()
-    expect(reads(coreHttp)).toBe(blurred + 1)
   })
 
   it('stops reading once Settings is closed', async () => {
+    fakeClock()
     const { coreHttp, store } = show()
     await card()
     await waitFor(() => expect(refreshes(coreHttp)).toBe(1))
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-    await focus()
+    const open = reads(coreHttp)
+    await advance(3000)
+    expect(reads(coreHttp)).toBe(open + 1)
     act(() => {
       store.dispatch(settingsClosed())
     })
@@ -523,19 +501,16 @@ describe('useFreshHardware', () => {
   })
 
   it('shows the memory other programs take after the next poll', async () => {
+    fakeClock()
     const { coreHttp } = show()
     await card()
     await screen.findByRole('img', { name: /other apps 1\.0 GB/ })
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-    await focus()
     coreHttp.answer('/api/hardware', {
       ...exampleHardware,
       gpu: { ...exampleHardware.gpu, freeBytes: 8 * gib }
     })
 
     await advance(3000)
-    // The answer's body is read outside the fake clock, so the bar is awaited on real timers.
-    vi.useRealTimers()
     expect(await screen.findByRole('img', { name: /other apps 4\.0 GB/ })).toBeInTheDocument()
   })
 })
