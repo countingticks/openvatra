@@ -2032,6 +2032,10 @@
           },
           "tokensPerSecond": {
             "type": "number"
+          },
+          "truncated": {
+            "description": "the answer reached the longest length the chat allows, thinking included",
+            "type": "boolean"
           }
         },
         "required": [

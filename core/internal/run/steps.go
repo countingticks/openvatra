@@ -257,6 +257,10 @@ func (e *Engine) ask(w *worker, st State, p profile.Profile) (State, stepOutcome
 	}
 	stats := statsOf(usage, plan.Tokens, parts, elapsed, contextSize, w.live.reasoningMs())
 	stats.SearchTokens, stats.Looped = plan.Parts.Search, looped
+	// Running into the context (no MaxOut) is not the chat's own limit, so it stays unmarked.
+	if res.Stop == provider.StopLength && plan.Request.MaxOut > 0 {
+		stats.Truncated, cutShort = true, true
+	}
 	if _, err := e.appendCompleted(w.ctx, st, withSearch(parts), cutShort, stats); err != nil {
 		return st, stepOutcome{end: true, err: w.ctxErr(err)}
 	}

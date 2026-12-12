@@ -327,6 +327,7 @@ type MessageStats struct {
 	ContextSize     int     `json:"contextSize"`
 	SearchTokens    int     `json:"searchTokens,omitempty" doc:"estimated tokens of the web results in this answer's prompt"`
 	Looped          bool    `json:"looped,omitempty" doc:"the model repeated itself; the repeats were cut and it was asked once more to go on"`
+	Truncated       bool    `json:"truncated,omitempty" doc:"the answer reached the longest length the chat allows, thinking included"`
 }
 
 // MessageCompleted stores an answer. Partial means the text stopped early (stop, or failure mid-answer).

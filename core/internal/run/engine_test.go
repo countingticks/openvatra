@@ -3558,6 +3558,50 @@ func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 	}
 }
 
+func TestAnswerThatReachesTheLongestLengthIsMarkedTruncated(t *testing.T) {
+	custom := event.ChatOptions{Thinking: true, Effort: "medium", Preset: "custom", Sampling: &event.ChatSampling{MaxTokens: ptr(16)}}
+	for _, tc := range []struct {
+		name    string
+		options event.ChatOptions
+		turn    providertest.Turn
+		want    bool
+		text    string
+		reason  string
+	}{
+		{"text cut at maxTokens", custom, providertest.Turn{Text: []string{"cut off"}, Stop: provider.StopLength}, true, "cut off", ""},
+		{"only reasoning", custom, providertest.Turn{Reasoning: []string{"thinking on"}, Stop: provider.StopLength}, true, "", "thinking on"},
+		{"default options, same turn", event.DefaultChatOptions(), providertest.Turn{Text: []string{"cut off"}, Stop: provider.StopLength}, false, "cut off", ""},
+		{"maxTokens and a normal end", custom, providertest.Turn{Text: []string{"whole"}}, false, "whole", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, tc.turn)
+			o := tc.options
+			ref := f.start(Spec{Model: "m1", Text: "hi", RequestID: "r1", Options: &o})
+			if got := f.finished(ref.RunID).State; got != "done" {
+				t.Fatalf("run %s", got)
+			}
+			c := completedOf(t, f, ref.RunID)
+			if c.Partial != tc.want || c.Stats.Truncated != tc.want || partText(c.Parts, "text") != tc.text ||
+				partText(c.Parts, "reasoning") != tc.reason {
+				t.Errorf("completed partial=%t truncated=%t parts %+v", c.Partial, c.Stats.Truncated, c.Parts)
+			}
+		})
+	}
+}
+
+func TestAnswerThatLoopedAndThenReachedTheLongestLengthHasBothFlags(t *testing.T) {
+	f := newFixture(t, providertest.Turn{Text: looping("Intro. ")}, providertest.Turn{Text: []string{". More"}, Stop: provider.StopLength})
+	o := event.ChatOptions{Thinking: true, Effort: "medium", Preset: "custom", Sampling: &event.ChatSampling{MaxTokens: ptr(16)}}
+	ref := f.start(Spec{Model: "m1", Text: "hi", RequestID: "r1", Options: &o})
+	f.finished(ref.RunID)
+	if c := completedOf(t, f, ref.RunID); !c.Partial || !c.Stats.Looped || !c.Stats.Truncated {
+		t.Errorf("completed partial=%t looped=%t truncated=%t", c.Partial, c.Stats.Looped, c.Stats.Truncated)
+	}
+	if reqs := f.model.Requests(); len(reqs) < 2 || reqs[1].MaxOut != 16 {
+		t.Errorf("second request %+v", reqs)
+	}
+}
+
 func TestOptionsChangedMidRunApplyFromTheNextRun(t *testing.T) {
 	f := newFixture(t, answer("one"), answer("two"), answer("three"))
 	release := f.model.holdCall(1)

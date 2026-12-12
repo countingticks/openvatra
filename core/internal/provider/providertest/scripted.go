@@ -16,6 +16,7 @@ type Turn struct {
 	Usage     provider.Usage      // returned in Result.Usage
 	Err       error               // returned after the deltas; nil = a normal end
 	Hang      bool                // after the deltas, block until ctx is done, then return Stop = StopCancelled
+	Stop      provider.Stop       // what a turn that ends normally returns; the zero value is StopEnd
 }
 
 // Scripted is a provider.Chat that plays its turns in order, one per Complete call. It is safe for concurrent use.
@@ -74,7 +75,7 @@ func (s *Scripted) Complete(ctx context.Context, req provider.Request, emit func
 	if turn.Err != nil {
 		return provider.Result{Parts: parts, Usage: turn.Usage}, turn.Err
 	}
-	return provider.Result{Parts: parts, Usage: turn.Usage, Stop: provider.StopEnd}, nil
+	return provider.Result{Parts: parts, Usage: turn.Usage, Stop: turn.Stop}, nil
 }
 
 // Requests returns every request received, in order.

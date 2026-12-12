@@ -735,6 +735,8 @@ export type MessageStats = {
   /** estimated tokens of the web results in this answer's prompt */
   searchTokens?: number
   tokensPerSecond: number
+  /** the answer reached the longest length the chat allows, thinking included */
+  truncated?: boolean
 }
 export type TranscriptItem = {
   /** input: its files */
