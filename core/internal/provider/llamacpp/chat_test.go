@@ -269,6 +269,37 @@ func TestCompleteSendsMaxOutAndTemperature(t *testing.T) {
 	}
 }
 
+func TestCompleteSendsEverySamplingFieldThatIsSet(t *testing.T) {
+	keys := []string{"temperature", "top_p", "min_p", "repeat_penalty", "top_k", "seed"}
+	f := func(v float64) *float64 { return &v }
+	topK, seed := 0, int64(7)
+	for name, tc := range map[string]struct {
+		s    provider.Sampling
+		want map[string]string
+	}{
+		"all set": {
+			provider.Sampling{Temperature: f(0.5), TopP: f(0.9), MinP: f(0), RepeatPenalty: f(1.1), TopK: &topK, Seed: &seed},
+			map[string]string{"temperature": "0.5", "top_p": "0.9", "min_p": "0", "repeat_penalty": "1.1", "top_k": "0", "seed": "7"},
+		},
+		"none set": {provider.Sampling{}, map[string]string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}
+			req := hello()
+			req.Sampling = tc.s
+			if _, _, err := completeWith(t, up, req); err != nil {
+				t.Fatal(err)
+			}
+			m := requestKeys(t, up.bodies()[0])
+			for _, k := range keys {
+				if got, ok := m[k]; string(got) != tc.want[k] || ok != (tc.want[k] != "") {
+					t.Fatalf("%s = %q (present %v), want %q: %s", k, got, ok, tc.want[k], up.bodies()[0])
+				}
+			}
+		})
+	}
+}
+
 func TestCompleteSendsDRYOnlyWhenAsked(t *testing.T) {
 	for _, dry := range []bool{false, true} {
 		up := &upstream{handler: func(_ int, w http.ResponseWriter, _ *http.Request) { sse(w, `[DONE]`) }}

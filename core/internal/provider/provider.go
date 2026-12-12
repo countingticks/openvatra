@@ -160,7 +160,9 @@ type ToolSchema struct {
 
 // Sampling: nil means the provider's default.
 type Sampling struct {
-	Temperature, TopP *float64
+	Temperature, TopP, MinP, RepeatPenalty *float64
+	TopK                                   *int
+	Seed                                   *int64
 	// DRY penalises repeating a sequence already in the answer; the run asks with it after the answer looped.
 	DRY bool
 }
