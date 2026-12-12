@@ -246,3 +246,10 @@ func TestReportJSONLeavesCPUOut(t *testing.T) {
 		t.Fatalf("json = %s", b)
 	}
 }
+
+func TestCUDAVersion(t *testing.T) {
+	// CI has no NVIDIA driver, so 0 passes as well as a real version.
+	if v := CUDAVersion(); v != 0 && v < 1000 {
+		t.Fatalf("CUDAVersion() = %d, want 0 or at least 1000", v)
+	}
+}
