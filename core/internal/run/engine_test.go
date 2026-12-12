@@ -77,12 +77,17 @@ type counter struct {
 	mu    sync.Mutex
 	texts []string
 	err   error
+	// onFirst runs inside the first count, as the load that counting causes would; nil = nothing.
+	onFirst func()
 }
 
 func (c *counter) Count(_ context.Context, _ string, text string) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.texts = append(c.texts, text)
+	if len(c.texts) == 1 && c.onFirst != nil {
+		c.onFirst()
+	}
 	if c.err != nil {
 		return 0, c.err
 	}
@@ -1251,6 +1256,30 @@ func TestBudget(t *testing.T) {
 			t.Fatalf("prompt %v", got)
 		}
 	})
+}
+
+func TestRunUsesTheSizeTheModelLoadedWith(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error // the counter's
+		want int
+	}{
+		{"counting loads the model at a smaller size", nil, 4096},
+		{"a failing counter keeps the first lookup's size", errors.New("no tokenizer"), contextSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, providertest.Turn{Text: []string{"a"}})
+			f.counter.err = tc.err
+			f.counter.onFirst = func() { f.size = 4096 }
+			ref := f.send("hi", "req-1")
+			if fin := f.finished(ref.RunID); fin.State != "done" {
+				t.Fatalf("finished %+v", fin)
+			}
+			if got := f.storedAnswers()[0].Stats.ContextSize; got != tc.want {
+				t.Fatalf("stored context size = %d, want %d", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestContextUse(t *testing.T) {
