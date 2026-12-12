@@ -18,4 +18,7 @@ func cpuCores() (CPU, error) { return CPU{}, errUnsupported }
 // DiskFree is the space the current user may still write on the drive that holds dir.
 func DiskFree(dir string) (uint64, error) { return 0, errUnsupported }
 
+// CUDAVersion is the newest CUDA version the NVIDIA driver supports; 0 off Windows.
+func CUDAVersion() int { return 0 }
+
 func hideWindow(cmd *exec.Cmd) {}

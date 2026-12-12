@@ -54,6 +54,22 @@ func cpuCores() (CPU, error) {
 	return parseCores(buf[:n]), nil
 }
 
+var procCuDriverGetVersion = windows.NewLazySystemDLL("nvcuda.dll").NewProc("cuDriverGetVersion")
+
+// CUDAVersion is the newest CUDA version the NVIDIA driver supports (13050 = 13.5, 12040 = 12.4); 0 when there is
+// no NVIDIA driver or it can't be asked. cuInit is not needed for this call.
+func CUDAVersion() int {
+	// Find reports a missing DLL or proc as an error; Call would panic.
+	if procCuDriverGetVersion.Find() != nil {
+		return 0
+	}
+	var v int32 // the C int
+	if r, _, _ := procCuDriverGetVersion.Call(uintptr(unsafe.Pointer(&v))); r != 0 || v < 1 {
+		return 0
+	}
+	return int(v)
+}
+
 // DiskFree is the space the current user may still write on the drive that holds dir (quotas included).
 func DiskFree(dir string) (uint64, error) {
 	p, err := windows.UTF16PtrFromString(dir)
