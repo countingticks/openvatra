@@ -110,7 +110,25 @@ func best(gpus []GPU) *GPU {
 	return pick
 }
 
-// Checker measures once and keeps the result until Refresh, so opening the UI never waits on llama-server again.
+// usedMaxAge is how old the video memory reading may get before Get reads it again.
+const usedMaxAge = time.Second
+
+// slowPart is what changes rarely: RAM, CPU, llama.cpp's device list (with the engine path it came from) and the
+// DXGI adapters. listFailed keeps a failed listing from being repeated on every Get.
+type slowPart struct {
+	path       string
+	ram        uint64
+	cpu        CPU
+	devices    []GPU
+	adapters   []adapter
+	listFailed bool
+	// What the UI is told: memProblem for the RAM size, listProblem for the engine or its device list.
+	memProblem  bool
+	listProblem string
+}
+
+// Checker keeps the slow part until Refresh (or a new engine path) and the video memory in use for 1 s, so opening
+// the UI never waits on llama-server and the free memory shown is the memory of the moment.
 type Checker struct {
 	serverPath func() string // read live: the engine can change while core runs
 	log        *slog.Logger
@@ -118,78 +136,160 @@ type Checker struct {
 	listDevices func(ctx context.Context, path string) ([]byte, error)
 	ram         func() (uint64, error)
 	cores       func() (CPU, error)
+	adapters    func() ([]adapter, error)
+	used        func() (map[uint64]uint64, error)
+	now         func() time.Time
 
-	mu     sync.Mutex // held while measuring, so parallel requests share one run
-	cached *Report
+	mu       sync.Mutex // held while measuring, so parallel requests share one run
+	slow     *slowPart
+	usedNow  map[uint64]uint64 // nil when the last reading failed
+	usedAt   time.Time
+	haveUsed bool
+	// Whether the last adapter list or counter read failed, so a failure is logged once, not on every read.
+	adaptersFailing, usedFailing bool
+	listed                       bool // devices were just listed: the next report logs the check
 }
 
 // NewChecker returns a Checker that runs the llama-server at serverPath().
 func NewChecker(serverPath func() string, log *slog.Logger) *Checker {
-	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM, cores: cpuCores}
+	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM, cores: cpuCores,
+		adapters: videoAdapters, used: videoMemoryUsed, now: time.Now}
 }
 
-// Get returns the cached report, measuring first if there is none.
+// Get returns the report: the slow part is measured when there is none or the engine changed, the video memory in
+// use when the last reading is 1 s old.
 func (c *Checker) Get() Report {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cached != nil {
-		return *c.cached
+	path := c.serverPath()
+	slow := c.slow
+	if slow == nil || slow.path != path {
+		slow = c.measure(path, c.readAdapters(), true)
 	}
-	return c.measure()
+	if !c.haveUsed || c.now().Sub(c.usedAt) >= usedMaxAge {
+		c.readUsed()
+	}
+	return c.report(slow)
 }
 
-// Refresh measures again, e.g. after the engine changed.
+// Refresh measures again, e.g. after the engine changed. It lists the devices again (starting llama-server) only
+// when the path or the adapters changed or the last listing failed.
 func (c *Checker) Refresh() Report {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.measure()
+	path := c.serverPath()
+	adapters := c.readAdapters()
+	prev := c.slow
+	relist := prev == nil || prev.path != path || prev.listFailed || !sameAdapters(prev.adapters, adapters)
+	slow := c.measure(path, adapters, relist)
+	c.readUsed()
+	return c.report(slow)
 }
 
-// measure runs with c.mu held.
-func (c *Checker) measure() Report {
-	var r Report
-	var problems []string
+func sameAdapters(a, b []adapter) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].luid != b[i].luid {
+			return false
+		}
+	}
+	return true
+}
 
+// readAdapters lists the DXGI adapters; a failure only costs the live number.
+func (c *Checker) readAdapters() []adapter {
+	adapters, err := c.adapters()
+	if err != nil {
+		if !c.adaptersFailing {
+			c.log.Info("hardware check: video adapters unreadable", "err", err)
+		}
+		c.adaptersFailing = true
+		return nil
+	}
+	c.adaptersFailing = false
+	return adapters
+}
+
+// readUsed reads the video memory in use; a failure only costs the live number.
+func (c *Checker) readUsed() {
+	used, err := c.used()
+	if err != nil {
+		if !c.usedFailing {
+			c.log.Info("hardware check: video memory use unreadable", "err", err)
+		}
+		c.usedFailing = true
+		used = nil
+	} else {
+		c.usedFailing = false
+	}
+	c.usedNow, c.usedAt, c.haveUsed = used, c.now(), true
+}
+
+// report is the slow part and the live reading put together; every call makes its own GPU. Runs with c.mu held.
+func (c *Checker) report(s *slowPart) Report {
+	r := Report{RAMBytes: s.ram, CPU: s.cpu}
+	var problems []string
+	if s.memProblem {
+		problems = append(problems, "could not read the memory size")
+	}
+	if s.listProblem != "" {
+		problems = append(problems, s.listProblem)
+	}
+	r.Error = strings.Join(problems, "; ")
+	r.GPU = pickGPU(s.devices, s.adapters, c.usedNow)
+	if c.listed {
+		c.listed = false
+		if r.GPU == nil {
+			c.log.Info("hardware check: no GPU reported")
+		} else {
+			c.log.Info("hardware check", "gpu", r.GPU.Name, "vramMiB", r.GPU.TotalBytes/mib, "freeMiB", r.GPU.FreeBytes/mib,
+				"live", r.GPU.Live, "ramMiB", r.RAMBytes/mib)
+		}
+	}
+	return r
+}
+
+// measure runs with c.mu held. It lists the devices again only when relist is set, else it keeps the earlier list.
+func (c *Checker) measure(path string, adapters []adapter, relist bool) *slowPart {
+	s := &slowPart{path: path, adapters: adapters}
 	if ram, err := c.ram(); err != nil {
 		c.log.Warn("hardware check: memory size unreadable", "err", err)
-		problems = append(problems, "could not read the memory size")
+		s.memProblem = true
 	} else {
-		r.RAMBytes = ram
+		s.ram = ram
 	}
 
 	if cpu, err := c.cores(); err != nil {
 		c.log.Info("hardware check: CPU cores unreadable", "err", err)
 	} else {
-		r.CPU = cpu
+		s.cpu = cpu
 	}
 
-	path := c.serverPath()
-	configured := path != ""
-	if !configured {
-		problems = append(problems, "no engine is set yet")
-	} else {
+	switch {
+	case path == "":
+		s.listProblem = "no engine is set yet"
+	case !relist:
+		s.devices, s.listFailed, s.listProblem = c.slow.devices, c.slow.listFailed, c.slow.listProblem
+	default:
 		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 		out, err := c.listDevices(ctx, path)
 		cancel()
+		c.listed = true
 		if err != nil {
 			c.log.Warn("hardware check: listing devices failed", "path", path, "err", err)
-			problems = append(problems, "no GPU found: the engine could not list devices")
+			s.listProblem = "no GPU found: the engine could not list devices"
+			s.listFailed = true
 		} else {
-			r.GPU = best(ParseDevices(out))
-			if r.GPU == nil {
-				c.log.Info("hardware check: no GPU reported")
-			} else {
-				c.log.Info("hardware check", "gpu", r.GPU.Name, "vramMiB", r.GPU.TotalBytes/mib, "ramMiB", r.RAMBytes/mib)
-			}
+			s.devices = ParseDevices(out)
 		}
 	}
-
-	r.Error = strings.Join(problems, "; ")
 	// Before main sends the config there is no engine to ask; don't keep that answer past the next request.
-	if configured {
-		c.cached = &r
+	if path != "" {
+		c.slow = s
 	}
-	return r
+	return s
 }
 
 // parseCores reads the records GetLogicalProcessorInformationEx(RelationProcessorCore) returns. Each starts with

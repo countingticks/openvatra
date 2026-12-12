@@ -5083,7 +5083,7 @@
             "description": "Error."
           }
         },
-        "summary": "The PC's hardware, as last measured",
+        "summary": "The PC's hardware, with the video memory that is free now",
         "tags": [
           "hardware"
         ],
