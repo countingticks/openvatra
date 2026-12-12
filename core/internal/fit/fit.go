@@ -150,16 +150,17 @@ func Check(shape engine.Shape, r hw.Report, needs Needs, context int, placement 
 }
 
 // Loaded is the choice a running server has: the size, placement, cache pair and shape it was started with, at what
-// needs says it takes. It is labelled against the whole card, so what other programs hold never makes it too big
-// (decision 76).
+// needs says it takes. It is labelled by the rule it was planned with, on an empty card: what other programs hold never
+// makes it too big (decision 76), and neither does the 90% rule when a live reading planned it above that. A measured
+// experts row stays as it is, since it is what the server really took.
 func Loaded(spec engine.Spec, r hw.Report, needs Needs) Choice {
-	if r.GPU != nil {
+	if r.GPU != nil && r.GPU.Live {
 		gpu := *r.GPU
-		gpu.Live = false
+		gpu.FreeBytes, gpu.OwnBytes = gpu.TotalBytes, 0
 		r.GPU = &gpu
 	}
 	pair := CachePair{spec.CacheK, spec.CacheV}
-	f := fitter{shape: spec.Shape, r: r, needs: needs, pairs: []CachePair{pair}, pair: pair}
+	f := fitter{shape: spec.Shape, r: r, needs: needs, pairs: []CachePair{pair}, pair: pair, running: true}
 	placement, layers := PlacementName(spec.Placement), 0
 	if placement == PlaceLayers {
 		layers = spec.Placement.Layers
@@ -177,6 +178,8 @@ type fitter struct {
 	needs Needs
 	pairs []CachePair // the gpu placement's steps, never empty
 	pair  CachePair   // the pair every spec is built with
+	// running: the choice is a running server's, so its measurement is true whatever the budget.
+	running bool
 }
 
 // at is f building its specs with pair p.
@@ -276,7 +279,9 @@ func (f fitter) build(context int, placement string, layers int) Choice {
 		case "estimate":
 			res, tooBig = f.spreadExperts(res)
 		case "measured":
-			res = f.moveExperts(res)
+			if !f.running {
+				res = f.moveExperts(res)
+			}
 		}
 	}
 	if fit = f.label(res); tooBig {

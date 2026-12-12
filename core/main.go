@@ -269,8 +269,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// no NVIDIA answer: `auto` then probes with the bundled build (which lists NVIDIA cards too), and the report
 	// never waits for itself.
 	env.Older = func() string { return llamaserver.NewestOlder(*enginesDir, env.Tag) }
-	// Set below; Failed and the hardware report read it at call time. After a CUDA build failed to start in this run, every resolve (loads,
-	// Effective, the hardware probe, /api/engines) picks the bundled build instead.
+	// Set below; Failed and the hardware report read it at call time. After a CUDA build failed to start in this run,
+	// every resolve (loads, Effective, the hardware probe, /api/engines) picks the bundled build instead.
 	var llama *llamaserver.Engine
 	env.Failed = func() string {
 		if llama == nil {

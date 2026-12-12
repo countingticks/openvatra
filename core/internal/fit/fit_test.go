@@ -280,6 +280,25 @@ func TestFreeMemoryIsTheBudget(t *testing.T) {
 			t.Fatalf("choice = %+v, want the GPU at 32768, fits", got)
 		}
 	})
+	t.Run("a model planned above 90% of the card still fits once it runs", func(t *testing.T) {
+		r := live(24, 23.5, 0, 64)
+		if got := Check(big, r, needs, 16384, PlaceGPU, nil); got.Fit != FitFits {
+			t.Fatalf("planned: choice = %+v, want fits", got)
+		}
+		if got := Loaded(engine.Spec{Shape: big, Context: 16384}, r, needs); got.Fit != FitFits {
+			t.Fatalf("loaded: choice = %+v, want fits", got)
+		}
+	})
+	t.Run("a running model's measured experts stay measured", func(t *testing.T) {
+		// Above the empty card's 11.625 GiB, by less than its experts on the GPU: a plan would move some to RAM.
+		row := engine.Resources{VRAMBytes: 47 * gib / 4, RAMBytes: 12 * gib, Known: true, Source: "measured", TokensPerSecond: 24, GPUExpertLayers: 16}
+		spec := engine.Spec{Shape: qwen, Context: 65536, Placement: engine.Placement{Kind: engine.PlaceExperts}}
+		got := Loaded(spec, live(12, 1, 0, 32), func(engine.Spec) engine.Resources { return row })
+		if got.Source != "measured" || got.VRAMBytes != row.VRAMBytes || got.RAMBytes != row.RAMBytes ||
+			got.TokensPerSecond != 24 || got.GPUExpertLayers != 16 || got.ExpertLayers != 40 {
+			t.Fatalf("choice = %+v, want the measured row %+v", got, row)
+		}
+	})
 }
 
 func TestMeasuredExpertsMoveToFitTheFreeMemory(t *testing.T) {
