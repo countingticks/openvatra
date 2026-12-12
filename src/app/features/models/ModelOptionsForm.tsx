@@ -155,6 +155,7 @@ export function ModelOptionsForm({
           <FasterAnswers
             value={options?.speculative}
             onChange={(speculative) => onChange(withFields(options, { speculative }))}
+            turnedOff={model.context?.speculativeOff === true}
           />
         </div>
       )}

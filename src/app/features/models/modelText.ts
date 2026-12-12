@@ -110,8 +110,11 @@ function fitHint(choice: Choice, gpuTotalBytes: number | null, speculative: bool
   const speed =
     choice.tokensPerSecond > 0 ? ` · about ${tokens} ${tokens === 1 ? 'token' : 'tokens'} per second` : ''
   // A speed measured while Faster answers was on says so: it is not what the model does without it.
+  // When Auto turned itself off, the speed was measured without speculation, so it needs no such note.
   const basis =
-    speculative && choice.source === 'measured' && choice.tokensPerSecond > 0 ? ' on your recent answers' : ''
+    speculative && !choice.speculativeOff && choice.source === 'measured' && choice.tokensPerSecond > 0
+      ? ' on your recent answers'
+      : ''
   return line + measured + speed + basis
 }
 

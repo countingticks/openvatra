@@ -180,6 +180,12 @@ describe('fitFacts', () => {
       { source: 'measured', tokensPerSecond: 24 },
       false,
       '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second'
+    ],
+    [
+      'measured with speculation turned off by OpenVatra',
+      { source: 'measured', tokensPerSecond: 24, speculativeOff: true },
+      true,
+      '32K tokens · fits on your GPU (6.0 GB of 8.0 GB) · measured · about 24 tokens per second'
     ]
   ])('says %s', (_name, change, speculative, text) => {
     const facts = fitFacts({ ...choice, ...change }, 8 * GB, speculative)
