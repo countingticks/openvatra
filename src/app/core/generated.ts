@@ -602,11 +602,24 @@ export type BranchedFrom = {
   /** null once the source chat is deleted */
   title: string | null
 }
+export type ChatSampling = {
+  /** the longest answer in tokens, thinking included */
+  maxTokens?: number | null
+  minP?: number | null
+  repeatPenalty?: number | null
+  /** absent = a new one for each answer */
+  seed?: number | null
+  temperature?: number | null
+  topK?: number | null
+  topP?: number | null
+}
 export type ChatOptions = {
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   /** this chat's instructions, at most 4,000 characters once trimmed */
   instructions: string
-  preset: 'default' | 'precise' | 'creative'
+  preset: 'default' | 'precise' | 'creative' | 'custom'
+  /** used while preset is custom; an absent field is the model's own */
+  sampling?: ChatSampling | null
   /** search the web before each answer */
   search?: boolean
   thinking: boolean
@@ -786,7 +799,9 @@ export type ConfigAll = {
 }
 export type LastOptions = {
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-  preset: 'default' | 'precise' | 'creative'
+  preset: 'default' | 'precise' | 'creative' | 'custom'
+  /** used while preset is custom; an absent field is the model's own */
+  sampling?: ChatSampling | null
   /** search the web before each answer */
   search?: boolean
   thinking: boolean

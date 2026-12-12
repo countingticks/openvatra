@@ -3501,7 +3501,12 @@ func TestModelChangeOnSend(t *testing.T) {
 	})
 }
 
-func ptr(v float64) *float64 { return &v }
+func ptr[T any](v T) *T { return &v }
+
+func withSampling(o event.ChatOptions, s *event.ChatSampling) event.ChatOptions {
+	o.Sampling = s
+	return o
+}
 
 func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 	toggle := provider.Thinking{Mode: provider.ThinkingToggle}
@@ -3516,7 +3521,7 @@ func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 		name     string
 		thinking provider.Thinking
 		options  event.ChatOptions
-		want     provider.Request // only NoThinking, Effort and Sampling are compared
+		want     provider.Request // only NoThinking, Effort, MaxOut and Sampling are compared
 	}{
 		{"toggle, thinking off, precise", toggle, opts(false, "medium", "precise"),
 			provider.Request{NoThinking: true, Sampling: provider.Sampling{Temperature: ptr(0.3)}}},
@@ -3529,6 +3534,13 @@ func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 		{"no thinking, defaults", provider.Thinking{}, event.DefaultChatOptions(), provider.Request{}},
 		{"creative", provider.Thinking{}, opts(true, "medium", "creative"),
 			provider.Request{Sampling: provider.Sampling{Temperature: ptr(1.0), TopP: ptr(0.95)}}},
+		{"custom with every field", provider.Thinking{}, withSampling(opts(true, "medium", "custom"), &event.ChatSampling{
+			Temperature: ptr(0.4), TopP: ptr(0.8), MinP: ptr(0.05), TopK: ptr(40), RepeatPenalty: ptr(1.1), MaxTokens: ptr(512), Seed: ptr(int64(7))}),
+			provider.Request{MaxOut: 512, Sampling: provider.Sampling{Temperature: ptr(0.4), TopP: ptr(0.8), MinP: ptr(0.05),
+				TopK: ptr(40), RepeatPenalty: ptr(1.1), Seed: ptr(int64(7))}}},
+		{"custom without sampling answers as default", provider.Thinking{}, opts(true, "medium", "custom"), provider.Request{}},
+		{"precise ignores a stored sampling", provider.Thinking{}, withSampling(opts(true, "medium", "precise"),
+			&event.ChatSampling{TopP: ptr(0.5), MaxTokens: ptr(64)}), provider.Request{Sampling: provider.Sampling{Temperature: ptr(0.3)}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, answer("a"))
@@ -3537,9 +3549,10 @@ func TestAnswerRequestsFollowTheChatsOptions(t *testing.T) {
 			ref := f.start(Spec{Model: "m1", Text: "hi", RequestID: "r1", Options: &o})
 			f.finished(ref.RunID)
 			got := f.model.Requests()[0]
-			if got.NoThinking != tc.want.NoThinking || got.Effort != tc.want.Effort || !reflect.DeepEqual(got.Sampling, tc.want.Sampling) {
-				t.Errorf("request = NoThinking %v, Effort %q, Sampling %+v; want %v, %q, %+v", got.NoThinking, got.Effort,
-					got.Sampling, tc.want.NoThinking, tc.want.Effort, tc.want.Sampling)
+			if got.NoThinking != tc.want.NoThinking || got.Effort != tc.want.Effort || got.MaxOut != tc.want.MaxOut ||
+				!reflect.DeepEqual(got.Sampling, tc.want.Sampling) {
+				t.Errorf("request = NoThinking %v, Effort %q, MaxOut %d, Sampling %+v; want %v, %q, %d, %+v", got.NoThinking, got.Effort,
+					got.MaxOut, got.Sampling, tc.want.NoThinking, tc.want.Effort, tc.want.MaxOut, tc.want.Sampling)
 			}
 		})
 	}

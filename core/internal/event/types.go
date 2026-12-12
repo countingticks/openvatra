@@ -54,11 +54,46 @@ func (ChatModel) EventType() Type { return Type{Name: "chat.model", V: 1, Class:
 
 // ChatOptions is how a chat's runs answer; always the full set.
 type ChatOptions struct {
-	Thinking     bool   `json:"thinking"`
-	Effort       string `json:"effort" enum:"low,medium,high,xhigh,max"`
-	Preset       string `json:"preset" enum:"default,precise,creative"`
-	Instructions string `json:"instructions" doc:"this chat's instructions, at most 4,000 characters once trimmed"`
-	Search       bool   `json:"search,omitempty" doc:"search the web before each answer"`
+	Thinking     bool          `json:"thinking"`
+	Effort       string        `json:"effort" enum:"low,medium,high,xhigh,max"`
+	Preset       string        `json:"preset" enum:"default,precise,creative,custom"`
+	Instructions string        `json:"instructions" doc:"this chat's instructions, at most 4,000 characters once trimmed"`
+	Search       bool          `json:"search,omitempty" doc:"search the web before each answer"`
+	Sampling     *ChatSampling `json:"sampling,omitempty" doc:"used while preset is custom; an absent field is the model's own"`
+}
+
+// ChatSampling is a chat's own sampling; every field is the model's own while absent.
+type ChatSampling struct {
+	Temperature   *float64 `json:"temperature,omitempty"`
+	TopP          *float64 `json:"topP,omitempty"`
+	MinP          *float64 `json:"minP,omitempty"`
+	TopK          *int     `json:"topK,omitempty"`
+	RepeatPenalty *float64 `json:"repeatPenalty,omitempty"`
+	MaxTokens     *int     `json:"maxTokens,omitempty" doc:"the longest answer in tokens, thinking included"`
+	Seed          *int64   `json:"seed,omitempty" doc:"absent = a new one for each answer"`
+}
+
+// Equal reports whether s and t hold the same values, whatever pointers hold them.
+func (s *ChatSampling) Equal(t *ChatSampling) bool {
+	if s == nil || t == nil {
+		return s == t
+	}
+	return ptrEqual(s.Temperature, t.Temperature) && ptrEqual(s.TopP, t.TopP) && ptrEqual(s.MinP, t.MinP) &&
+		ptrEqual(s.TopK, t.TopK) && ptrEqual(s.RepeatPenalty, t.RepeatPenalty) &&
+		ptrEqual(s.MaxTokens, t.MaxTokens) && ptrEqual(s.Seed, t.Seed)
+}
+
+func ptrEqual[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// Equal reports whether o and p are the same options by value, the sampling's pointers followed.
+func (o ChatOptions) Equal(p ChatOptions) bool {
+	return o.Thinking == p.Thinking && o.Effort == p.Effort && o.Preset == p.Preset &&
+		o.Instructions == p.Instructions && o.Search == p.Search && o.Sampling.Equal(p.Sampling)
 }
 
 func (ChatOptions) EventType() Type { return Type{Name: "chat.options", V: 1, Class: Durable} }

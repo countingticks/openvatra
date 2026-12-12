@@ -331,7 +331,15 @@ func applyOptions(req *provider.Request, o event.ChatOptions, t provider.Thinkin
 	if !req.NoThinking {
 		req.Effort = t.EffortFor(o.Effort)
 	}
-	req.Sampling = presetSampling(o.Preset)
+	req.Sampling, req.MaxOut = presetSampling(o.Preset), 0
+	if o.Preset == "custom" && o.Sampling != nil {
+		s := o.Sampling
+		req.Sampling = provider.Sampling{Temperature: s.Temperature, TopP: s.TopP, MinP: s.MinP,
+			RepeatPenalty: s.RepeatPenalty, TopK: s.TopK, Seed: s.Seed}
+		if s.MaxTokens != nil {
+			req.MaxOut = *s.MaxTokens
+		}
+	}
 }
 
 // decideTitle sets st.WantTitle once, when the worker starts: a run titles its chat when its profile asks for

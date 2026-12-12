@@ -120,3 +120,46 @@ func TestQuoteDecodes(t *testing.T) {
 		}
 	})
 }
+
+func TestChatOptionsEqualFollowsTheSamplingPointers(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	mk := func(temp float64) ChatOptions {
+		return ChatOptions{Effort: "low", Preset: "custom", Sampling: &ChatSampling{Temperature: f(temp)}}
+	}
+	for name, tc := range map[string]struct {
+		a, b ChatOptions
+		want bool
+	}{
+		"equal values in separate pointers": {mk(0.4), mk(0.4), true},
+		"one field differs":                 {mk(0.4), mk(0.5), false},
+		"only one has sampling":             {mk(0.4), ChatOptions{Effort: "low", Preset: "custom"}, false},
+		"neither has sampling":              {ChatOptions{Effort: "low"}, ChatOptions{Effort: "low"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := tc.a.Equal(tc.b); got != tc.want {
+				t.Errorf("Equal = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChatOptionsWithoutSamplingDecodeToNilAndMarshalWithoutTheKey(t *testing.T) {
+	var o ChatOptions
+	if err := json.Unmarshal([]byte(`{"thinking":true,"effort":"low","preset":"default","instructions":""}`), &o); err != nil {
+		t.Fatal(err)
+	}
+	if o.Sampling != nil {
+		t.Errorf("sampling = %+v, want nil", o.Sampling)
+	}
+	b, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := m["sampling"]; has {
+		t.Errorf("marshalled %s", b)
+	}
+}
