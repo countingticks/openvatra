@@ -1620,7 +1620,9 @@ func TestSlowSpeculationLoadsWithoutIt(t *testing.T) {
 
 func TestSlowSpeculationCollectsTooFewSamplesToTurnOff(t *testing.T) {
 	f := newMeasuredFixture(t, estimateOf(1<<30))
-	c := resolved("")
+	size := 8192
+	c := llamacpp.LlamaCppSettings{Options: map[string]llamacpp.ModelOptions{
+		"qwen": {Context: &size, Placement: fit.PlaceGPU}}}.Resolve("")
 	spec := specFor(c, f.m, false, &fit.Choice{Context: 8192, Placement: fit.PlaceGPU}, f.report)
 	f.record(t, c, llamacpp.Measurement{Spec: spec, Memory: engine.Resources{VRAMBytes: 2 << 30, Known: true, Source: "measured"}})
 	for range 4 {
@@ -1632,6 +1634,11 @@ func TestSlowSpeculationCollectsTooFewSamplesToTurnOff(t *testing.T) {
 	got, err := fitModel(c, []models.Model{f.m}, "qwen", f.report, f.needs, 8192, fit.PlaceGPU, false)
 	if err != nil || got.SpeculativeOff {
 		t.Fatalf("choice = %+v, %v; want speculation on with four drafted samples", got, err)
+	}
+	planned, err := planModel(c, []models.Model{f.m}, "qwen", false, f.report, f.needs,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	if err != nil || planned.Speculative != "auto" {
+		t.Fatalf("spec speculative = %q, %v; want auto", planned.Speculative, err)
 	}
 }
 
