@@ -41,7 +41,12 @@ type GPU struct {
 	// Live: FreeBytes is what Windows says is free now. False means llama.cpp's own number, which doesn't see
 	// other programs.
 	Live bool `json:"-"`
+	// OwnBytes is what core's chat servers hold; a new chat model replaces them, so it may use this too. 0 unless Live.
+	OwnBytes uint64 `json:"-"`
 }
+
+// AvailableBytes is what a new chat model can use: the free memory and what the one it replaces gives back.
+func (g GPU) AvailableBytes() uint64 { return g.FreeBytes + g.OwnBytes }
 
 // CPU is what core reads of the processor. Cores are physical cores; PerformanceCores is 0 unless the CPU is hybrid
 // (performance and efficiency cores), then it is the number of the fastest class.
@@ -131,6 +136,7 @@ type slowPart struct {
 // the UI never waits on llama-server and the free memory shown is the memory of the moment.
 type Checker struct {
 	serverPath func() string // read live: the engine can change while core runs
+	chatPIDs   func() []int  // core's chat servers; called with mu held
 	log        *slog.Logger
 	// Seams for tests.
 	listDevices func(ctx context.Context, path string) ([]byte, error)
@@ -138,22 +144,28 @@ type Checker struct {
 	cores       func() (CPU, error)
 	adapters    func() ([]adapter, error)
 	used        func() (map[uint64]uint64, error)
+	own         func(pids []int) (map[uint64]uint64, error)
 	now         func() time.Time
 
-	mu       sync.Mutex // held while measuring, so parallel requests share one run
-	slow     *slowPart
-	usedNow  map[uint64]uint64 // nil when the last reading failed
-	usedAt   time.Time
-	haveUsed bool
+	mu   sync.Mutex // held while measuring, so parallel requests share one run
+	slow *slowPart
+	// The live reading: the memory in use and core's own part of it, by adapter; nil when a read failed.
+	usedNow, ownNow map[uint64]uint64
+	usedAt          time.Time
+	haveUsed        bool
 	// Whether the last adapter list or counter read failed, so a failure is logged once, not on every read.
-	adaptersFailing, usedFailing bool
-	listed                       bool // devices were just listed: the next report logs the check
+	adaptersFailing, usedFailing, ownFailing bool
+	listed                                   bool // devices were just listed: the next report logs the check
 }
 
-// NewChecker returns a Checker that runs the llama-server at serverPath().
-func NewChecker(serverPath func() string, log *slog.Logger) *Checker {
-	return &Checker{serverPath: serverPath, log: log, listDevices: runListDevices, ram: totalRAM, cores: cpuCores,
-		adapters: videoAdapters, used: videoMemoryUsed, now: time.Now}
+// NewChecker returns a Checker that runs the llama-server at serverPath(). chatPIDs are core's running chat servers,
+// whose memory a new chat model may use; nil = none.
+func NewChecker(serverPath func() string, chatPIDs func() []int, log *slog.Logger) *Checker {
+	if chatPIDs == nil {
+		chatPIDs = func() []int { return nil }
+	}
+	return &Checker{serverPath: serverPath, chatPIDs: chatPIDs, log: log, listDevices: runListDevices, ram: totalRAM,
+		cores: cpuCores, adapters: videoAdapters, used: videoMemoryUsed, own: videoMemoryOf, now: time.Now}
 }
 
 // Get returns the report: the slow part is measured when there is none or the engine changed, the video memory in
@@ -212,19 +224,41 @@ func (c *Checker) readAdapters() []adapter {
 	return adapters
 }
 
-// readUsed reads the video memory in use; a failure only costs the live number.
+// readUsed reads the video memory in use, then core's own part of it; a failure only costs the live number, or leaves
+// core's part at 0. Both are kept as one reading: the pids of now with a usage from before an unload would count core's
+// own memory as another program's.
 func (c *Checker) readUsed() {
+	c.usedNow, c.usedAt, c.haveUsed = c.readInUse(), c.now(), true
+	c.ownNow = nil
+	if c.usedNow != nil {
+		c.ownNow = c.readOwn()
+	}
+}
+
+func (c *Checker) readOwn() map[uint64]uint64 {
+	own, err := c.own(c.chatPIDs())
+	if err != nil {
+		if !c.ownFailing {
+			c.log.Info("hardware check: video memory of the chat server unreadable", "err", err)
+		}
+		c.ownFailing = true
+		return nil
+	}
+	c.ownFailing = false
+	return own
+}
+
+func (c *Checker) readInUse() map[uint64]uint64 {
 	used, err := c.used()
 	if err != nil {
 		if !c.usedFailing {
 			c.log.Info("hardware check: video memory use unreadable", "err", err)
 		}
 		c.usedFailing = true
-		used = nil
-	} else {
-		c.usedFailing = false
+		return nil
 	}
-	c.usedNow, c.usedAt, c.haveUsed = used, c.now(), true
+	c.usedFailing = false
+	return used
 }
 
 // report is the slow part and the live reading put together; every call makes its own GPU. Runs with c.mu held.
@@ -238,7 +272,7 @@ func (c *Checker) report(s *slowPart) Report {
 		problems = append(problems, s.listProblem)
 	}
 	r.Error = strings.Join(problems, "; ")
-	r.GPU = pickGPU(s.devices, s.adapters, c.usedNow)
+	r.GPU = pickGPU(s.devices, s.adapters, c.usedNow, c.ownNow)
 	if c.listed {
 		c.listed = false
 		if r.GPU == nil {

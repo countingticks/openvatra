@@ -92,7 +92,7 @@ func TestBestPicksMostMemory(t *testing.T) {
 // fakeChecker counts how often the engine is asked.
 func fakeChecker(path *string, out string, listErr error) (*Checker, *int) {
 	runs := 0
-	c := NewChecker(func() string { return *path }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c := NewChecker(func() string { return *path }, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	c.listDevices = func(context.Context, string) ([]byte, error) {
 		runs++
 		return []byte(out), listErr
@@ -210,6 +210,38 @@ func TestCheckerFreeMemoryFollowsUse(t *testing.T) {
 	}
 }
 
+func TestCheckerOwnMemoryComesWithTheUse(t *testing.T) {
+	path := `C:\engine\llama-server.exe`
+	c, _ := fakeChecker(&path, rtx, nil)
+	used := uint64(8000 * mib)
+	clock := time.Unix(1000, 0)
+	live(c, &used, &clock)
+	pids := []int{42}
+	c.chatPIDs = func() []int { return pids }
+	c.own = func(pids []int) (map[uint64]uint64, error) {
+		return map[uint64]uint64{1: uint64(len(pids)) * 7000 * mib}, nil
+	}
+	check := func(when string, free, own uint64) {
+		t.Helper()
+		if g := c.Get().GPU; g.FreeBytes != free*mib || g.OwnBytes != own*mib {
+			t.Fatalf("%s: free %d MiB, own %d MiB; want %d and %d", when, g.FreeBytes/mib, g.OwnBytes/mib, free, own)
+		}
+	}
+	check("loaded", 3900, 7000)
+	// The server stops: its pid is gone and its memory free.
+	pids, used = nil, 1000*mib
+	clock = clock.Add(500 * time.Millisecond)
+	check("after 500 ms", 3900, 7000)
+	clock = clock.Add(500 * time.Millisecond)
+	check("after 1 s", 10900, 0)
+
+	// An unreadable own part costs only itself.
+	pids = []int{43}
+	c.own = func([]int) (map[uint64]uint64, error) { return nil, errors.New("no counters") }
+	clock = clock.Add(time.Second)
+	check("own unreadable", 10900, 0)
+}
+
 func TestCheckerLiveFailureKeepsLlamaCppsNumber(t *testing.T) {
 	path := `C:\engine\llama-server.exe`
 	c, _ := fakeChecker(&path, rtx, nil)
@@ -293,7 +325,8 @@ func TestSystemCalls(t *testing.T) {
 	if _, err := videoAdapters(); err != nil { // a CI machine may have none, which is not an error
 		t.Fatalf("videoAdapters: %v", err)
 	}
-	_, _ = videoMemoryUsed() // CI may have no GPU counters; it must not panic
+	_, _ = videoMemoryUsed() // CI may have no GPU counters; neither read may panic
+	_, _ = videoMemoryOf([]int{os.Getpid()})
 	if _, err := DiskFree(`Q:\does\not\exist`); err == nil {
 		t.Fatal("DiskFree on a missing drive should fail")
 	}

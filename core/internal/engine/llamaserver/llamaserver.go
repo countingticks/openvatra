@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -32,6 +33,7 @@ type Engine struct {
 	mu       sync.Mutex
 	failed   string // the CUDA build that didn't start in this core run while the bundled one did
 	fallback error  // failed's start error
+	chatPIDs map[int]struct{}
 }
 
 // New: build is read on every Command, Start and Check, so a Settings change applies to the next load.
@@ -62,6 +64,31 @@ func (e *Engine) Fallback() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.fallback
+}
+
+// ChatPIDs are the chat servers whose process is alive, starting and stopping ones included, in ascending order; nil
+// when there is none. The embedding server is left out on purpose: it stays loaded beside the chat model, so its
+// memory counts as used (decision 75). It takes only e.mu, as the hardware checker calls it under its own lock.
+func (e *Engine) ChatPIDs() []int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Sorted(maps.Keys(e.chatPIDs))
+}
+
+// trackChat keeps pid in ChatPIDs until exited closes. Called without e.mu.
+func (e *Engine) trackChat(pid int, exited <-chan struct{}) {
+	e.mu.Lock()
+	if e.chatPIDs == nil {
+		e.chatPIDs = map[int]struct{}{}
+	}
+	e.chatPIDs[pid] = struct{}{}
+	e.mu.Unlock()
+	go func() {
+		<-exited
+		e.mu.Lock()
+		delete(e.chatPIDs, pid)
+		e.mu.Unlock()
+	}()
 }
 
 func (e *Engine) currentBuild() Build {
@@ -286,7 +313,9 @@ func (e *Engine) start(ctx context.Context, spec engine.Spec, path string) (engi
 	if spec.Placement.Kind == engine.PlaceExperts {
 		m.layers = max(spec.Shape.Layers, 0)
 	}
-	inst, err := e.runner.Start(ctx, e.command(spec, path), io.MultiWriter(m, logs.Prefixed(out, spec.Model)))
+	cmd := e.command(spec, path)
+	cmd.Started = e.trackChat
+	inst, err := e.runner.Start(ctx, cmd, io.MultiWriter(m, logs.Prefixed(out, spec.Model)))
 	if err != nil {
 		return nil, err
 	}

@@ -336,6 +336,68 @@ func TestStartLogsWithModelPrefix(t *testing.T) {
 	}
 }
 
+// waitPIDs waits (with a deadline) until e lists n chat servers.
+func waitPIDs(t *testing.T, e *Engine, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(e.ChatPIDs()) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("ChatPIDs = %v, want %d", e.ChatPIDs(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestChatPIDs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	t.Run("a chat server while it runs", func(t *testing.T) {
+		e := New(fakeBuild, nil)
+		inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer inst.Stop(5 * time.Second)
+		if got := e.ChatPIDs(); len(got) != 1 || got[0] <= 0 {
+			t.Fatalf("ChatPIDs = %v, want one", got)
+		}
+		inst.Stop(5 * time.Second)
+		waitPIDs(t, e, 0)
+	})
+	t.Run("an embedding server never counts", func(t *testing.T) {
+		e := New(fakeBuild, nil)
+		inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Embedding: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer inst.Stop(5 * time.Second)
+		if got := e.ChatPIDs(); got != nil {
+			t.Fatalf("ChatPIDs = %v, want nil", got)
+		}
+	})
+	t.Run("a chat server that is still loading", func(t *testing.T) {
+		e := New(fakeBuild, nil)
+		started := make(chan error, 1)
+		go func() {
+			inst, err := e.Start(ctx, engine.Spec{Model: "fake", Path: "model.gguf", Args: []string{"-load-time", "1s"}})
+			if err == nil {
+				defer inst.Stop(5 * time.Second)
+			}
+			started <- err
+		}()
+		waitPIDs(t, e, 1)
+		select {
+		case err := <-started:
+			t.Fatalf("Start returned (%v) before its server was listed", err)
+		default:
+		}
+		if err := <-started; err != nil {
+			t.Fatal(err)
+		}
+		waitPIDs(t, e, 0)
+	})
+}
+
 // missingExe is the path of a llama-server that can't start.
 func missingExe(t *testing.T) string { return filepath.Join(t.TempDir(), "missing.exe") }
 
