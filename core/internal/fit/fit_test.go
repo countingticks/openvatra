@@ -520,13 +520,26 @@ func TestHeadroomLeavesVRAMFree(t *testing.T) {
 			t.Fatalf("choice = %+v, want not the GPU", got)
 		}
 	})
+	t.Run("without a live reading the GPU budget is the smaller of 90% and the card less the headroom", func(t *testing.T) {
+		got := Check(small, machine(12, 32), needs, 0, PlaceAuto, nil, 4*gib)
+		if got.Placement != PlaceGPU || got.VRAMBytes > 8*gib {
+			t.Fatalf("choice = %+v, want the GPU with at most 8 GiB", got)
+		}
+		if a, b := Check(small, machine(12, 32), needs, 0, PlaceAuto, nil, 0), Check(small, machine(12, 32), needs, 0, PlaceAuto, nil, headroom); a != b {
+			t.Fatalf("0 gives %+v, 384 MiB gives %+v, want the same", a, b)
+		}
+		// 90000 tokens need about 9.6 GiB: within 90% of 12 GiB less 384 MiB, not within 8 GiB.
+		if got := Check(small, machine(12, 32), needs, 90000, PlaceGPU, nil, headroom); got.Fit != FitFits {
+			t.Fatalf("at 384 MiB: choice = %+v, want fits", got)
+		}
+		if got := Check(small, machine(12, 32), needs, 90000, PlaceGPU, nil, 4*gib); got.Fit == FitFits {
+			t.Fatalf("at 4 GiB: choice = %+v, want not fits", got)
+		}
+	})
 	t.Run("without a live reading experts get 90% of the card less the headroom", func(t *testing.T) {
 		got := Check(qwen, machine(12, 32), needs, 0, PlaceAuto, nil, 4*gib)
-		if got.Placement != PlaceCPU && got.VRAMBytes > 8*gib {
-			t.Fatalf("choice = %+v, want at most 8 GiB of VRAM", got)
-		}
-		if a, b := Check(qwen, machine(12, 32), needs, 0, PlaceAuto, nil, 0), Check(qwen, machine(12, 32), needs, 0, PlaceAuto, nil, headroom); a.Context != b.Context || a.Placement != b.Placement {
-			t.Fatalf("0 gives %+v, 384 MiB gives %+v, want the same context and placement", a, b)
+		if got.Placement != PlaceExperts || got.VRAMBytes > 8*gib {
+			t.Fatalf("choice = %+v, want experts with at most 8 GiB", got)
 		}
 	})
 }
