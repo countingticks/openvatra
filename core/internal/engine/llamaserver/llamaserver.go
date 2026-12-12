@@ -29,7 +29,8 @@ type Engine struct {
 	runner engine.Runner
 
 	mu       sync.Mutex
-	fallback error // the first start error of an older CUDA build in this core run
+	failed   string // the CUDA build that didn't start in this core run while the bundled one did
+	fallback error  // failed's start error
 }
 
 // New: build is read on every Command, Start and Check, so a Settings change applies to the next load.
@@ -37,11 +38,25 @@ func New(build func() Build, logOut io.Writer) *Engine {
 	return &Engine{build: build, logOut: logOut}
 }
 
-// FallbackReason is the sentence GET /api/engines shows while a fallback is active.
-const FallbackReason = "The previous fast engine didn't start, so the compatible one is used until the update finishes."
+// FallbackReason is the sentence GET /api/engines shows while the bundled build stands in for a CUDA build that didn't
+// start; older says whether that was an older build than the pinned one.
+func FallbackReason(older bool) string {
+	if older {
+		return "The previous fast engine didn't start, so the compatible one is used until the update finishes."
+	}
+	return "The fast engine didn't start, so the compatible one is used until you quit and reopen OpenVatra."
+}
 
-// Fallback is the start error of the older build that failed in this core run, nil when none failed. It never
-// resets: the older build stays unusable until core restarts.
+// Failed is the path of the CUDA build that didn't start in this core run, "" when none failed. It never resets: the
+// build stays unusable until core restarts. A build is named only once the bundled one ran the same model, so a bad
+// model never switches the engine.
+func (e *Engine) Failed() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.failed
+}
+
+// Fallback is the start error of the build Failed names, nil when none failed.
 func (e *Engine) Fallback() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -223,22 +238,30 @@ func placementArgs(p engine.Placement) []string {
 	}
 }
 
-// Start's load timeout is the caller's ctx; every output line goes to logOut prefixed with the model id. When an
-// older CUDA build fails to start or exits before it is healthy (it may not know a flag core now passes), the
-// failure is kept as Fallback, which makes the resolver pick the bundled build, and the load is tried once more. A
-// timeout or cancel is returned as it is: a slow model must not wait through a second timeout.
+// Start's load timeout is the caller's ctx; every output line goes to logOut prefixed with the model id. When a CUDA
+// build fails to start or exits before it is healthy (driver trouble, a missing DLL), the load is tried once more on
+// the bundled build. Only when that works is the CUDA build kept as Failed, which makes the resolver pick the bundled
+// one; when both fail the model is at fault. A timeout or cancel is returned as it is: a slow model must not wait
+// through a second timeout.
 func (e *Engine) Start(ctx context.Context, spec engine.Spec) (engine.Instance, error) {
 	b := e.currentBuild()
 	inst, err := e.start(ctx, spec, b.Path)
-	if err == nil || !b.Older || ctx.Err() != nil {
+	if err == nil || b.Kind != "cuda" || b.Retry == "" || ctx.Err() != nil {
 		return inst, err
 	}
-	e.mu.Lock()
-	if e.fallback == nil {
-		e.fallback = err
+	inst, retryErr := e.start(ctx, spec, b.Retry)
+	if retryErr != nil {
+		// A cancel must look like one. An older build may only lack a flag core now passes, so the bundled build's error
+		// is the one about the model.
+		if ctx.Err() != nil || b.Older {
+			return nil, retryErr
+		}
+		return nil, err
 	}
+	e.mu.Lock()
+	e.failed, e.fallback = b.Path, err
 	e.mu.Unlock()
-	return e.start(ctx, spec, e.currentBuild().Path)
+	return inst, nil
 }
 
 func (e *Engine) start(ctx context.Context, spec engine.Spec, path string) (engine.Instance, error) {

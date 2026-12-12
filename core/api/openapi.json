@@ -1095,7 +1095,7 @@
             "type": "integer"
           },
           "fallback": {
-            "description": "why the bundled build runs instead of an older CUDA one; null when it doesn't",
+            "description": "why the bundled build runs instead of the CUDA one; null when it doesn't",
             "type": [
               "string",
               "null"

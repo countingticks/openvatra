@@ -860,7 +860,7 @@ export type EnginesBody = {
   cuda: 'none' | 'ready' | 'stale' | 'updating'
   /** size of the CUDA download (both zips); 0 when there is no CUDA pin */
   cudaBytes: number
-  /** why the bundled build runs instead of an older CUDA one; null when it doesn't */
+  /** why the bundled build runs instead of the CUDA one; null when it doesn't */
   fallback: string | null
   /** the build the next load starts */
   inUse: 'bundled' | 'cuda' | 'custom'

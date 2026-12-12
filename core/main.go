@@ -268,14 +268,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// The report measures lazily, on its first Get, so it can exist before the sections do. It asks the engine with
 	// no NVIDIA answer: `auto` then probes with the bundled build (which lists NVIDIA cards too), and the report
 	// never waits for itself.
-	// Set below; Older reads it at call time. After an older CUDA build failed to start in this run, every resolve
-	// (loads, Effective, the hardware probe, /api/engines) picks the bundled build instead.
+	env.Older = func() string { return llamaserver.NewestOlder(*enginesDir, env.Tag) }
+	// Set below; Failed reads it at call time. After a CUDA build failed to start in this run, every resolve (loads,
+	// Effective, the hardware probe, /api/engines) picks the bundled build instead.
 	var llama *llamaserver.Engine
-	env.Older = func() string {
-		if llama != nil && llama.Fallback() != nil {
+	env.Failed = func() string {
+		if llama == nil {
 			return ""
 		}
-		return llamaserver.NewestOlder(*enginesDir, env.Tag)
+		return llama.Failed()
 	}
 	probeEnv := env
 	hardware := hw.NewChecker(func() string {
@@ -294,6 +295,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Settings: func() search.SearchSettings { return config.Get[search.SearchSettings](cfg, search.ID) }})
 	enginePath := func() llamaserver.Build {
 		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(env)
+	}
+	// The build the settings ask for, whether or not it started (decision 59).
+	wantedEnv := env
+	wantedEnv.Failed = nil
+	wantedBuild := func() llamaserver.Build {
+		return config.Get[llamaserver.LlamaServerSettings](cfg, llamaserver.ID).ResolveBuild(wantedEnv)
 	}
 	// Only the bundled Vulkan build is known to run q8_0 keys with q4_0 values (decision 51).
 	mixedKV := func() bool { return enginePath().Kind == "bundled" }
@@ -328,7 +335,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Record:         recordFunc(chatStore, fits, logger),
 		Start:          startFunc(llama, logger),
 		EmbeddingModel: emb.Get,
-		Key:            modelKeyFunc(resolve, enginePath),
+		Key:            modelKeyFunc(resolve, wantedBuild),
 		IdleTimeout:    idleTimeoutFunc(resolve, emb),
 		List: func() ([]provider.Model, error) {
 			c := resolve() // one snapshot, so a config change mid-call can't mix old and new values
@@ -433,14 +440,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	engines := func() downloads.EnginesBody {
-		fallback := ""
-		if llama.Fallback() != nil {
-			fallback = llamaserver.FallbackReason
-		}
 		b := enginePath() // one resolve per call, so the fields agree with each other
 		return downloads.Engines(downloads.EnginesState{
 			LlamaDir: *llamaDir, EnginesDir: *enginesDir, PinnedTag: pinned, CudaBytes: cudaBytes,
-			Kind: b.Kind, Tag: b.Tag, Older: b.Older, Downloads: dl.Items(), Fallback: fallback,
+			Kind: b.Kind, Tag: b.Tag, Older: b.Older, Downloads: dl.Items(),
+			Fallback: fallbackReason(wantedBuild(), b),
 		})
 	}
 	// The list and the models event show the choice each model loads with, for the config and hardware of the moment.

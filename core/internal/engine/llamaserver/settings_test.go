@@ -123,7 +123,7 @@ func TestSettingsResolveOlderBuild(t *testing.T) {
 			Older:  func() string { return olderDir },
 		}
 	}
-	older := Build{Path: olderExe, Kind: "cuda", Tag: "b1", Older: true}
+	older := Build{Path: olderExe, Kind: "cuda", Tag: "b1", Older: true, Retry: bundled}
 	cases := []struct {
 		name string
 		s    LlamaServerSettings
@@ -150,13 +150,61 @@ func TestSettingsResolveOlderBuild(t *testing.T) {
 		calls := 0
 		e := Env{LlamaDir: llamaDir, EnginesDir: enginesDir, Tag: "b3", Older: func() string { calls++; return olderDir }}
 		got := LlamaServerSettings{Build: "cuda"}.ResolveBuild(e)
-		if want := (Build{Path: pinned, Kind: "cuda", Tag: "b3"}); got != want {
+		if want := (Build{Path: pinned, Kind: "cuda", Tag: "b3", Retry: bundled}); got != want {
 			t.Fatalf("ResolveBuild = %+v, want %+v", got, want)
 		}
 		if calls != 0 {
 			t.Fatalf("Older called %d times, want 0", calls)
 		}
 	})
+
+	t.Run("no bundled build known leaves nothing to retry", func(t *testing.T) {
+		e := env(true)
+		e.LlamaDir = ""
+		got := LlamaServerSettings{Build: "cuda"}.ResolveBuild(e)
+		if want := (Build{Path: olderExe, Kind: "cuda", Tag: "b1", Older: true}); got != want {
+			t.Fatalf("ResolveBuild = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestSettingsResolveSkipsTheFailedBuild(t *testing.T) {
+	llamaDir, enginesDir := t.TempDir(), t.TempDir()
+	olderDir := filepath.Join(enginesDir, "b1-cuda")
+	olderExe := filepath.Join(olderDir, "llama-server.exe")
+	pinnedExe := filepath.Join(enginesDir, "b2-cuda", "llama-server.exe")
+	writeFile(t, olderExe)
+	writeFile(t, pinnedExe)
+	bundled := Build{Path: filepath.Join(llamaDir, "llama-server.exe"), Kind: "bundled"}
+	pinned := Build{Path: pinnedExe, Kind: "cuda", Tag: "b2", Retry: bundled.Path}
+	cuda := LlamaServerSettings{Build: "cuda"}
+	none := func() string { return "" }
+	older := func() string { return olderDir }
+	cases := []struct {
+		name   string
+		s      LlamaServerSettings
+		tag    string // b2 is on disk, b3 is not
+		older  func() string
+		failed string
+		want   Build
+	}{
+		{"pinned failed", cuda, "b2", none, pinnedExe, bundled},
+		{"pinned failed with an older one offered", cuda, "b2", older, pinnedExe, bundled},
+		{"older failed, pinned missing", cuda, "b3", older, olderExe, bundled},
+		{"older failed, pinned on disk", cuda, "b2", older, olderExe, pinned},
+		{"a failed path that matches nothing", cuda, "b2", older, filepath.Join(enginesDir, "b0-cuda", "llama-server.exe"), pinned},
+		{"an own path equal to the failed one", LlamaServerSettings{Path: &pinnedExe, Build: "cuda"}, "b2", older, pinnedExe,
+			Build{Path: pinnedExe, Kind: "custom"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := Env{LlamaDir: llamaDir, EnginesDir: enginesDir, Tag: tc.tag, Older: tc.older,
+				Failed: func() string { return tc.failed }}
+			if got := tc.s.ResolveBuild(env); got != tc.want {
+				t.Fatalf("ResolveBuild = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestNewestOlder(t *testing.T) {

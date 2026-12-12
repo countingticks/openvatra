@@ -21,7 +21,7 @@ type EnginesBody struct {
 	CudaBytes int64         `json:"cudaBytes" doc:"size of the CUDA download (both zips); 0 when there is no CUDA pin"`
 	InUse     string        `json:"inUse" enum:"bundled,cuda,custom" doc:"the build the next load starts"`
 	InUseTag  *string       `json:"inUseTag" doc:"its llama.cpp tag; null for a custom build or when unknown"`
-	Fallback  *string       `json:"fallback" doc:"why the bundled build runs instead of an older CUDA one; null when it doesn't"`
+	Fallback  *string       `json:"fallback" doc:"why the bundled build runs instead of the CUDA one; null when it doesn't"`
 }
 
 // EnginesState is what Engines needs besides the disk.
