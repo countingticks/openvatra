@@ -63,8 +63,8 @@ import { compactDescription, compactReason, compactState } from './compactState'
 import { ContextPopover } from './ContextPopover'
 import { DropFrame } from './DropFrame'
 import { withLive } from './contextRows'
-import { isOpen, useComposerStorage } from './composerStorage'
-import { deleteTemporaryChat } from './temporaryChat'
+import { isLeft, isOpen, useComposerStorage } from './composerStorage'
+import { deleteTemporaryChat, deleteUploads } from './temporaryChat'
 import { useAnnouncer } from './useAnnouncer'
 import { useChatModel } from './useChatModel'
 import { effortLabels, newChatOptionsKey, parseChatOptions, shownEffort } from './chatOptions'
@@ -434,6 +434,14 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     if (chatId === undefined) return
     try {
       const result = await rewindChat({ id: chatId, body: { runId } }).unwrap()
+      if (isLeft(boxStorage)) {
+        // A temporary chat that was left meanwhile: its message must not land in the storage of the one shown now.
+        deleteUploads(
+          (result.attachments ?? []).map((file) => file.id),
+          dispatch
+        )
+        return
+      }
       composer.current?.fill(chatId, result.text, result.quotes, result.attachments ?? [])
     } catch (error) {
       console.error('Could not rewind the chat', error)
@@ -599,6 +607,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 ref={composer}
                 chatId={chatId}
                 projectId={newIn}
+                temporary={temporary}
                 answering={answering}
                 imageWarning={imageWarning}
                 onSend={send}

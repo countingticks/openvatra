@@ -18,6 +18,7 @@ import {
 import { coreApi } from '@app/core/coreApi'
 import type { ModelInfo } from '@app/core/types'
 import { ChatScreen } from '@app/features/chat'
+import { setTemporary } from '@app/features/chat/temporaryChat'
 import { newChatKey, panelToggled, selectChatPanel } from '@app/features/panel'
 import { SettingsDialog } from '@app/features/settings'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
@@ -2575,6 +2576,202 @@ describe('ChatScreen with a temporary chat', () => {
 
     await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/chats/c1']))
     expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+  })
+
+  describe('its message box', () => {
+    const attached = (id: string, name: string): object => ({
+      id,
+      kind: 'text',
+      mime: 'text/plain',
+      name,
+      size: 5,
+      tokens: 1
+    })
+    const drafted = {
+      'chat.draft:new': 'half a thought',
+      'chat.quotes:new': JSON.stringify([{ text: 'a quoted line' }]),
+      'chat.attachments:new': JSON.stringify([attached('a1', 'notes.txt')])
+    }
+    /** What the platform's storage holds of message boxes. */
+    const stored = ({ platform }: ReturnType<typeof show>): Record<string, string> =>
+      Object.fromEntries(
+        [...platform.storage.values].filter(([key]) => /^chat\.(draft|quotes|attachments):/.test(key))
+      )
+    const toggle = ({ store, platform }: ReturnType<typeof show>, on: boolean): void =>
+      act(() => setTemporary(on, platform.platform.storage, store.dispatch))
+    const attach = (name: string): void => {
+      const input = document.querySelector('input[type="file"]')
+      fireEvent.change(input as HTMLInputElement, {
+        target: { files: [new File(['hello'], name, { type: 'text/plain' })] }
+      })
+    }
+    const uploaded = async (): Promise<void> => {
+      await waitFor(() => expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull())
+    }
+    /** Answers uploads with the id a2; `gated` ones only once the returned function is called. */
+    function answerUploads({ coreHttp }: ReturnType<typeof show>, gated = false): () => void {
+      coreHttp.respond('POST', '/api/attachments', () => ({ status: 201, body: attached('a2', 'more.txt') }))
+      coreHttp.respond('DELETE', '/api/attachments/a1', () => ({ status: 204 }))
+      coreHttp.respond('DELETE', '/api/attachments/a2', () => ({ status: 204 }))
+      if (!gated) return () => {}
+      const answered = globalThis.fetch
+      let release = (): void => {}
+      const opened = new Promise<void>((resolve) => (release = resolve))
+      vi.stubGlobal('fetch', (async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (url.endsWith('/api/attachments')) await opened
+        return answered(input, init)
+      }) satisfies typeof fetch)
+      return release
+    }
+
+    it('writes no draft, quote or file to storage, before and after the first message', async () => {
+      const rendered = await showNew()
+      answerUploads(rendered)
+
+      await type('secret plan')
+      attach('more.txt')
+      await screen.findByText('more.txt')
+      await uploaded()
+      enter()
+      await waitFor(() => expect(selectRoute(rendered.store.getState())).toEqual(temporaryRoute))
+      await waitFor(() => expect(message()).toHaveValue(''))
+      await type('and another')
+      attach('more.txt')
+      await screen.findByText('more.txt')
+      await uploaded()
+
+      const keys = rendered.platform.storage.set.mock.calls.map(([key]) => key)
+      expect(keys.filter((key) => /^chat\.(draft|quotes|attachments):/.test(key))).toEqual([])
+      expect(message()).toHaveValue('and another')
+    })
+
+    it('takes the draft, quotes and files of a new chat along, and gives them back', async () => {
+      const rendered = show({ storage: drafted })
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      const shown = (): void => {
+        expect(message()).toHaveValue('half a thought')
+        expect(screen.getByText('“a quoted line”')).toBeInTheDocument()
+        expect(screen.getByText('notes.txt')).toBeInTheDocument()
+      }
+
+      toggle(rendered, true)
+      expect(stored(rendered)).toEqual({})
+      shown()
+
+      toggle(rendered, false)
+      expect(stored(rendered)).toEqual(drafted)
+      shown()
+      expect(deletes(rendered.coreHttp)).toEqual([])
+    })
+
+    it('keeps a file that is still uploading when it is turned on', async () => {
+      const rendered = show()
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      const release = answerUploads(rendered, true)
+      attach('more.txt')
+      await screen.findByText('more.txt')
+
+      toggle(rendered, true)
+      release()
+
+      await uploaded()
+      expect(screen.getByText('more.txt')).toBeInTheDocument()
+      expect(stored(rendered)).toEqual({})
+    })
+
+    it('takes only the instructions of the options along, and sends them', async () => {
+      const options = { thinking: false, effort: 'high', preset: 'precise', instructions: 'Be brief' }
+      const rendered = show({ storage: { 'chat.options:new': JSON.stringify(options) } })
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      const kept = (): unknown =>
+        JSON.parse(rendered.platform.storage.values.get('chat.options:new') ?? 'null')
+
+      toggle(rendered, true)
+      expect(kept()).toEqual({ ...options, instructions: '' })
+      toggle(rendered, false)
+      expect(kept()).toEqual(options)
+
+      toggle(rendered, true)
+      await type('hi')
+      enter()
+      await waitFor(() => expect(runPosts(rendered.coreHttp)).toHaveLength(1))
+      expect(runPosts(rendered.coreHttp)[0]).toMatchObject({ temporary: true, options })
+      await waitFor(() => expect(kept()).toBeNull())
+    })
+
+    it('is emptied when the chat is left, and its unsent files are deleted', async () => {
+      const rendered = show({ storage: drafted })
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      answerUploads(rendered)
+      toggle(rendered, true)
+
+      go(rendered.store, { tab: 'chat' })
+
+      expect(message()).toHaveValue('')
+      expect(screen.queryByText('notes.txt')).not.toBeInTheDocument()
+      await waitFor(() => expect(deletes(rendered.coreHttp)).toEqual(['/api/attachments/a1']))
+      expect(stored(rendered)).toEqual({})
+      go(rendered.store, { tab: 'chat', temporary: true })
+      expect(message()).toHaveValue('')
+      expect(screen.queryByText('“a quoted line”')).not.toBeInTheDocument()
+    })
+
+    it('deletes a file whose upload ends after the chat was left', async () => {
+      const rendered = await showNew()
+      const release = answerUploads(rendered, true)
+      attach('more.txt')
+      await screen.findByText('more.txt')
+
+      go(rendered.store, { tab: 'chat' })
+      release()
+
+      await waitFor(() => expect(deletes(rendered.coreHttp)).toEqual(['/api/attachments/a2']))
+      expect(stored(rendered)).toEqual({})
+    })
+
+    it("leaves an ordinary new chat's draft alone", async () => {
+      const rendered = await showNew({ storage: drafted })
+      const release = holdRuns()
+      await type('hi')
+      enter()
+      await waitFor(() => expect(runPosts(rendered.coreHttp)).toHaveLength(1))
+
+      go(rendered.store, { tab: 'chat' })
+      expect(message()).toHaveValue('half a thought')
+      release()
+
+      await waitFor(() => expect(deletes(rendered.coreHttp)).toEqual(['/api/chats/c1']))
+      expect(message()).toHaveValue('half a thought')
+      expect(screen.getByText('notes.txt')).toBeInTheDocument()
+      expect(stored(rendered)).toEqual(drafted)
+    })
+
+    it('moves to storage when the chat is kept', async () => {
+      const rendered = await showNew()
+      answerUploads(rendered)
+      rendered.coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      await type('hi')
+      enter()
+      await waitFor(() => expect(selectRoute(rendered.store.getState())).toEqual(temporaryRoute))
+      await type('and then')
+      attach('more.txt')
+      await screen.findByText('more.txt')
+      await uploaded()
+
+      await act(async () => {
+        await rendered.store.dispatch(
+          coreApi.endpoints.updateChat.initiate({ id: 'c1', body: { temporary: false } })
+        )
+      })
+
+      const files = JSON.stringify([attached('a2', 'more.txt')])
+      expect(stored(rendered)).toEqual({ 'chat.draft:c1': 'and then', 'chat.attachments:c1': files })
+      expect(message()).toHaveValue('and then')
+      expect(screen.getByText('more.txt')).toBeInTheDocument()
+      await type('and then more')
+      expect(stored(rendered)).toMatchObject({ 'chat.draft:c1': 'and then more' })
+    })
   })
 
   it('opens a new, ordinary chat when core has it no longer', async () => {

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRecognizePagesMutation, useUploadAttachmentMutation } from '@app/core/attachments'
 import { useDeleteAttachmentMutation, type Attachment } from '@app/core/generated'
+import type { PlatformStorage } from '@app/platform/platform'
 import { usePlatform } from '@app/platform/usePlatform'
 import { sendErrorMessage } from './composerMachine'
+import { filesKey, isLeft, parseAttachments, sameBox, wasTakenFrom, type Box } from './composerStorage'
 import { linkToDisk, readForUpload, recognizeBy, sizeError } from './fileReading'
 import { isImageFile, prepareImage } from './imageFile'
 
@@ -26,32 +28,6 @@ export interface ComposerFile {
 
 const MAX_FILES = 10
 
-const storeKey = (chatId: string | undefined): string => `chat.attachments:${chatId || 'new'}`
-
-function isAttachment(item: unknown): item is Attachment {
-  if (typeof item !== 'object' || item === null) return false
-  const a = item as Record<string, unknown>
-  return (
-    typeof a.id === 'string' &&
-    typeof a.name === 'string' &&
-    typeof a.mime === 'string' &&
-    typeof a.size === 'number' &&
-    typeof a.tokens === 'number' &&
-    (a.kind === 'text' || a.kind === 'image')
-  )
-}
-
-/** A stored value that is not a list of attachments reads as none. */
-function parseAttachments(raw: string | null): Attachment[] {
-  if (raw === null) return []
-  try {
-    const list: unknown = JSON.parse(raw)
-    return Array.isArray(list) && list.every(isAttachment) ? list : []
-  } catch {
-    return []
-  }
-}
-
 const doneChip = (attachment: Attachment): ComposerFile => ({
   key: crypto.randomUUID(),
   name: attachment.name,
@@ -69,17 +45,19 @@ interface Uploaded {
   warning?: string
 }
 
-interface Shown {
-  /** The storage key of the chat the chips belong to. */
-  key: string
+/** The chips, and the box they belong to. */
+interface Shown extends Box {
   files: ComposerFile[]
 }
 
 /**
  * The chips of the message box for one chat: each file uploads as soon as it is added, the done ones are kept in
- * storage per chat (like the draft), and `settled` gives the ids a send needs once every upload has finished.
+ * `storage` per chat (like the draft), and `settled` gives the ids a send needs once every upload has finished.
  */
-export function useComposerFiles(chatId: string | undefined): {
+export function useComposerFiles(
+  chatId: string | undefined,
+  storage: PlatformStorage
+): {
   files: ComposerFile[]
   add(files: File[]): void
   remove(key: string): void
@@ -87,19 +65,20 @@ export function useComposerFiles(chatId: string | undefined): {
   settled(): Promise<Attachment[]>
   clear(forChatId: string | undefined): void
 } {
-  const { storage, files: platformFiles } = usePlatform()
+  const { files: platformFiles } = usePlatform()
   const [upload] = useUploadAttachmentMutation()
   const [recognizePages] = useRecognizePagesMutation()
   const [deleteAttachment] = useDeleteAttachmentMutation()
   // Chips removed while still uploading: their upload is deleted once it answers.
   const removed = useRef(new Set<string>())
-  const key = storeKey(chatId)
+  const key = filesKey(chatId)
   const [shown, setShown] = useState<Shown>(() => ({
     key,
+    storage,
     files: parseAttachments(storage.get(key)).map(doneChip)
   }))
   // The PDFs being read, by chip.
-  const readings = useRef(new Map<string, { chat: string; stop: AbortController }>())
+  const readings = useRef(new Map<string, AbortController>())
   // The list as of the last change, read by uploads that finish later and by `settled`.
   const latest = useRef(shown)
   // Uploads still running, per chat.
@@ -107,8 +86,14 @@ export function useComposerFiles(chatId: string | undefined): {
 
   // Another chat: its stored chips. Done while rendering, so the old chips never show there.
   let current = shown
-  if (shown.key !== key) {
-    current = { key, files: parseAttachments(storage.get(key)).map(doneChip) }
+  if (!sameBox(shown, { key, storage })) {
+    // A new chat that was made temporary keeps its chips as they are, those still uploading too.
+    const same = shown.key === key && wasTakenFrom(storage, shown.storage)
+    current = {
+      key,
+      storage,
+      files: same ? shown.files : parseAttachments(storage.get(key)).map(doneChip)
+    }
     setShown(current)
   }
   useEffect(() => {
@@ -118,11 +103,16 @@ export function useComposerFiles(chatId: string | undefined): {
   // Another chat in the same box: what the chat before is reading would be dropped. No cleanup on purpose: the box
   // going away leaves the reading running, and its result is stored.
   useEffect(() => {
-    for (const reading of readings.current.values()) if (reading.chat !== key) reading.stop.abort()
-  }, [key])
+    for (const [fileKey, reading] of readings.current) if (!isShown(fileKey)) reading.abort()
+  }, [key, storage])
+
+  /** Chip keys are unique, so a chat no longer shown has none that matches. */
+  function isShown(fileKey: string): boolean {
+    return latest.current.files.some((file) => file.key === fileKey)
+  }
 
   function show(files: ComposerFile[]): void {
-    latest.current = { key: latest.current.key, files }
+    latest.current = { ...latest.current, files }
     setShown(latest.current)
   }
 
@@ -130,20 +120,18 @@ export function useComposerFiles(chatId: string | undefined): {
   function commit(files: ComposerFile[]): void {
     show(files)
     const done = files.flatMap((file) => (file.attachment ? [file.attachment] : []))
-    storage.set(latest.current.key, done.length === 0 ? null : JSON.stringify(done))
+    latest.current.storage.set(latest.current.key, done.length === 0 ? null : JSON.stringify(done))
   }
 
-  const patch = (fileKey: string, forKey: string, change: Partial<ComposerFile>): void => {
-    // A chat no longer shown drops the result (its upload stays in core's pending area); a removed chip ignores it.
-    if (latest.current.key !== forKey) return
-    if (!latest.current.files.some((file) => file.key === fileKey)) return
+  /** Changes a chip; the result for one that is shown no longer is dropped. */
+  const patch = (fileKey: string, change: Partial<ComposerFile>): void => {
+    if (!isShown(fileKey)) return
     commit(latest.current.files.map((file) => (file.key === fileKey ? { ...file, ...change } : file)))
   }
 
   /** Not stored: a box that is gone must not write its old list over a newer one. */
   function setNote(fileKey: string, note: string): void {
-    // Chip keys are unique, so a chat no longer shown has none that matches.
-    if (!latest.current.files.some((file) => file.key === fileKey)) return
+    if (!isShown(fileKey)) return
     show(latest.current.files.map((file) => (file.key === fileKey ? { ...file, note } : file)))
   }
 
@@ -157,7 +145,7 @@ export function useComposerFiles(chatId: string | undefined): {
         return { attachment: await upload({ file: image.blob, name: file.name, ...chat }).unwrap() }
       }
       const stop = new AbortController()
-      readings.current.set(fileKey, { chat: forKey, stop })
+      readings.current.set(fileKey, stop)
       const read = await readForUpload(file, {
         hashed: platformFiles !== undefined,
         signal: stop.signal,
@@ -173,23 +161,24 @@ export function useComposerFiles(chatId: string | undefined): {
       (result) => {
         if (typeof result === 'string') {
           removed.current.delete(fileKey)
-          patch(fileKey, forKey, { status: 'error', error: result, note: undefined })
+          patch(fileKey, { status: 'error', error: result, note: undefined })
           return
         }
         const { attachment, hash, warning } = result
-        if (removed.current.delete(fileKey)) {
+        // Nothing will send it: its chip was removed, or its chat is shown no longer or was a temporary one.
+        if (removed.current.delete(fileKey) || !isShown(fileKey) || isLeft(latest.current.storage)) {
           // Fire and forget: a refused or failed delete leaves the file to the 24 h cleanup.
           void deleteAttachment({ id: attachment.id })
           return
         }
         const done = { status: 'done' as const, attachment, size: attachment.size, warning }
-        patch(fileKey, forKey, { ...done, error: undefined, note: undefined })
+        patch(fileKey, { ...done, error: undefined, note: undefined })
         // Not awaited: neither the chip nor a send waits for it.
         if (platformFiles && hash) void linkToDisk(platformFiles, attachment.id, file, hash)
       },
       (error: unknown) => {
         removed.current.delete(fileKey)
-        patch(fileKey, forKey, { status: 'error', error: sendErrorMessage(error), note: undefined })
+        patch(fileKey, { status: 'error', error: sendErrorMessage(error), note: undefined })
       }
     )
     const set = pending.current.get(forKey) ?? new Set<Promise<void>>()
@@ -229,12 +218,12 @@ export function useComposerFiles(chatId: string | undefined): {
       const chip = latest.current.files.find((file) => file.key === fileKey)
       if (chip?.attachment) void deleteAttachment({ id: chip.attachment.id })
       else if (chip?.status === 'uploading') removed.current.add(fileKey)
-      readings.current.get(fileKey)?.stop.abort()
+      readings.current.get(fileKey)?.abort()
       commit(latest.current.files.filter((file) => file.key !== fileKey))
     },
     fill(forChatId, attachments) {
-      const forKey = storeKey(forChatId)
-      if (forKey !== latest.current.key) {
+      const forKey = filesKey(forChatId)
+      if (!sameBox({ key: forKey, storage }, latest.current)) {
         storage.set(forKey, attachments.length === 0 ? null : JSON.stringify(attachments))
         return
       }
@@ -250,8 +239,8 @@ export function useComposerFiles(chatId: string | undefined): {
       return latest.current.files.flatMap((file) => (file.attachment ? [file.attachment] : []))
     },
     clear(forChatId) {
-      const forKey = storeKey(forChatId)
-      if (forKey !== latest.current.key) {
+      const forKey = filesKey(forChatId)
+      if (!sameBox({ key: forKey, storage }, latest.current)) {
         storage.set(forKey, null)
         return
       }

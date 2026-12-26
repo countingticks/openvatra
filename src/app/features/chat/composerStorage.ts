@@ -165,8 +165,14 @@ export const isLeft = (storage: PlatformStorage): boolean => fates.get(storage)?
 
 const now = (storage: PlatformStorage): PlatformStorage => fates.get(storage)?.keptIn ?? storage
 
-/** Whether both hold the same box: a kept chat's went to the platform's storage. */
-export const sameStorage = (a: PlatformStorage, b: PlatformStorage): boolean => now(a) === now(b)
+/** One chat's draft, quotes or files: the key they have, and where. */
+export interface Box {
+  key: string
+  storage: PlatformStorage
+}
+
+/** Whether both are the same chat's: a kept chat's went to the platform's storage. */
+export const sameBox = (a: Box, b: Box): boolean => a.key === b.key && now(a.storage) === now(b.storage)
 
 /** Whether `storage` began with what `from` held for a new chat. */
 export const wasTakenFrom = (storage: PlatformStorage, from: PlatformStorage): boolean =>
