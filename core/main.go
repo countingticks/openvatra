@@ -616,6 +616,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}()
 	}
 	jobs := datajob.New(eventLog, logger)
+	jobs.Describe(func(b *datajob.DataBody) {
+		b.LastRestore = string(restore)
+		if backups != nil {
+			b.Staged, b.Previous = backups.State()
+		}
+	})
 	// Deferred after the engine, the index and the store, so it runs before them: a job reads what they close.
 	defer jobs.Close()
 	// The side panel browser's way out; it listens only while main asks for it.
@@ -658,7 +664,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 	if backups != nil {
-		go cleanReplaced(ctx, backups, func() {}, time.Hour, logger)
+		go cleanReplaced(ctx, backups, jobs.Changed, time.Hour, logger)
 	}
 
 	select {

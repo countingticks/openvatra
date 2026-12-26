@@ -568,6 +568,12 @@ func TestCorePutsARestoreInPlaceAtItsStart(t *testing.T) {
 					t.Errorf("GET chat %s = %d, want %d (mine is %s)", id, code, status, mine)
 				}
 			}
+			var body datajob.DataBody
+			requestJSON(t, http.MethodGet, d.Port, "/api/data", d.Token, nil, &body)
+			if tc.restored && (body.LastRestore != "done" || body.Previous == nil) ||
+				!tc.restored && (body.LastRestore != "failed" || body.Previous != nil) {
+				t.Errorf("GET /api/data = %+v", body)
+			}
 			for _, gone := range []string{"restore-new", "restore-ready"} {
 				if _, err := os.Stat(filepath.Join(dir, gone)); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("%s: %v, want it gone", gone, err)
