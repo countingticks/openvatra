@@ -18,6 +18,7 @@ import type { Platform } from '@app/platform/platform'
 import { settingsChanged, settingsReplaced, settingsSlice } from './settingsSlice'
 import { parseRoute, routePath, savedRoute } from './route'
 import {
+  chatKept,
   initialUiState,
   navigated,
   routeReplaced,
@@ -75,7 +76,7 @@ export function createAppStore({ platform, initialSettings }: AppStoreOptions): 
 
   listener.startListening({
     // Every move changes the route, and the app should reopen on it.
-    matcher: isAnyOf(navigated, routeReplaced, tabSelected, wentBack, wentForward),
+    matcher: isAnyOf(navigated, routeReplaced, tabSelected, wentBack, wentForward, chatKept),
     effect: async (_action, api) => {
       const lastRoute = routePath(savedRoute(api.getState().ui.route))
       // Selecting the open tab, or Back with no history, changes nothing, so there's nothing to save.

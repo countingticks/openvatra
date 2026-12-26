@@ -76,11 +76,15 @@ export const fitQueries = (
       ...(url.searchParams.has('kvCache') && { kvCache: url.searchParams.get('kvCache') ?? '' })
     }))
 
-/** The requests that change something (not GET), as method, path and body: what tests assert the window sent. */
+/**
+ * The requests that change something (not GET), as method, path and body: what tests assert the window sent. Without
+ * the DELETE /api/chats/temporary each window sends once at its start (temporaryChat.test.ts reads `requests`).
+ */
 export const coreWrites = (fake: FakeCoreHttp): { method: string; path: string; body: unknown }[] =>
   fake.requests
     .filter((request) => request.method !== 'GET')
     .map((request) => ({ method: request.method, path: new URL(request.url).pathname, body: request.body }))
+    .filter(({ path }) => path !== '/api/chats/temporary')
 
 type Frame = { event?: 'hello'; data: unknown }
 
@@ -170,7 +174,8 @@ const defaultWrites: { method: string; path: RegExp; status: number; body?: unkn
   { method: 'DELETE', path: /^\/api\/downloads\/[^/]+$/, status: 202, body: { status: 'accepted' } },
   { method: 'POST', path: /^\/api\/downloads\/[^/]+\/resume$/, status: 202, body: { status: 'accepted' } },
   { method: 'POST', path: /^\/api\/downloads\/[^/]+\/pause$/, status: 202, body: { status: 'accepted' } },
-  { method: 'POST', path: /^\/api\/catalog\/[^/]+\/remove$/, status: 204 }
+  { method: 'POST', path: /^\/api\/catalog\/[^/]+\/remove$/, status: 204 },
+  { method: 'DELETE', path: /^\/api\/chats\/temporary$/, status: 204 }
 ]
 
 export function createFakeCoreHttp(): FakeCoreHttp {

@@ -35,7 +35,13 @@ import {
 } from '@app/features/runs'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
-import { navigated, routeReplaced, selectRoute, settingsOpened } from '@app/store/uiSlice'
+import {
+  navigated,
+  routeReplaced,
+  selectRoute,
+  settingsOpened,
+  temporaryChatStarted
+} from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
 import { useRegisterCommands, type Command } from '@app/ui/commands'
 import { Hint } from '@app/ui/Hint'
@@ -57,6 +63,8 @@ import { compactDescription, compactReason, compactState } from './compactState'
 import { ContextPopover } from './ContextPopover'
 import { DropFrame } from './DropFrame'
 import { withLive } from './contextRows'
+import { isOpen, useComposerStorage } from './composerStorage'
+import { deleteTemporaryChat } from './temporaryChat'
 import { useAnnouncer } from './useAnnouncer'
 import { useChatModel } from './useChatModel'
 import { effortLabels, newChatOptionsKey, parseChatOptions, shownEffort } from './chatOptions'
@@ -149,6 +157,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
   // The project a new chat will be in.
   const newIn =
     route.tab === 'chat' && !route.chatId && route.newChat ? route.projectId || undefined : undefined
+  const temporary = route.tab === 'chat' && route.temporary === true
   const projects = useListProjectsQuery()
   const showFile = useShowFile(chatId)
   const showPage = useShowPage(chatId)
@@ -213,6 +222,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     return () => setOverPanel(false)
   }, [away])
   const { storage } = usePlatform()
+  const boxStorage = useComposerStorage(temporary)
   const { showLatest, jumpToLatest, followLatest } = useFollowEnd(scroller, chatId)
   const { dock, ember, greeting, start: startSlide } = useSendSlide(chatId)
 
@@ -271,7 +281,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     attachments: string[]
   ): Promise<void> {
     // A new chat carries the options it was given; a saved chat's are core's.
-    const options = chatId ? null : parseChatOptions(storage.get(newChatOptionsKey))
+    const options = chatId ? null : parseChatOptions(boxStorage.get(newChatOptionsKey))
     // Before the request: the message's event can arrive before core's answer.
     setSent(chatId === undefined ? { chatId, after: 0 } : view === null ? null : { chatId, after: view.seq })
     // Sending goes to the end even from further up: the message and its answer appear there.
@@ -283,6 +293,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
         text,
         ...(chatId ? { chatId } : model ? { model } : {}),
         ...(newIn ? { projectId: newIn } : {}),
+        ...(temporary && !chatId ? { temporary } : {}),
         ...(options ? { options } : {}),
         ...(quotes.length > 0 ? { quotes } : {}),
         ...(attachments.length > 0 ? { attachments } : {})
@@ -293,14 +304,22 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
         setSent(null)
         throw error
       })
-    if (!chatId) storage.set(newChatOptionsKey, null)
+    if (chatId === undefined && temporary && !isOpen(boxStorage, storage)) {
+      // Left while core was making it, so leaving had no chat to delete yet.
+      setSent(null)
+      deleteTemporaryChat(ref.chatId, dispatch)
+      return
+    }
+    if (!chatId) boxStorage.set(newChatOptionsKey, null)
     if (chatId === undefined) {
       startSlide()
       // Together, so no render sees the new chat with the old mark (which would clear it) or without its side panel.
       flushSync(() => {
         setSent({ chatId: ref.chatId, after: 0 })
         dispatch(panelMoved({ to: ref.chatId }))
-        dispatch(routeReplaced({ tab: 'chat', chatId: ref.chatId }))
+        dispatch(
+          temporary ? temporaryChatStarted(ref.chatId) : routeReplaced({ tab: 'chat', chatId: ref.chatId })
+        )
       })
     }
   }

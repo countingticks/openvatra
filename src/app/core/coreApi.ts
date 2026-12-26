@@ -10,6 +10,8 @@ export const coreApi = generatedApi.enhanceEndpoints({
     // Ten minutes, so paging back and forth within a search costs Hugging Face nothing.
     searchHf: { providesTags: [], keepUnusedDataFor: 600 },
     listHfFiles: { providesTags: [] },
+    // No list has a temporary chat.
+    deleteTemporaryChats: { invalidatesTags: [] },
     // A removed model can be a catalog entry's file: the catalog's "installed" flag changes with it.
     removeModel: { invalidatesTags: ['models', 'catalog'] },
     // The answer already is the new entry, and the write queue puts it in the cache.

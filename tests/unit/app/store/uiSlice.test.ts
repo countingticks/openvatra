@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   chatForgotten,
+  chatKept,
   historyLimit,
   initialUiState,
   navigated,
@@ -20,6 +21,7 @@ import {
   sidebarToggled,
   sidebarYieldsSet,
   tabSelected,
+  temporaryChatStarted,
   uiSlice,
   wentBack,
   wentForward,
@@ -318,6 +320,18 @@ describe('back and forward', () => {
 
       expect(reduce(state, chatForgotten('t'))).toBe(state)
     })
+  })
+
+  it('gives a new temporary chat its id, and makes it ordinary, wherever it stands', () => {
+    const empty: Route = { tab: 'chat', temporary: true }
+    const started = reduce(reduce(go(empty), tabSelected('code')), temporaryChatStarted('t'))
+    const temporary: Route = { ...empty, chatId: 't' }
+    expect(started).toMatchObject({ route: { tab: 'code' }, back: [{ tab: 'chat' }, temporary] })
+    expect(started.tabRoutes.chat).toEqual(temporary)
+
+    const kept = reduce(started, chatKept('t'))
+    expect(kept).toMatchObject({ route: { tab: 'code' }, back: [{ tab: 'chat' }, chat('t')] })
+    expect(kept.tabRoutes.chat).toStrictEqual(chat('t'))
   })
 
   it('replaces a new chat with its id without a Back entry', () => {

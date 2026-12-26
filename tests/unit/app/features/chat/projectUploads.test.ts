@@ -144,7 +144,7 @@ async function connect(
         .map((request) => request.files[0].filename),
     removed: () =>
       coreHttp.requests
-        .filter((request) => request.method === 'DELETE')
+        .filter((request) => request.method === 'DELETE' && request.url.includes(path))
         .map((request) => new URL(request.url).pathname),
     hold: (method: 'GET' | 'POST') => {
       const held = gate()

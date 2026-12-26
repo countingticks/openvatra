@@ -23,6 +23,7 @@ import { SettingsDialog } from '@app/features/settings'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { applyMotion } from '@app/ui/motion'
 import { useOverPanel } from '@app/ui/overPanel'
+import type { Route } from '@app/store/route'
 import { navigated, selectCanGoBack, selectRoute, sidebarToggled } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { endFakeFrames } from '../../../endFakeFrames'
@@ -2489,6 +2490,104 @@ describe('ChatScreen with an archived chat', () => {
 
     await waitFor(() => expect(error).toHaveBeenCalledWith('Could not unarchive the chat', expect.anything()))
     expect(unarchive()).toBeInTheDocument()
+  })
+})
+
+describe('ChatScreen with a temporary chat', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const temporaryRoute = { tab: 'chat', chatId: 'c1', temporary: true } as const
+  const go = (store: ReturnType<typeof show>['store'], route: Route): void => {
+    act(() => {
+      store.dispatch(navigated(route))
+    })
+  }
+  const deletes = (http: ReturnType<typeof show>['coreHttp']): string[] =>
+    coreWrites(http)
+      .filter((write) => write.method === 'DELETE')
+      .map((write) => write.path)
+
+  /** A new temporary chat, ready to send from. */
+  async function showNew(options: Options = {}): Promise<ReturnType<typeof show>> {
+    const rendered = show(options)
+    rendered.coreHttp.respond('DELETE', '/api/chats/c1', () => ({ status: 204 }))
+    go(rendered.store, { tab: 'chat', temporary: true })
+    await screen.findByRole('button', { name: /^Model: tiny,/ })
+    return rendered
+  }
+
+  /** Holds the answer to POST /api/runs until the returned function is called. */
+  function holdRuns(): () => void {
+    const answered = globalThis.fetch
+    let release = (): void => {}
+    const opened = new Promise<void>((resolve) => (release = resolve))
+    vi.stubGlobal('fetch', (async (input, init) => {
+      const response = await answered(input, init)
+      if (input instanceof Request && input.method === 'POST' && input.url.endsWith('/api/runs')) await opened
+      return response
+    }) satisfies typeof fetch)
+    return release
+  }
+
+  it('makes it with the first message and stays on it', async () => {
+    const { coreHttp, store } = await showNew()
+
+    await type('hi')
+    enter()
+
+    await waitFor(() => expect(selectRoute(store.getState())).toEqual(temporaryRoute))
+    expect(runPosts(coreHttp)).toEqual([
+      { requestId: expect.any(String), text: 'hi', model: 'tiny', temporary: true }
+    ])
+    expect(deletes(coreHttp)).toEqual([])
+  })
+
+  it.each<[string, Route]>([
+    ['another chat', { tab: 'chat', chatId: 'c2' }],
+    ['a new chat', { tab: 'chat' }]
+  ])('deletes one that core answers after the user went to %s, and does not open it', async (_name, to) => {
+    const { coreHttp, store } = await showNew()
+    coreHttp.answer('/api/chats/c2/messages', transcript())
+    const release = holdRuns()
+    await type('hi')
+    enter()
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+
+    go(store, to)
+    release()
+
+    await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/chats/c1']))
+    expect(selectRoute(store.getState())).toEqual(to)
+  })
+
+  it('deletes one that core answers after the user started another temporary chat', async () => {
+    const { coreHttp, store } = await showNew()
+    const release = holdRuns()
+    await type('first')
+    enter()
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+
+    go(store, { tab: 'chat' })
+    go(store, { tab: 'chat', temporary: true })
+    release()
+
+    await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/chats/c1']))
+    expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+  })
+
+  it('opens a new, ordinary chat when core has it no longer', async () => {
+    const { coreHttp, store } = show()
+    coreHttp.answer(
+      '/api/chats/c9/messages',
+      { error: 'chat_not_found', message: 'No such chat.' },
+      { status: 404 }
+    )
+
+    go(store, { tab: 'chat', chatId: 'c9', temporary: true })
+
+    await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat' }))
   })
 })
 
