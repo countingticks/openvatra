@@ -1620,6 +1620,18 @@
         ],
         "type": "object"
       },
+      "DataFile": {
+        "properties": {
+          "path": {
+            "description": "an absolute path that ends in .zip; a file there is replaced once the new one is whole",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "DownloadItem": {
         "properties": {
           "bytes": {
@@ -6768,6 +6780,105 @@
         "summary": "Replace the search config section if rev is still current",
         "tags": [
           "config"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/data": {
+      "get": {
+        "operationId": "getData",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "The backup, restore or import that runs, or how the last one ended",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/data/backup": {
+      "post": {
+        "operationId": "startBackup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusBody"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, bad_request, data_busy, chat_unavailable."
+          }
+        },
+        "summary": "Write the chats, projects, files, prompts and settings to one file",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "shell"
+      }
+    },
+    "/api/data/job": {
+      "delete": {
+        "operationId": "cancelDataJob",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "Cancel the running data job; answers once it has cleaned up",
+        "tags": [
+          "data"
         ],
         "x-scope": "ui"
       }

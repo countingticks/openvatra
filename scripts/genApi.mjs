@@ -35,7 +35,8 @@ const skipped = [
   'linkSource',
   'openSource',
   'getSourceContent',
-  'getVerifiedSource'
+  'getVerifiedSource',
+  'startBackup'
 ]
 
 async function generateClient() {

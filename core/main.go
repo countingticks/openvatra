@@ -24,9 +24,11 @@ import (
 
 	"github.com/countingticks/openvatra/core/internal/api"
 	"github.com/countingticks/openvatra/core/internal/attachments"
+	"github.com/countingticks/openvatra/core/internal/backup"
 	"github.com/countingticks/openvatra/core/internal/catalog"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
+	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/download"
 	"github.com/countingticks/openvatra/core/internal/downloads"
 	"github.com/countingticks/openvatra/core/internal/engine"
@@ -189,6 +191,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("lock data folder: %w", err)
 	}
 	defer lock.Close()
+	// Before the database opens: the leftover is a whole copy of it.
+	if err := backup.RemoveLeftovers(*dataDir); err != nil {
+		logger.Warn("could not remove what an unfinished backup left", "err", errors.Unwrap(err))
+	}
 
 	// stop is the single "please exit" signal; /shutdown and the parent's exit fire it.
 	ctx, stop := context.WithCancel(context.Background())
@@ -543,6 +549,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	// Runs need a writable database; without one the run and chat routes answer 503 and /v1 takes no lease.
 	var engine *runengine.Engine
 	var projectService *projects.Service
+	var backups *backup.Service
 	// Untyped nils without a database, never a nil pointer inside the interface.
 	var scheduler sched.Scheduler
 	var fileIndex api.FileIndex
@@ -565,6 +572,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 			Persona:      savedPrompts.PersonaText})
 		chatService = chats.New(chats.Config{Store: chatStore, Engine: engine, Config: cfg, Models: lc.Models, Files: files,
 			ForgetCache: lc.ForgetChat, Logger: logger})
+		backups = backup.New(backup.Config{DataDir: *dataDir, Version: version, Store: chatStore, DiskFree: hw.DiskFree,
+			Logger: logger})
 		projectService = projects.New(projects.Config{Store: chatStore, Chats: chatService, Files: files, Logger: logger})
 		scheduler = fifo
 		// Before Recover, which would mark an open run of one interrupted.
@@ -588,6 +597,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 		}()
 	}
+	jobs := datajob.New(eventLog, logger)
+	// Deferred after the engine, the index and the store, so it runs before them: a job reads what they close.
+	defer jobs.Close()
 	// The side panel browser's way out; it listens only while main asks for it.
 	if len(sites) > 0 {
 		logger.Warn("using local sites for the browser")
@@ -598,7 +610,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Token: token, Origins: origins, Port: actualPort, Version: version, Shutdown: stop, ListModels: listModels, Choose: choose, Fit: fitAt, Resident: lc, Upstream: lc,
 		Config: cfg, Hardware: hardware, Catalog: cat, Removal: remover, Downloads: dl, Engines: engines, HF: hfClient, HFToken: tokens,
 		Log: eventLog, Chats: chatService, Runs: engine, Projects: projectService, Prompts: savedPrompts, Attachments: files, FileIndex: fileIndex, OCR: ocr.New(*tesseractDir, logger), Search: searcher, Sched: scheduler,
-		Logger: logger, CatalogRefresh: refresher, Relay: relay,
+		Logger: logger, CatalogRefresh: refresher, Relay: relay, Data: jobs, Backup: backups,
 	}
 	// The opt-in local OpenAI API: its own listener and key, following the api section (decision 12).
 	keys := api.NewAPIKeys(*dataDir, logger)

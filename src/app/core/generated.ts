@@ -6,6 +6,7 @@ export const addTagTypes = [
   'catalog',
   'chats',
   'config',
+  'data',
   'downloads',
   'engines',
   'events',
@@ -204,6 +205,14 @@ const injectedRtkApi = api
       putConfigSearch: build.mutation<PutConfigSearchApiResponse, PutConfigSearchApiArg>({
         query: (queryArg) => ({ url: `/api/config/search`, method: 'PUT', body: queryArg.body }),
         invalidatesTags: ['config']
+      }),
+      getData: build.query<GetDataApiResponse, GetDataApiArg>({
+        query: () => ({ url: `/api/data` }),
+        providesTags: ['data']
+      }),
+      cancelDataJob: build.mutation<CancelDataJobApiResponse, CancelDataJobApiArg>({
+        query: () => ({ url: `/api/data/job`, method: 'DELETE' }),
+        invalidatesTags: ['data']
       }),
       listDownloads: build.query<ListDownloadsApiResponse, ListDownloadsApiArg>({
         query: () => ({ url: `/api/downloads` }),
@@ -633,6 +642,10 @@ export type PutConfigSearchApiArg = {
     value: SearchSettings
   }
 }
+export type GetDataApiResponse = /** status 200 OK */ DataBody
+export type GetDataApiArg = void
+export type CancelDataJobApiResponse = unknown
+export type CancelDataJobApiArg = void
 export type ListDownloadsApiResponse = /** status 200 OK */ DownloadsBody
 export type ListDownloadsApiArg = void
 export type StartDownloadApiResponse = /** status 202 Accepted */ StatusBody
@@ -1188,6 +1201,19 @@ export type SearchSettings = {
   proxy?: string | null
   /** your SearXNG's address, e.g. http://localhost:8888; null = none */
   searxngUrl: string | null
+}
+export type Job = {
+  /** bytes, of total */
+  done: number
+  error?: RunError | null
+  kind: 'backup' | 'restore' | 'import'
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  /** 0 = not known yet */
+  total: number
+}
+export type DataBody = {
+  /** the current job, or the last one of this run of core; absent = none yet */
+  job?: Job | null
 }
 export type DownloadItem = {
   bytes: number
@@ -1860,19 +1886,6 @@ export type AttachmentIndexingEvent = {
   type: 'attachment.indexing'
   v: number
 }
-export type Job = {
-  /** bytes, of total */
-  done: number
-  error?: RunError | null
-  kind: 'backup' | 'restore' | 'import'
-  state: 'running' | 'done' | 'failed' | 'cancelled'
-  /** 0 = not known yet */
-  total: number
-}
-export type DataBody = {
-  /** the current job, or the last one of this run of core; absent = none yet */
-  job?: Job | null
-}
 export type DataChangedEvent = {
   data: DataBody
   /** durable events only */
@@ -2132,6 +2145,8 @@ export const {
   usePutConfigProviderLlamacppMutation,
   useGetConfigSearchQuery,
   usePutConfigSearchMutation,
+  useGetDataQuery,
+  useCancelDataJobMutation,
   useListDownloadsQuery,
   useStartDownloadMutation,
   useCancelDownloadMutation,

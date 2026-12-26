@@ -96,7 +96,8 @@ core/            Go module (`core.exe`): listens on 127.0.0.1 only, every reques
                  started detached by the shell (`core.exe --detach`), found through `data/core.json`;
                  one core per data folder (`data/core.lock`)
 core/internal/   engine/ and provider/ are seams with one package per implementation below them;
-                 layers_test.go fails when a package imports across its layer
+                 layers_test.go fails when a package imports across its layer; datajob runs the long jobs on the
+                 user's data one at a time, backup writes the backup file
 core/cmd/        searcheval, linkseval, ocreval: dev tools behind `npm run eval:search`, `eval:links` and `eval:ocr`;
                  not bundled, CI runs only their tests
 core/testdata/   fake-server: a stand-in llama-server the Go tests build
@@ -174,6 +175,8 @@ scripts/         Node helpers behind the npm scripts (check, inspect, perf, buil
   `%LOCALAPPDATA%\OpenVatra\kv`, deleted with the chat.
 - A temporary chat is never listed, indexed or written to the prompt cache; it is deleted when left, when core stops
   and when core starts, and SQLite overwrites what a delete frees (`secure_delete`).
+- Core writes a backup, reads one, or reads an import only at a path that main got from Windows' dialog, over a route
+  that needs the shell token; the path is never logged. A backup holds no secrets and isn't encrypted.
 - Never commit secrets, tokens, keys, `.env` files or model files.
 
 ## Git workflow
