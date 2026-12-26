@@ -128,7 +128,7 @@ describe('Data settings', () => {
       'a restore',
       { previous, lastRestore: 'done' },
       'status',
-      'Restored from a backup. What it replaced is kept until 2 January.'
+      'Restored. What was here before is kept until 2 January.'
     ],
     [
       'a restore that failed at the start',
@@ -402,7 +402,7 @@ describe('the restore dialog', () => {
     dialog = await ask()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Undo' }))
 
-    expect(within(dialog).getByRole('button', { name: 'Restoring…' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Undoing…' })).toBeDisabled()
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
     await act(async () => back())
     await gone('Undo the restore?')

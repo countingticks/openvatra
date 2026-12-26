@@ -153,7 +153,7 @@ test('a backup is restored, and the restore is undone', async () => {
   await expect(restore.getByText(/: 1 chat, 0 projects, 1 file, 1 prompt\./)).toBeVisible(slow)
   await restore.getByRole('button', { name: 'Restore', exact: true }).click()
   await expect(restore).toHaveCount(0, slow)
-  await expect(data().getByText(/^Restored from a backup\./)).toBeVisible(slow)
+  await expect(data().getByText(/^Restored\. What was here before/)).toBeVisible(slow)
   await closeSettings()
 
   await expect(row('First chat')).toBeVisible(slow)

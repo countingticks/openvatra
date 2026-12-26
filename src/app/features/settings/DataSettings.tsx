@@ -164,6 +164,7 @@ export function DataSettings({ host }: { host: DataApi }): React.JSX.Element {
         title="Restore this backup?"
         paragraphs={shown ? [stagedText(shown), replaced] : []}
         action="Restore"
+        doing="Restoring…"
         busy={busy}
         onConfirm={() => void confirm('restore')}
         onCancel={drop}
@@ -174,6 +175,7 @@ export function DataSettings({ host }: { host: DataApi }): React.JSX.Element {
         title="Undo the restore?"
         paragraphs={previous ? [undoText(previous)] : []}
         action="Undo"
+        doing="Undoing…"
         busy={busy}
         onConfirm={() => void confirm('undo')}
         onCancel={() => setUndoing(false)}

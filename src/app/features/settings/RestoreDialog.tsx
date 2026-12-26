@@ -15,6 +15,8 @@ interface RestoreDialogProps {
   paragraphs: string[]
   /** The button that goes ahead. */
   action: string
+  /** What it says while core restarts. */
+  doing: string
   /** Core is restarting: nothing can be taken back. */
   busy: boolean
   onConfirm(): void
@@ -28,6 +30,7 @@ export function RestoreDialog({
   title,
   paragraphs,
   action,
+  doing,
   busy,
   onConfirm,
   onCancel,
@@ -54,7 +57,7 @@ export function RestoreDialog({
             Cancel
           </DialogClose>
           <Button disabled={busy} onClick={onConfirm}>
-            {busy ? 'Restoring…' : action}
+            {busy ? doing : action}
           </Button>
         </DialogFooter>
       </DialogContent>

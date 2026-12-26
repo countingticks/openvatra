@@ -8,22 +8,28 @@ const counted = (value: number, one: string): string => `${count(value)} ${one}$
 
 const wereOrWas = (value: number): string => (value === 1 ? 'was' : 'were')
 
-const gigabytes = (bytes: number): string =>
-  (bytes / 1024 ** 3).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const megabyte = 1024 ** 2
+const gigabyte = 1024 ** 3
 
 /** How far a job is, 0 to 100; 0 while the total isn't known. */
 export const percentOf = (done: number, total: number): number =>
   total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0
 
-/** "Backing up… 1.2 of 3.4 GB"; without the sizes while the total isn't known. */
-export const sizeProgress = (doing: string, done: number, total: number): string =>
-  total > 0 ? `${doing}… ${gigabytes(done)} of ${gigabytes(total)} GB` : `${doing}…`
+/** "Backing up… 1.2 of 3.4 GB", in MB below one GB; without the sizes while the total isn't known. */
+export function sizeProgress(doing: string, done: number, total: number): string {
+  if (total <= 0) return `${doing}…`
+  const [unit, name] = total >= gigabyte ? [gigabyte, 'GB'] : [megabyte, 'MB']
+  const inUnit = (bytes: number): string =>
+    (bytes / unit).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  return `${doing}… ${inUnit(done)} of ${inUnit(total)} ${name}`
+}
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' })
 const fullDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
+/** Also after an undo, which core keeps as it does a restore. */
 export const restoredText = ({ until }: Previous): string =>
-  `Restored from a backup. What it replaced is kept until ${day.format(until)}.`
+  `Restored. What was here before is kept until ${day.format(until)}.`
 
 export const stagedText = ({ createdAt, chats, projects, files, prompts }: Staged): string =>
   `From ${fullDay.format(createdAt)}: ${counted(chats, 'chat')}, ${counted(projects, 'project')}, ` +

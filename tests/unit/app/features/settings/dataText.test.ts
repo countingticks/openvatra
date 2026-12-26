@@ -43,6 +43,7 @@ describe('dataText', () => {
   it('says how far a job is', () => {
     expect(sizeProgress('Backing up', 1.2 * gb, 3.4 * gb)).toBe('Backing up… 1.2 of 3.4 GB')
     expect(sizeProgress('Backing up', 1000 * gb, 1234.5 * gb)).toBe('Backing up… 1,000.0 of 1,234.5 GB')
+    expect(sizeProgress('Backing up', 4.2 * 1024 ** 2, 20 * 1024 ** 2)).toBe('Backing up… 4.2 of 20.0 MB')
     expect(sizeProgress('Backing up', 0, 0)).toBe('Backing up…')
     expect([percentOf(40, 100), percentOf(0, 0), percentOf(5, 3)]).toEqual([40, 0, 100])
   })
@@ -52,7 +53,7 @@ describe('dataText', () => {
       new Date(year, month, date, 12).getTime()
 
     expect(restoredText({ restoredAt: at(2026, 11, 26), until: at(2027, 0, 2) })).toBe(
-      'Restored from a backup. What it replaced is kept until 2 January.'
+      'Restored. What was here before is kept until 2 January.'
     )
     expect(undoText({ restoredAt: at(2026, 11, 26), until: at(2027, 0, 2) })).toBe(
       'The data from before 26 December comes back. What you have now is kept for 7 days.'
