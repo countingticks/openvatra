@@ -581,6 +581,17 @@ describe('Composer prompts', () => {
     )
   })
 
+  it('sends a prompt whose text is a "/…" itself, instead of opening the menu again', async () => {
+    const { onSend } = showPrompts({ prompts: [{ ...summary, body: '/summary' }] })
+    type('/summary')
+
+    key('Enter')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    key('Enter')
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+  })
+
   it('stores the filled text as the draft', () => {
     const { storage } = showPrompts()
     type('/sum')

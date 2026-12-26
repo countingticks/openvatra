@@ -79,7 +79,7 @@ export function SlashMenu({
             }}
             className={cn(
               'flex items-baseline gap-3 rounded-lg px-2.5 py-1.5 text-sm',
-              index === active && 'bg-accent',
+              index === active && 'bg-focus-fill',
               reason !== null && 'opacity-60'
             )}
           >

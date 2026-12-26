@@ -332,6 +332,8 @@ export function Composer({
     if (row.kind === 'prompt') {
       const filled = fillPrompt(row.prompt.body, args ?? '')
       insert(filled.text, filled.caret)
+      // A text that starts with a `/` itself must not open the menu again: the next Enter sends it.
+      setClosedFor(filled.text)
     } else if (row.kind === 'new') {
       change('')
       onNewPrompt?.()
