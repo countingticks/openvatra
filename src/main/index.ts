@@ -12,6 +12,7 @@ import { readWebFile } from './browser/webFile'
 import { createChatExport } from './core/chatExport'
 import { createLocalApiKey } from './core/localApiKey'
 import { createConfigClient } from './core/configClient'
+import { createDataClient } from './core/dataClient'
 import { createHost, type Host } from './core/host'
 import { createRelayClient } from './core/relayClient'
 import { createSources } from './core/sources'
@@ -262,6 +263,7 @@ function start(): void {
       chats: createChatExport(request),
       apiKey: createLocalApiKey(request),
       sources: createSources(request),
+      data: createDataClient(request),
       browser: () => pages
     })
 

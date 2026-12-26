@@ -126,6 +126,14 @@ const api: Api = {
     onState: (callback) => onPush(ipcChannels.browserState, isPageState, callback),
     onNewTab: (callback) => onPush(ipcChannels.browserNewTab, isNewTab, callback),
     onShortcut: (callback) => onPush(ipcChannels.browserShortcut, isAppShortcut, callback)
+  }),
+  // No arguments: main asks Windows for every path.
+  data: Object.freeze({
+    backup: () => ipcRenderer.invoke(ipcChannels.dataBackup),
+    chooseRestore: () => ipcRenderer.invoke(ipcChannels.dataChooseRestore),
+    confirmRestore: () => ipcRenderer.invoke(ipcChannels.dataConfirmRestore),
+    undoRestore: () => ipcRenderer.invoke(ipcChannels.dataUndoRestore),
+    importChats: () => ipcRenderer.invoke(ipcChannels.dataImportChats)
   })
 }
 

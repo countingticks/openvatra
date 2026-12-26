@@ -109,11 +109,13 @@ test('window.api offers exactly the reviewed functions, nothing more', async () 
     core: Object.keys(window.api.core).sort(),
     coreFrozen: Object.isFrozen(window.api.core),
     browser: Object.keys(window.api.browser).sort(),
-    browserFrozen: Object.isFrozen(window.api.browser)
+    browserFrozen: Object.isFrozen(window.api.browser),
+    data: Object.keys(window.api.data).sort(),
+    dataFrozen: Object.isFrozen(window.api.data)
   }))
 
   expect(shape).toEqual({
-    api: ['app', 'appWindow', 'browser', 'core', 'files', 'runtime', 'settings'],
+    api: ['app', 'appWindow', 'browser', 'core', 'data', 'files', 'runtime', 'settings'],
     // Added in 024 (core-config): main pushes saved settings.
     settings: ['get', 'onChange', 'update'],
     settingsFrozen: true,
@@ -171,7 +173,11 @@ test('window.api offers exactly the reviewed functions, nothing more', async () 
       'setZoom',
       'stop'
     ],
-    browserFrozen: true
+    browserFrozen: true,
+    // 295 (audit decision 376, approved 2026-12-26): backup, restore and import. No call takes an argument or answers
+    // with a path: main gets each from Windows' own dialog and gives it to core alone.
+    data: ['backup', 'chooseRestore', 'confirmRestore', 'importChats', 'undoRestore'],
+    dataFrozen: true
   })
 })
 

@@ -40,6 +40,7 @@ export function desktopPlatform(api: Api): Platform {
     window: api.appWindow,
     files: api.files,
     browser: api.browser,
+    data: api.data,
     quit: () => api.app.quit(),
     apiKey: (action) => api.app.apiKey(action)
   }
