@@ -1544,6 +1544,18 @@ export type ChatTemporaryEvent = {
   type: 'chat.temporary'
   v: number
 }
+export type ChatsImported = {
+  count: number
+}
+export type ChatsImportedEvent = {
+  data: ChatsImported
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chats.imported'
+  v: number
+}
 export type ProjectCreated = {
   name: string
 }
@@ -1602,7 +1614,7 @@ export type RunQueued = {
   action?: 'compact'
   chatId: string
   model: string
-  origin: 'user' | 'branch'
+  origin: 'user' | 'branch' | 'import'
   profile: string
   requestId: string
 }
@@ -1961,6 +1973,7 @@ export type Event =
   | ChatArchivedEvent
   | ChatProjectEvent
   | ChatTemporaryEvent
+  | ChatsImportedEvent
   | ProjectCreatedEvent
   | ProjectUpdatedEvent
   | ProjectDeletedEvent

@@ -57,22 +57,30 @@ func (s *Store) appendTx(ctx context.Context, tx *sql.Tx, stream string, payload
 	events := make([]event.Event, 0, len(payloads))
 	for _, p := range payloads {
 		e := event.New(stream, p, now)
-		res, err := tx.ExecContext(ctx, "INSERT INTO events (time, stream, type, v, data) VALUES (?, ?, ?, ?, ?)",
-			e.Time, e.Stream, e.Type, e.V, string(e.Data))
-		if err != nil {
+		if err := s.insertEvent(ctx, tx, &e); err != nil {
 			return nil, err
-		}
-		if e.Seq, err = res.LastInsertId(); err != nil {
-			return nil, err
-		}
-		for _, pr := range s.projectors {
-			if err := pr.Apply(tx, e); err != nil {
-				return nil, fmt.Errorf("project %s: %w", e.Type, err)
-			}
 		}
 		events = append(events, e)
 	}
 	return events, nil
+}
+
+// insertEvent stores e, gives it its seq and runs the projectors on it. The caller holds appendMu.
+func (s *Store) insertEvent(ctx context.Context, tx *sql.Tx, e *event.Event) error {
+	res, err := tx.ExecContext(ctx, "INSERT INTO events (time, stream, type, v, data) VALUES (?, ?, ?, ?, ?)",
+		e.Time, e.Stream, e.Type, e.V, string(e.Data))
+	if err != nil {
+		return err
+	}
+	if e.Seq, err = res.LastInsertId(); err != nil {
+		return err
+	}
+	for _, pr := range s.projectors {
+		if err := pr.Apply(tx, *e); err != nil {
+			return fmt.Errorf("project %s: %w", e.Type, err)
+		}
+	}
+	return nil
 }
 
 func (l storeLog) Append(ctx context.Context, stream string, payloads ...event.Payload) ([]event.Event, error) {
@@ -162,6 +170,45 @@ func (s *Store) AppendStreams(ctx context.Context, build func(first int64) ([]Ba
 	}
 	s.bus.Publish(events...)
 	return events, nil
+}
+
+// TimedPayload is a payload with the time and the stream its event gets.
+type TimedPayload struct {
+	Stream  string
+	Time    int64 // Unix ms
+	Payload event.Payload
+}
+
+// AppendQuiet appends events with their own times in one transaction and doesn't publish them, so an import of
+// thousands of chats doesn't reach the window message by message. The caller appends chats.imported once at the end,
+// which makes the window read its lists again.
+func (s *Store) AppendQuiet(ctx context.Context, events []TimedPayload) error {
+	for _, t := range events {
+		checkDurable([]event.Payload{t.Payload})
+	}
+	if len(events) == 0 {
+		return nil
+	}
+	if s.readOnly != nil {
+		return event.ErrUnavailable
+	}
+	s.appendMu.Lock()
+	defer s.appendMu.Unlock()
+	tx, err := s.writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("append quietly: %w", err)
+	}
+	defer tx.Rollback()
+	for _, t := range events {
+		e := event.New(t.Stream, t.Payload, time.UnixMilli(t.Time))
+		if err := s.insertEvent(ctx, tx, &e); err != nil {
+			return fmt.Errorf("append quietly: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("append quietly: %w", err)
+	}
+	return nil
 }
 
 func (l storeLog) Read(ctx context.Context, after int64, f event.Filter, limit int) ([]event.Event, error) {

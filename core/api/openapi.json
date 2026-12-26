@@ -1079,6 +1079,51 @@
         ],
         "type": "object"
       },
+      "ChatsImported": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "ChatsImportedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatsImported"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chats.imported"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
       "Choice": {
         "properties": {
           "cacheK": {
@@ -1866,6 +1911,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatTemporaryEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatsImportedEvent"
           },
           {
             "$ref": "#/components/schemas/ProjectCreatedEvent"
@@ -3908,7 +3956,8 @@
           "origin": {
             "enum": [
               "user",
-              "branch"
+              "branch",
+              "import"
             ],
             "type": "string"
           },

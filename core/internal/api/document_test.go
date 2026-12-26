@@ -81,14 +81,20 @@ func TestDocumentListsEveryRoute(t *testing.T) {
 func TestDocumentEvents(t *testing.T) {
 	doc := decodeDoc(t, Document(Deps{}))
 	schemas := at(t, doc, "components", "schemas")
-	if n := len(at(t, schemas, "Event", "oneOf").([]any)); n != 42 {
-		t.Errorf("Event.oneOf has %d branches, want 42", n)
+	if n := len(at(t, schemas, "Event", "oneOf").([]any)); n != 43 {
+		t.Errorf("Event.oneOf has %d branches, want 43", n)
 	}
 	for _, name := range []string{"ConfigChangedEvent", "ModelStateEvent", "DownloadProgressEvent", "MessageCompletedEvent", "SchedStateEvent", "CatalogUpdatedEvent"} {
 		at(t, schemas, name)
 	}
 	if got := at(t, schemas, "DataChangedEvent", "properties", "data", "$ref"); got != "#/components/schemas/DataBody" {
 		t.Errorf("DataChangedEvent data = %v", got)
+	}
+	if got := at(t, schemas, "ChatsImportedEvent", "properties", "data", "$ref"); got != "#/components/schemas/ChatsImported" {
+		t.Errorf("ChatsImportedEvent data = %v", got)
+	}
+	if got := at(t, schemas, "RunQueued", "properties", "origin", "enum"); !slices.Equal(anyStrings(got), []string{"user", "branch", "import"}) {
+		t.Errorf("RunQueued origin enum = %v", got)
 	}
 	if got := at(t, schemas, "RunFinishedEvent", "properties", "data", "$ref"); got != "#/components/schemas/RunFinished" {
 		t.Errorf("RunFinishedEvent data = %v", got)

@@ -50,6 +50,7 @@ var eventDocs = []eventDoc{
 	{event.ChatArchived{}.EventType(), reflect.TypeFor[event.ChatArchived]()},
 	{event.ChatProject{}.EventType(), reflect.TypeFor[event.ChatProject]()},
 	{event.ChatTemporary{}.EventType(), reflect.TypeFor[event.ChatTemporary]()},
+	{event.ChatsImported{}.EventType(), reflect.TypeFor[event.ChatsImported]()},
 	{event.ProjectCreated{}.EventType(), reflect.TypeFor[event.ProjectCreated]()},
 	{event.ProjectUpdated{}.EventType(), reflect.TypeFor[event.ProjectUpdated]()},
 	{event.ProjectDeleted{}.EventType(), reflect.TypeFor[event.ProjectDeleted]()},
@@ -111,6 +112,10 @@ const keepaliveInterval = 15 * time.Second
 
 // catchUpPage is how many stored events one Read returns while a client catches up from its bookmark.
 const catchUpPage = 500
+
+// maxCatchUp is how far behind a bookmark may be. After an import a window would get every imported message as an event
+// of its own; further behind than this it reads everything again instead, as for another log.
+const maxCatchUp = 5000
 
 // eventsHandler streams the event log as Server-Sent Events: a hello frame, the stored events after the client's
 // bookmark, the retained values, the answers streaming now (partials; nil = none), then everything published live.
@@ -179,7 +184,7 @@ func eventsHandler(log event.Log, partials func(event.Filter) []event.Event, kee
 		}
 		writeEvent := func(e event.Event) bool { return writeEventFlush(e, true) }
 
-		reset := (logID != "" && logID != info.ID) || (hasAfter && after > info.Head)
+		reset := (logID != "" && logID != info.ID) || (hasAfter && (after > info.Head || info.Head-after > maxCatchUp))
 		hello, _ := json.Marshal(Hello{info.ID, info.Head, reset})
 		if !write(fmt.Sprintf("event: hello\ndata: %s\n\n", hello)) {
 			return
