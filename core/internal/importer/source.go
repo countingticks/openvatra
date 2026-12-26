@@ -214,24 +214,26 @@ func (e *export) conversation(raw []byte) error {
 		ChatMessages json.RawMessage `json:"chat_messages"`
 	}
 	err := json.Unmarshal(raw, &format)
+	var read func([]byte, time.Time) (Chat, error)
 	switch {
 	case err == nil && format.Mapping != nil:
-		e.recognized()
-		chat, err := readChatGPT(raw, e.now)
-		if err != nil {
-			e.bad()
-			return nil
-		}
-		return e.each(chat)
+		read = readChatGPT
 	case err == nil && format.ChatMessages != nil:
-		e.recognized()
-		e.bad()
+		read = readClaude
 	case e.known:
 		e.bad()
+		return nil
 	default:
 		e.unknown++
+		return nil
 	}
-	return nil
+	e.recognized()
+	chat, err := read(raw, e.now)
+	if err != nil {
+		e.bad()
+		return nil
+	}
+	return e.each(chat)
 }
 
 // recognized says the file is an export, so the elements before that weren't a conversation count as bad ones.

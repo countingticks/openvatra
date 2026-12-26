@@ -73,6 +73,7 @@ type Upload struct {
 	Source string // "pdf": Data is text the client extracted from the PDF called Name
 	// ProjectID is the project the file is added to, not with ChatID; the caller has checked that the project exists.
 	ProjectID string
+	NoIndex   bool // don't index now; the first question about it does
 }
 
 // Service keeps uploaded files and their text: pending ones in Dir/pending, a chat's in Dir/<chatID>, a project's in
@@ -105,6 +106,24 @@ func New(c Config) *Service {
 	return s
 }
 
+// TextUpload is the upload of a text that something else took from the file called name, not to be indexed at once. The
+// text of a PDF keeps the name; a name whose type isn't read as text gets .txt added. The error is why Put would refuse
+// it.
+func TextUpload(name, text string) (Upload, error) {
+	u := Upload{Name: cleanName(name), Data: []byte(text), NoIndex: true}
+	switch {
+	case isPDF(u.Name):
+		u.Source = "pdf"
+	case !acceptedTextName(strings.ToLower(u.Name)):
+		if runes := []rune(u.Name); len(runes) > maxNameRunes-len(".txt") {
+			u.Name = string(runes[:maxNameRunes-len(".txt")])
+		}
+		u.Name += ".txt"
+	}
+	_, err := Extract(u.Name, u.Data, u.Source)
+	return u, err
+}
+
 // Put checks and stores an upload, and returns its metadata. Nothing is written when the file is refused.
 func (s *Service) Put(ctx context.Context, u Upload) (event.Attachment, error) {
 	if u.ProjectID != "" {
@@ -126,7 +145,7 @@ func (s *Service) Put(ctx context.Context, u Upload) (event.Attachment, error) {
 	if row, err = s.save(ctx, row, u.Data, text); err != nil {
 		return event.Attachment{}, err
 	}
-	if s.index != nil && row.Kind == "text" && row.Tokens > indexAtOnce {
+	if s.index != nil && !u.NoIndex && row.Kind == "text" && row.Tokens > indexAtOnce {
 		s.index.Ensure(rag.Doc{ID: row.ID, Name: row.Name, Text: text})
 	}
 	return toEvent(row), nil

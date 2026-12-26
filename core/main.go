@@ -594,7 +594,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			ForgetCache: lc.ForgetChat, Logger: logger})
 		backups = backup.New(backup.Config{DataDir: *dataDir, Version: version, Store: chatStore, DiskFree: hw.DiskFree,
 			Check: cfg.Check, Logger: logger})
-		imports = importer.New(importer.Config{Store: chatStore, Logger: logger})
+		imports = importer.New(importer.Config{Store: chatStore, Files: files, Logger: logger})
 		projectService = projects.New(projects.Config{Store: chatStore, Chats: chatService, Files: files, Logger: logger})
 		scheduler = fifo
 		// Before Recover, which would mark an open run of one interrupted.

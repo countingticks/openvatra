@@ -48,7 +48,7 @@ func (s *Service) putInProject(ctx context.Context, u Upload) (event.Attachment,
 	if row, err = s.save(ctx, row, u.Data, text); err != nil {
 		return event.Attachment{}, err
 	}
-	if s.index != nil {
+	if s.index != nil && !u.NoIndex {
 		s.index.Ensure(rag.Doc{ID: row.ID, Name: row.Name, Text: text})
 	}
 	return toEvent(row), nil

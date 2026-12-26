@@ -1,0 +1,46 @@
+[
+  {
+    "uuid": "full",
+    "name": "Everything there",
+    "model": "claude-sonnet-5",
+    "created_at": "2023-11-14T22:13:20.000000Z",
+    "updated_at": "2023-11-14T22:13:30.000000Z",
+    "account": { "uuid": "someone" },
+    "chat_messages": [
+      {
+        "uuid": "q",
+        "sender": "human",
+        "created_at": "2023-11-14T22:13:21.500000+00:00",
+        "content": [{ "type": "text", "text": "Question" }],
+        "text": "Question",
+        "attachments": [],
+        "files": []
+      },
+      {
+        "uuid": "a",
+        "sender": "assistant",
+        "created_at": "2023-11-14T22:13:22Z",
+        "content": [{ "type": "text", "text": "Answer" }]
+      }
+    ]
+  },
+  {
+    "uuid": "bare",
+    "chat_messages": [
+      { "sender": "human", "text": "Question" },
+      { "sender": "assistant", "text": "Answer" }
+    ]
+  },
+  {
+    "uuid": "odd",
+    "name": null,
+    "created_at": "yesterday",
+    "chat_messages": [
+      "not a message",
+      { "sender": "system", "text": "Not shown" },
+      { "sender": "human", "created_at": 5, "content": "not a list", "text": "Question", "files": 7 },
+      { "sender": "assistant", "content": [3, { "type": "text", "text": "Answer" }] }
+    ]
+  },
+  { "uuid": "none", "chat_messages": [] }
+]

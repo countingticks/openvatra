@@ -2,26 +2,16 @@ package importer
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 // ChatGPT is the Source of a ChatGPT conversation, and the model of one that names none.
 const ChatGPT = "chatgpt"
-
-// maxName is the longest conversation id or model name that is taken over, in characters.
-const maxName = 200
 
 // What we know of ChatGPT's export comes from importers in use: OpenAI documents none of it. So the outer shape must
 // fit, and a field inside a message that has another type than expected is only left out.
@@ -71,40 +61,6 @@ type gptMessage struct {
 var notShown = []string{"thoughts", "reasoning_recap", "execution_output", "user_editable_context",
 	"model_editable_context", "tether_browsing_display", "tether_quote", "system_error"}
 
-// seconds is a Unix time with a fraction; 0 = missing or not a number.
-type seconds float64
-
-func (s *seconds) UnmarshalJSON(b []byte) error {
-	v, err := strconv.ParseFloat(string(b), 64)
-	if err != nil {
-		v = 0
-	}
-	*s = seconds(v)
-	return nil
-}
-
-// earliest is the first possible time of a conversation.
-var earliest = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-
-// ms is s in Unix ms, or 0 when it is missing or can't be: before 2000 or after now.
-func (s seconds) ms(now time.Time) int64 {
-	ms := math.Round(float64(s) * 1000)
-	if ms >= float64(earliest.UnixMilli()) && ms <= float64(now.UnixMilli()) {
-		return int64(ms)
-	}
-	return 0
-}
-
-// lenient is json.Unmarshal that leaves out the fields of another type than v's.
-func lenient(raw []byte, v any) error {
-	err := json.Unmarshal(raw, v)
-	var other *json.UnmarshalTypeError
-	if errors.As(err, &other) {
-		return nil
-	}
-	return err
-}
-
 // readChatGPT is the conversation in raw as its last branch shows it.
 func readChatGPT(raw []byte, now time.Time) (Chat, error) {
 	var c gptConversation
@@ -115,67 +71,8 @@ func readChatGPT(raw []byte, now time.Time) (Chat, error) {
 	if err != nil {
 		return Chat{}, err
 	}
-	chat := Chat{Source: ChatGPT, ID: c.id(raw), Title: c.Title, Archived: c.IsArchived, Created: c.CreateTime.ms(now)}
-
-	// The chat starts no later than its first message.
-	for _, m := range shown {
-		if at := m.at; at != 0 {
-			if chat.Created == 0 || at < chat.Created {
-				chat.Created = at
-			}
-			break
-		}
-	}
-	chat.Updated = c.UpdateTime.ms(now)
-	if chat.Created == 0 {
-		chat.Created = chat.Updated
-	}
-	if chat.Created == 0 {
-		chat.Created = now.UnixMilli()
-	}
-
-	last := chat.Created // times never go backwards, and a missing one is the one before it
-	for len(shown) > 0 {
-		var turn Turn
-		var questions, answers []string
-		for ; len(shown) > 0 && !shown[0].answer; shown = shown[1:] {
-			last = max(last, shown[0].at)
-			questions, turn.Asked = append(questions, shown[0].text), last
-		}
-		for ; len(shown) > 0 && shown[0].answer; shown = shown[1:] {
-			last = max(last, shown[0].at)
-			answers, turn.Answered = append(answers, shown[0].text), last
-			turn.Model = cmp.Or(turn.Model, shown[0].model)
-		}
-		if len(questions) == 0 {
-			continue // an answer to nothing
-		}
-		if len(answers) > 0 {
-			turn.Model = cmp.Or(turn.Model, shortName(c.Model))
-		}
-		turn.Text, turn.Answer = strings.Join(questions, "\n\n"), strings.Join(answers, "\n\n")
-		chat.Turns = append(chat.Turns, turn)
-	}
-	chat.Updated = max(chat.Updated, last)
-	return chat, nil
-}
-
-// id is the conversation's id, which finds it again in a later import; one without a usable id gets its content's.
-func (c *gptConversation) id(raw []byte) string {
-	for _, id := range []string{c.ConversationID, c.ID} {
-		if id != "" && len(id) <= maxName {
-			return id
-		}
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
-// message is one that the conversation shows.
-type message struct {
-	answer      bool // the assistant's; else the user's
-	text, model string
-	at          int64 // Unix ms; 0 = the export has no possible time
+	chat := Chat{Source: ChatGPT, ID: conversationID(raw, c.ConversationID, c.ID), Title: c.Title, Archived: c.IsArchived}
+	return withTurns(chat, shown, c.CreateTime.ms(now), c.UpdateTime.ms(now), shortName(c.Model), now), nil
 }
 
 // shown is the messages to import, from the first to the last of the branch the user saw.
@@ -199,8 +96,8 @@ func (c *gptConversation) shown(now time.Time) ([]message, error) {
 		if err != nil {
 			return nil, err
 		}
-		if text := m.shownText(); text != "" {
-			out = append(out, message{answer: m.Author.Role == "assistant", text: text,
+		if text, left := m.shownText(); text != "" || len(left) > 0 {
+			out = append(out, message{answer: m.Author.Role == "assistant", text: text, left: left,
 				model: shortName(m.Metadata.Model), at: m.CreateTime.ms(now)})
 		}
 		id = node.Parent
@@ -241,19 +138,19 @@ func (n gptNode) message() (gptMessage, error) {
 	return m, err
 }
 
-// shownText is the message as text, or "" when it isn't imported.
-func (m *gptMessage) shownText() string {
+// shownText is the message as text and the names of what it had besides; neither when it isn't imported.
+func (m *gptMessage) shownText() (string, []string) {
 	switch m.Author.Role {
 	case "user":
 	case "assistant":
 		if m.Recipient != "" && m.Recipient != "all" {
-			return "" // a tool call
+			return "", nil // a tool call
 		}
 	default:
-		return ""
+		return "", nil
 	}
 	if m.Metadata.Hidden || slices.Contains(notShown, m.Content.Type) {
-		return ""
+		return "", nil
 	}
 
 	var texts []string
@@ -288,16 +185,11 @@ func (m *gptMessage) shownText() string {
 			add(m.Content.Text)
 		}
 	}
-	text := strings.Trim(strings.Join(texts, "\n"), "\r\n")
-	missing := m.notImported(pictures)
-	if text != "" && missing != "" {
-		text += "\n\n"
-	}
-	return text + missing
+	return strings.Trim(strings.Join(texts, "\n"), "\r\n"), m.notImported(pictures)
 }
 
-// notImported names the files and pictures of the message; "" when it had none.
-func (m *gptMessage) notImported(pictures int) string {
+// notImported names the files and pictures of the message.
+func (m *gptMessage) notImported(pictures int) []string {
 	var names []string
 	attached := 0
 	for _, a := range m.Metadata.Attachments {
@@ -314,10 +206,7 @@ func (m *gptMessage) notImported(pictures int) string {
 	default:
 		names = append(names, fmt.Sprintf("%d pictures", pictures))
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	return "_Not imported: " + strings.Join(names, ", ") + "_"
+	return names
 }
 
 // sourceMark is where ChatGPT shows a source: private characters around its number, a private character left alone, or
@@ -360,17 +249,4 @@ func fenced(code, language string) string {
 		language = ""
 	}
 	return fence + language + "\n" + strings.Trim(code, "\r\n") + "\n" + fence
-}
-
-// oneLine is s with every run of white space and control characters as one space.
-func oneLine(s string) string {
-	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
-}
-
-// shortName is s when it can be a model's name, else "".
-func shortName(s string) string {
-	if s = oneLine(s); utf8.RuneCountInString(s) > maxName {
-		return ""
-	}
-	return s
 }
