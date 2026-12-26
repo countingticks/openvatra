@@ -543,7 +543,7 @@ func sourceList(parts []event.MessagePart) string {
 		}
 		lines := []string{"Sources:", ""}
 		for _, src := range p.Search.Sources {
-			title, address := src.Title, src.URL
+			title, address := strings.Join(strings.Fields(src.Title), " "), src.URL
 			if title == "" {
 				title = src.URL
 			}

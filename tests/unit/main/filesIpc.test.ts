@@ -107,18 +107,18 @@ describe('exporting a chat', () => {
     writeFile.mockReset()
     showSaveDialog.mockReset()
     saveAs('C:\\out\\Trip.md')
-    chats.fileName.mockReset().mockResolvedValue('Trip')
+    chats.fileName.mockReset().mockResolvedValue('Trip.md')
     chats.read.mockReset().mockImplementation(async (_, format) => {
       calls.push(`read ${format}`)
       return `the ${format}`
     })
   })
 
-  it('offers Markdown, then JSON, on the name without an extension', async () => {
+  it('offers Markdown, then JSON, on a name that ends in .md', async () => {
     await exportChat()
 
     expect(showSaveDialog.mock.calls[0]?.[1]).toMatchObject({
-      defaultPath: join('C:\\Users\\ana\\Documents', 'Trip'),
+      defaultPath: join('C:\\Users\\ana\\Documents', 'Trip.md'),
       filters: [
         { name: 'Markdown', extensions: ['md'] },
         { name: 'JSON', extensions: ['json'] }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -237,7 +238,12 @@ func exportJSON(ctx context.Context, svc *chats.Service, id string) ([]byte, err
 	}
 	chat := chatBody(seq, c).Chat
 	chat.ActiveRun = nil
-	return json.MarshalIndent(ExportedChat{Version: 1, Chat: chat, Items: t.Items, Runs: t.Runs}, "", "  ")
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // a file to read, not a web page: "<" stays "<"
+	enc.SetIndent("", "  ")
+	err = enc.Encode(ExportedChat{Version: 1, Chat: chat, Items: t.Items, Runs: t.Runs})
+	return b.Bytes(), err
 }
 
 // runRoutes are the run and chat endpoints. Without a database each one answers 503, instead of not existing.

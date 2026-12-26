@@ -8,10 +8,10 @@ const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 describe('chat export', () => {
-  it('names the file after the title, without an extension', async () => {
+  it('names the file after the title', async () => {
     const request = vi.fn<Request>(async () => json({ seq: 4, chat: { id: 'c 1', title: 'Trip to Cluj' } }))
 
-    expect(await createChatExport(request).fileName('c 1')).toBe('Trip to Cluj')
+    expect(await createChatExport(request).fileName('c 1')).toBe('Trip to Cluj.md')
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/chats/c%201'])
   })
 
@@ -37,13 +37,12 @@ describe('chat export', () => {
 
 describe('exportFileName', () => {
   it.each([
-    ['Trip: Cluj/Napoca?', 'Trip Cluj Napoca'],
-    ['con', 'Chat'],
-    ['...', 'Chat'],
-    ['a'.repeat(300), 'a'.repeat(100)],
-    ['Fix package.json', 'Fix package'],
-    ['Notes .MD', 'Notes'],
-    ['Version 1.2', 'Version 1.2']
+    ['Trip: Cluj/Napoca?', 'Trip Cluj Napoca.md'],
+    ['con', 'Chat.md'],
+    ['...', 'Chat.md'],
+    ['a'.repeat(300), `${'a'.repeat(100)}.md`],
+    // Windows would take a name's own ending for the type, and write the text into "setup.exe".
+    ['Explain setup.exe', 'Explain setup.exe.md']
   ])('%s → %s', (title, fileName) => {
     expect(exportFileName(title)).toBe(fileName)
   })

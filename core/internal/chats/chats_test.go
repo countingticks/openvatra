@@ -1762,6 +1762,8 @@ func TestExportListsAnAnswersWebSources(t *testing.T) {
 		{name: "brackets and backslashes in a title", search: &event.WebSearch{Sources: []event.SearchSource{
 			source(1, `a [b] c\d`, "https://t.example/")}},
 			want: listed(`1. [a \[b\] c\\d](https://t.example/)`)},
+		{name: "title over two lines", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "a\n  b", "https://t.example/")}},
+			want: listed("1. [a b](https://t.example/)")},
 		{name: "empty title", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "", "https://t.example/[x]")}},
 			want: listed(`1. [https://t.example/\[x\]](https://t.example/[x])`)},
 		{name: "address with a space", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "T", "https://t.example/a b")}},

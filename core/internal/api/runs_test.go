@@ -1043,7 +1043,7 @@ func TestExportChatIsMarkdownInReadingOrder(t *testing.T) {
 func TestExportChatAsJSONDecodesIntoTheTranscript(t *testing.T) {
 	f := newRunsFixture(t, chatModels,
 		providertest.Turn{Reasoning: []string{"deep thoughts"}, Text: []string{"first"}})
-	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	ref := f.start(`{"requestId":"r1","text":"is a<b && c>d"}`)
 	answered := f.waitFor("message.completed", ref.RunID)
 	f.waitFor("run.finished", ref.RunID)
 	ws := event.WebSearch{Queries: []string{"q"}, Sources: []event.SearchSource{{N: 1, Title: "T", URL: "https://t.example/", Snippet: "s"}}}
@@ -1078,7 +1078,7 @@ func TestExportChatAsJSONDecodesIntoTheTranscript(t *testing.T) {
 	if !reflect.DeepEqual(got.Items, want.Items) || !reflect.DeepEqual(got.Runs, want.Runs) {
 		t.Errorf("items %+v runs %+v\nwant %+v %+v", got.Items, got.Runs, want.Items, want.Runs)
 	}
-	for _, s := range []string{"deep thoughts", "https://t.example/", "a passage", "the summary", "notes.md"} {
+	for _, s := range []string{"deep thoughts", "https://t.example/", "a passage", "the summary", "notes.md", "is a<b && c>d"} {
 		if !strings.Contains(rec.Body.String(), s) {
 			t.Errorf("export lacks %q", s)
 		}

@@ -7,7 +7,7 @@ import { coreErrorMessage } from './coreError'
 export type ExportFormat = 'md' | 'json'
 
 export interface ChatExport {
-  /** The name the Save dialog proposes, without an extension. */
+  /** The name the Save dialog proposes, ending in .md; Windows swaps it when another type is chosen. */
   fileName(chatId: string): Promise<string>
   read(chatId: string, format: ExportFormat): Promise<string>
 }
@@ -49,8 +49,5 @@ export function exportFileName(title: string): string {
     .replace(/[. ]+$/, '')
     .slice(0, 100)
     .replace(/[. ]+$/, '')
-    // Left in the name, it would choose the format in the Save dialog.
-    .replace(/(\.(md|json))+$/i, '')
-    .replace(/[. ]+$/, '')
-  return name === '' || reservedNames.test(name) ? 'Chat' : name
+  return `${name === '' || reservedNames.test(name) ? 'Chat' : name}.md`
 }
