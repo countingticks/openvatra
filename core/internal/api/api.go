@@ -10,7 +10,9 @@ import (
 	"sync"
 
 	"github.com/countingticks/openvatra/core/internal/attachments"
+	"github.com/countingticks/openvatra/core/internal/backup"
 	"github.com/countingticks/openvatra/core/internal/chats"
+	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/downloads"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/fit"
@@ -59,6 +61,8 @@ type Deps struct {
 	FileIndex   FileIndex       // nil = no project file has anything left to index
 	OCR         PageReader      // nil only in tests that do not call the route
 	Search      Search          // nil only in tests that do not call the search routes
+	Data        *datajob.Runner // nil only in tests that do not call the data routes
+	Backup      *backup.Service // nil without a writable database: a backup answers 503
 	Sched       sched.Scheduler // the /v1 chat route takes a lease from it; nil = no lease
 	Logger      *slog.Logger    // nil = discard
 
@@ -123,6 +127,7 @@ func routes(d Deps, t *tokens) []Route {
 	routes = append(routes, searchRoutes(d.Search)...)
 	routes = append(routes, localAPIRoutes(d.LocalAPI)...)
 	routes = append(routes, browserRoutes(d.Relay)...)
+	routes = append(routes, dataRoutes(d.Data, d.Backup)...)
 	return append(routes,
 		Raw(http.MethodGet, "/v1/models", UI, "openaiModels", "List the models on disk, OpenAI style",
 			modelList(d.ListModels)).

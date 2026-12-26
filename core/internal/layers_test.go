@@ -54,9 +54,11 @@ var layers = map[string]pkg{
 	"web":                   {layer: seamLayer},
 
 	"attachments": {layer: application},
+	"backup":      {layer: application},
 	"budget":      {layer: application},
 	"catalog":     {layer: application},
 	"chats":       {layer: application},
+	"datajob":     {layer: application},
 	"downloads":   {layer: application},
 	"feed":        {layer: application},
 	"fit":         {layer: application},

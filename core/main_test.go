@@ -27,6 +27,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
+	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/engine"
 	"github.com/countingticks/openvatra/core/internal/engine/llamaserver"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -482,6 +483,35 @@ func TestCoreDeletesTemporaryChatsWhenItStartsAndStops(t *testing.T) {
 	if bytes.Contains(log, []byte("secret")) {
 		t.Error("core.log holds a chat's text")
 	}
+}
+
+func TestCoreWritesABackup(t *testing.T) {
+	dir, target := t.TempDir(), filepath.Join(t.TempDir(), "backup.zip")
+	leftover := filepath.Join(dir, "backup-tmp") // of a core that was killed
+	if err := os.Mkdir(leftover, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	d, done := startCoreWith(t, []string{"--data-dir", dir})
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the leftover copy: %v, want it gone", err)
+	}
+	if code := requestJSON(t, http.MethodPost, d.Port, "/api/data/backup", d.Token, map[string]string{"path": target},
+		nil); code != http.StatusAccepted {
+		t.Fatalf("POST = %d, want 202", code)
+	}
+	var body datajob.DataBody
+	for deadline := time.Now().Add(10 * time.Second); body.Job == nil || body.Job.State == datajob.StateRunning; {
+		if time.Now().After(deadline) {
+			t.Fatal("the backup didn't end")
+		}
+		time.Sleep(10 * time.Millisecond)
+		requestJSON(t, http.MethodGet, d.Port, "/api/data", d.Token, nil, &body)
+	}
+	if info, err := os.Stat(target); body.Job.State != datajob.StateDone || err != nil || info.Size() == 0 {
+		t.Errorf("job = %+v, the file: %v", body.Job, err)
+	}
+	shutdown(t, d.Port, d.Token)
+	waitExit(t, done)
 }
 
 func TestDeleteTemporaryChatsGoesOnAfterAFailure(t *testing.T) {

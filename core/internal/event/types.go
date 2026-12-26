@@ -568,6 +568,14 @@ func (AttachmentIndexing) EventType() Type {
 	return Type{Name: "attachment.indexing", V: 1, Class: Ephemeral}
 }
 
+// DataChanged is what GET /api/data answers: the job on the user's data that runs, or how the last one ended. Job is
+// that JSON object.
+type DataChanged struct {
+	Job json.RawMessage `json:"job,omitempty"`
+}
+
+func (DataChanged) EventType() Type { return Type{Name: "data.changed", V: 1, Class: Retained} }
+
 // Types lists every payload type. A new type is added here and to api's eventDocs (a test checks both).
 var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
@@ -578,5 +586,5 @@ var Types = []Payload{
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},
 	CompactionStarted{}, CompactRequested{}, CompactionFailed{}, CompactionSkipped{},
 	SearchCompleted{}, SearchFailed{}, SearchProgress{}, AnswerLinked{},
-	SchedState{}, CatalogUpdated{}, AttachmentIndexing{},
+	SchedState{}, CatalogUpdated{}, AttachmentIndexing{}, DataChanged{},
 }

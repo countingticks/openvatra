@@ -11,6 +11,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/catalog"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
+	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/downloads"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/hf"
@@ -126,6 +127,7 @@ var errorTable = []mapped{
 	{chats.ErrNoChatModel, http.StatusConflict, "no_chat_model", "no chat model is installed"},
 	{store.ErrReadOnly, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},
 	{event.ErrUnavailable, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},
+	{datajob.ErrBusy, http.StatusConflict, "data_busy", "Another backup, restore or import is running."},
 	{hf.ErrBadQuery, http.StatusBadRequest, "bad_request", ""},
 	{hf.ErrBadSort, http.StatusBadRequest, "bad_request", ""},
 	{hf.ErrBadPage, http.StatusBadRequest, "bad_request", ""},

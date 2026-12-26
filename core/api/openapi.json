@@ -1570,6 +1570,68 @@
         ],
         "type": "object"
       },
+      "DataBody": {
+        "properties": {
+          "job": {
+            "description": "the current job, or the last one of this run of core; absent = none yet",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Job"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DataChangedEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DataBody"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "data.changed"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
+        "type": "object"
+      },
+      "DataFile": {
+        "properties": {
+          "path": {
+            "description": "an absolute path that ends in .zip; a file there is replaced once the new one is whole",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "DownloadItem": {
         "properties": {
           "bytes": {
@@ -1855,6 +1917,9 @@
           },
           {
             "$ref": "#/components/schemas/AttachmentIndexingEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DataChangedEvent"
           }
         ]
       },
@@ -2180,6 +2245,52 @@
           "fit",
           "installed",
           "diskShortBytes"
+        ],
+        "type": "object"
+      },
+      "Job": {
+        "properties": {
+          "done": {
+            "description": "bytes, of total",
+            "type": "integer"
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "backup",
+              "restore",
+              "import"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "total": {
+            "description": "0 = not known yet",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "state",
+          "done",
+          "total"
         ],
         "type": "object"
       },
@@ -6669,6 +6780,105 @@
         "summary": "Replace the search config section if rev is still current",
         "tags": [
           "config"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/data": {
+      "get": {
+        "operationId": "getData",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "The backup, restore or import that runs, or how the last one ended",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/data/backup": {
+      "post": {
+        "operationId": "startBackup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusBody"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, bad_request, data_busy, chat_unavailable."
+          }
+        },
+        "summary": "Write the chats, projects, files, prompts and settings to one file",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "shell"
+      }
+    },
+    "/api/data/job": {
+      "delete": {
+        "operationId": "cancelDataJob",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error."
+          }
+        },
+        "summary": "Cancel the running data job; answers once it has cleaned up",
+        "tags": [
+          "data"
         ],
         "x-scope": "ui"
       }
