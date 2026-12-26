@@ -189,6 +189,8 @@ test.describe('in the message box', () => {
       }
     })
     page = await app.firstWindow()
+    // With animations a finished answer keeps its buttons back until its last words have faded in (useHeldAnswer).
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await seedCoreModels(userDataDir, { llamaServerPath: fakeServer, modelsDir })
   })
 
