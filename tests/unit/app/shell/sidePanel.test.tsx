@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { coreApi } from '@app/core/coreApi'
 import { coreEvent } from '@app/core/events'
 import type { Event, Transcript } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
@@ -538,6 +539,24 @@ describe('side panel', () => {
 
       expect(await screen.findByText("Couldn't load this file.")).toBeInTheDocument()
     })
+  })
+
+  it('is there for a saved chat that is read without a model', async () => {
+    const { coreHttp, store } = renderWithStore(<Shell />, { lastRoute: 'chat/c1' }, { models: [] })
+    coreHttp.answer('/api/chats/c1', {
+      seq: 0,
+      chat: { id: 'c1', title: 'c1', titleSource: 'auto', model: 'tiny', updatedAt: 0 }
+    })
+    coreHttp.answer('/api/chats/c1/messages', transcript)
+    // Until then it isn't known that there is no model.
+    await waitFor(() =>
+      expect(coreApi.endpoints.listModels.select(undefined)(store.getState()).isSuccess).toBe(true)
+    )
+    expect(await screen.findByRole('button', { name: /^Model: no model/ })).toBeInTheDocument()
+
+    fireEvent.click(toggle())
+
+    expect(panel()).toBeInTheDocument()
   })
 
   it('is not there on the welcome page: no button, and the shortcut does nothing', async () => {
