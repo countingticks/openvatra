@@ -96,6 +96,8 @@ interface ComposerProps {
   onStop(): void
   /** The row under the box: the model button and the context meter. */
   footer: React.ReactNode
+  /** Stands left in the row under the box while no send error does. */
+  notice?: React.ReactNode
   /** Slash commands offered when the draft starts with `/`. */
   commands?: SlashCommand[]
   /** Saved prompts for the slash menu; undefined while they aren't known. */
@@ -119,6 +121,7 @@ export function Composer({
   onStop,
   menuItems,
   footer,
+  notice,
   commands = [],
   prompts,
   onNewPrompt,
@@ -509,12 +512,14 @@ export function Composer({
       </div>
       {/* An error shares the footer's row, so it never moves the model button; a long one is cut, whole in its hint. */}
       <div className="flex items-center gap-2">
-        {shown.status === 'failed' && (
+        {shown.status === 'failed' ? (
           <Hint label={shown.message}>
             <p role="alert" className="min-w-0 truncate pl-2 text-xs text-destructive">
               {shown.message}
             </p>
           </Hint>
+        ) : (
+          notice
         )}
         <div className="ml-auto shrink-0">{footer}</div>
       </div>
