@@ -66,7 +66,7 @@ function ChoiceRow<T extends string>({
         <span className={`shrink-0 ${trim}`}>{label}</span>
         <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
           {/* Clipped sideways only: the trimmed box would cut the descenders off. */}
-          <span className={`overflow-x-clip text-ellipsis whitespace-nowrap ${trim}`}>{shown}</span>
+          <span className={`min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap ${trim}`}>{shown}</span>
           <ChevronRight aria-hidden className="size-3.5 shrink-0" />
         </span>
       </DropdownMenuTrigger>
