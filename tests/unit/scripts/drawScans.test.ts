@@ -75,7 +75,8 @@ describe('drawScans', () => {
       expect(page.darkest).toBeLessThan(128)
     }
     expect(lines).toEqual([])
-  })
+    // The first drawing also loads pdf.js, which is slow while every other check runs.
+  }, 20_000)
 
   it('draws the first five pages and says how many are left out', async () => {
     await put('scans/ro/a.pdf', minimalPdf(['1', '2', '3', '4', '5', '6']))
