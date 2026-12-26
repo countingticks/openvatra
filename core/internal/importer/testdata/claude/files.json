@@ -1,0 +1,26 @@
+[
+  {
+    "uuid": "files",
+    "chat_messages": [
+      {
+        "sender": "human",
+        "text": "Compare them",
+        "attachments": [
+          { "file_name": "plan.md", "file_size": 6, "extracted_content": "# Plan" },
+          { "file_name": "report.pdf", "file_type": "pdf", "extracted_content": "The report" },
+          { "file_name": "scan.pdf", "file_type": "pdf" }
+        ],
+        "files": [{ "file_name": "plan.md" }, { "file_name": "photo.png" }, { "file_name": "scan.pdf" }]
+      },
+      { "sender": "assistant", "text": "Done." },
+      {
+        "sender": "human",
+        "text": "",
+        "attachments": [{ "file_name": "", "file_type": "txt", "extracted_content": "Pasted words" }]
+      },
+      { "sender": "assistant", "text": "Read." },
+      { "sender": "human", "files": [{ "file_name": "image.png" }, { "file_name": "image.png" }] },
+      { "sender": "assistant", "text": "Two pictures." }
+    ]
+  }
+]

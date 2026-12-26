@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"reflect"
@@ -23,18 +24,29 @@ import (
 	"github.com/countingticks/openvatra/core/internal/profile"
 	"github.com/countingticks/openvatra/core/internal/provider"
 	"github.com/countingticks/openvatra/core/internal/provider/providertest"
+	"github.com/countingticks/openvatra/core/internal/rag"
 	"github.com/countingticks/openvatra/core/internal/run"
 	"github.com/countingticks/openvatra/core/internal/sched"
 	"github.com/countingticks/openvatra/core/internal/store"
 )
 
-// fixture is a Service over a real store.
+// indexed is an attachments.Index that records what it is asked to index.
+type indexed struct{ docs []rag.Doc }
+
+func (x *indexed) Ensure(doc rag.Doc)                            { x.docs = append(x.docs, doc) }
+func (x *indexed) Remove([]string)                               {}
+func (x *indexed) Copy(context.Context, map[string]string) error { return nil }
+
+// fixture is a Service over a real store and real attachments.
 type fixture struct {
 	*Service
-	t      *testing.T
-	store  *store.Store
-	events <-chan event.Event
-	logged *bytes.Buffer
+	t        *testing.T
+	store    *store.Store
+	attached *attachments.Service
+	dir      string // of the attachments
+	index    *indexed
+	events   <-chan event.Event
+	logged   *bytes.Buffer
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -48,8 +60,10 @@ func newFixture(t *testing.T) *fixture {
 	_, events, cancel := bus.Subscribe(event.Filter{})
 	t.Cleanup(cancel)
 	logged := &bytes.Buffer{}
-	return &fixture{Service: New(Config{Store: st, Logger: slog.New(slog.NewTextHandler(logged, nil))}),
-		t: t, store: st, events: events, logged: logged}
+	dir, index := t.TempDir(), &indexed{}
+	attached := attachments.New(attachments.Config{Dir: dir, Store: st, Index: index})
+	return &fixture{Service: New(Config{Store: st, Files: attached, Logger: slog.New(slog.NewTextHandler(logged, nil))}),
+		t: t, store: st, attached: attached, dir: dir, index: index, events: events, logged: logged}
 }
 
 func noReport(int64, int64) {}
@@ -105,6 +119,21 @@ func (f *fixture) told() []int {
 			counts = append(counts, p.Count)
 		default:
 			return counts
+		}
+	}
+}
+
+// finished waits for the run to end.
+func (f *fixture) finished(runID string) {
+	f.t.Helper()
+	for deadline := time.After(5 * time.Second); ; {
+		select {
+		case e := <-f.events:
+			if e.Type == "run.finished" && e.Stream == "run:"+runID {
+				return
+			}
+		case <-deadline:
+			f.t.Fatal("the answer didn't come")
 		}
 	}
 }
@@ -313,12 +342,11 @@ func TestASendToAnImportedChatGoesOnWithAnInstalledModel(t *testing.T) {
 	config.Register[chats.Settings, struct{}](cfg, chats.ID, chats.DefaultSettings(), nil)
 	model := providertest.NewScripted(providertest.Turn{Text: []string{"Go on."}})
 	installed := provider.Model{ID: "local", Kind: provider.ModelChat, Context: 8192}
-	files := attachments.New(attachments.Config{Dir: t.TempDir(), Store: f.store})
 	engine := run.New(run.Config{Log: f.store.Log(), Views: f.store, Writer: f.store, Chat: model, Sched: sched.NewFIFO(nil),
-		Profiles: profile.Builtin(), Files: files,
+		Profiles: profile.Builtin(), Files: f.attached,
 		Model: func(context.Context, string) (provider.Model, error) { return installed, nil }})
 	t.Cleanup(engine.Close)
-	service := chats.New(chats.Config{Store: f.store, Engine: engine, Config: cfg, Files: files,
+	service := chats.New(chats.Config{Store: f.store, Engine: engine, Config: cfg, Files: f.attached,
 		Models: func(context.Context) ([]provider.Model, error) { return []provider.Model{installed}, nil }})
 
 	f.imports(f.export(talk("a", "A", 1700000000, "First question", "First answer", "Second question", "Second answer")),
@@ -335,17 +363,7 @@ func TestASendToAnImportedChatGoesOnWithAnInstalledModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.After(5 * time.Second); ; {
-		select {
-		case e := <-f.events:
-			if e.Type != "run.finished" || e.Stream != "run:"+ref.RunID {
-				continue
-			}
-		case <-deadline:
-			t.Fatal("the answer didn't come")
-		}
-		break
-	}
+	f.finished(ref.RunID)
 	requests := model.Requests()
 	if len(requests) != 1 || requests[0].Model != "local" {
 		t.Fatalf("requests = %+v, want one to the installed model", requests)
@@ -375,5 +393,250 @@ func TestAnImportOfHundredsOfConversations(t *testing.T) {
 	f.imports(f.export(file...), datajob.ImportResult{Imported: conversations})
 	if n := len(f.chats()); n != conversations {
 		t.Errorf("%d chats", n)
+	}
+}
+
+// attachment is one of a Claude message's attachments[].
+type attachment struct {
+	Name    string `json:"file_name"`
+	Content string `json:"extracted_content"`
+}
+
+// withFiles is the JSON of a Claude conversation: one question with attachments, and its answer.
+func withFiles(id, question string, attached ...attachment) string {
+	raw, err := json.Marshal(map[string]any{"uuid": id, "name": "Files " + id, "chat_messages": []any{
+		map[string]any{"sender": "human", "created_at": "2023-11-14T22:13:21Z", "text": question, "attachments": attached},
+		map[string]any{"sender": "assistant", "created_at": "2023-11-14T22:13:22Z", "text": "Read."},
+	}})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+// question is the first message of a chat: its text and its files.
+func (f *fixture) question(chatID string) (string, []event.Attachment) {
+	f.t.Helper()
+	msgs, _, _, err := f.store.Transcript(bg, chatID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var parts []event.MessagePart
+	if err := json.Unmarshal(msgs[0].Parts, &parts); err != nil {
+		f.t.Fatal(err)
+	}
+	text := ""
+	for _, p := range parts {
+		if p.Kind == "text" {
+			text = p.Text
+		}
+	}
+	return text, event.AttachmentsOf(parts)
+}
+
+// onDisk is every file of the attachments, slash-separated.
+func (f *fixture) onDisk() []string {
+	f.t.Helper()
+	var files []string
+	err := filepath.WalkDir(f.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(f.dir, p)
+		files = append(files, filepath.ToSlash(rel))
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return files
+}
+
+func names(as []event.Attachment) []string {
+	var out []string
+	for _, a := range as {
+		out = append(out, a.Name)
+	}
+	return out
+}
+
+func TestAttachedTextsBecomeFilesOfTheChat(t *testing.T) {
+	f := newFixture(t)
+	long := strings.Repeat("word ", 20_000) // long enough to be indexed when a user attaches it
+	f.imports(f.export(withFiles("a", "Compare them", attachment{"plan.md", "# Plan"}, attachment{"report.pdf", "The report"},
+		attachment{"sheet.xlsx", "Cells"}, attachment{"", "Pasted words"}, attachment{"long.txt", long})),
+		datajob.ImportResult{Imported: 1})
+
+	chat := f.chats()[0].ID
+	text, files := f.question(chat)
+	if text != "Compare them" {
+		t.Errorf("text = %q", text)
+	}
+	if want := []string{"plan.md", "report.pdf", "sheet.xlsx.txt", "file.txt", "long.txt"}; !slices.Equal(names(files), want) {
+		t.Fatalf("files = %q, want %q", names(files), want)
+	}
+	if files[1].Mime != "application/pdf" || files[0].Mime != "text/plain; charset=utf-8" {
+		t.Errorf("mimes = %q, %q", files[0].Mime, files[1].Mime)
+	}
+	var onDisk []string
+	for i, content := range []string{"# Plan", "The report", "Cells", "Pasted words", long} {
+		a := files[i]
+		if got, err := f.attached.Text(bg, a.ID); err != nil || got != content {
+			t.Errorf("%s: %d characters, %v", a.Name, len(got), err)
+		}
+		if row, err := f.store.Attachment(bg, a.ID); err != nil || row.ChatID != chat || row.ClaimedAt == 0 {
+			t.Errorf("%s: row %+v, %v", a.Name, row, err)
+		}
+		if src, err := f.attached.Source(bg, a.ID); err != nil || src.Path != "" || src.State == "ok" {
+			t.Errorf("%s: source %+v, %v; want none", a.Name, src, err)
+		}
+		onDisk = append(onDisk, chat+"/"+a.ID, chat+"/"+a.ID+".txt")
+	}
+	slices.Sort(onDisk)
+	if got := f.onDisk(); !slices.Equal(got, onDisk) {
+		t.Errorf("on disk = %q, want %q", got, onDisk)
+	}
+	if len(f.index.docs) != 0 {
+		t.Errorf("the import asked to index %d files", len(f.index.docs))
+	}
+	if got := f.told(); !slices.Equal(got, []int{1}) {
+		t.Errorf("chats.imported said %v, want 1 once", got)
+	}
+}
+
+func TestAFileThatCannotBeStoredIsNamed(t *testing.T) {
+	f := newFixture(t)
+	f.imports(f.export(withFiles("a", "Read these",
+		attachment{"empty.txt", " \n"}, attachment{"large.txt", strings.Repeat("x", attachments.MaxSize+1)},
+		attachment{"wordy.md", strings.Repeat("x", attachments.MaxTextRunes+1)}, attachment{"binary.txt", "a\x00b"},
+		attachment{"good.txt", "Kept"})), datajob.ImportResult{Imported: 1})
+
+	text, files := f.question(f.chats()[0].ID)
+	if want := "Read these\n\n_Not imported: empty.txt, large.txt, wordy.md, binary.txt_"; text != want {
+		t.Errorf("text = %q, want %q", text, want)
+	}
+	if !slices.Equal(names(files), []string{"good.txt"}) || len(f.onDisk()) != 2 {
+		t.Errorf("files = %q, on disk %q", names(files), f.onDisk())
+	}
+}
+
+func TestAMessageTakesAsManyFilesAsASend(t *testing.T) {
+	f := newFixture(t)
+	var attached []attachment
+	for i := range run.MaxAttachments + 2 {
+		attached = append(attached, attachment{fmt.Sprintf("%d.txt", i+1), "Text"})
+	}
+	f.imports(f.export(withFiles("a", "All of them", attached...)), datajob.ImportResult{Imported: 1})
+
+	text, files := f.question(f.chats()[0].ID)
+	if want := "All of them\n\n_Not imported: 11.txt, 12.txt_"; text != want {
+		t.Errorf("text = %q, want %q", text, want)
+	}
+	if len(files) != run.MaxAttachments || files[9].Name != "10.txt" || len(f.onDisk()) != 2*run.MaxAttachments {
+		t.Errorf("files = %q, %d on disk", names(files), len(f.onDisk()))
+	}
+}
+
+// cancelling is Files that calls cancel after its put-th Put; keep leaves the files, as a core that stopped would.
+type cancelling struct {
+	Files
+	put    int
+	cancel context.CancelFunc
+	keep   bool
+	ids    []string
+}
+
+func (c *cancelling) Put(ctx context.Context, u attachments.Upload) (event.Attachment, error) {
+	a, err := c.Files.Put(ctx, u)
+	if err == nil {
+		c.ids = append(c.ids, a.ID)
+		if len(c.ids) == c.put {
+			c.cancel()
+		}
+	}
+	return a, err
+}
+
+func (c *cancelling) Delete(ctx context.Context, id string) error {
+	if c.keep {
+		return nil
+	}
+	return c.Files.Delete(ctx, id)
+}
+
+func TestACancelInAConversationLeavesNothingOfIt(t *testing.T) {
+	for name, put := range map[string]int{"between its files": 3, "before its transaction": 4} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			path := f.export(withFiles("a", "A", attachment{"1.txt", "One"}, attachment{"2.txt", "Two"}),
+				withFiles("b", "B", attachment{"3.txt", "Three"}, attachment{"4.txt", "Four"}))
+			ctx, cancel := context.WithCancel(bg)
+			defer cancel()
+			files := &cancelling{Files: f.attached, put: put, cancel: cancel}
+			got, err := New(Config{Store: f.store, Files: files}).Import(ctx, path, noReport)
+			if !errors.Is(err, context.Canceled) || got != (datajob.ImportResult{Imported: 1}) {
+				t.Fatalf("Import = %+v, %v; want 1 imported and the cancel", got, err)
+			}
+			if !slices.Equal(f.titles(), []string{"Files a"}) || len(f.onDisk()) != 4 {
+				t.Errorf("chats %v, on disk %q; want the first chat with its files", f.titles(), f.onDisk())
+			}
+			for _, id := range files.ids[2:] {
+				if _, err := f.attached.Get(bg, id); !errors.Is(err, attachments.ErrNotFound) {
+					t.Errorf("a file of the cancelled chat: %v", err)
+				}
+			}
+			f.imports(path, datajob.ImportResult{Imported: 1, Existing: 1})
+		})
+	}
+}
+
+func TestTheCleanupRemovesTheFilesOfAChatThatWasNeverWritten(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	files := &cancelling{Files: f.attached, put: 1, cancel: cancel, keep: true}
+	_, err := New(Config{Store: f.store, Files: files}).Import(ctx, f.export(withFiles("a", "A", attachment{"1.txt", "One"})), noReport)
+	if !errors.Is(err, context.Canceled) || len(f.onDisk()) != 2 {
+		t.Fatalf("Import: %v, on disk %q; want the files left", err, f.onDisk())
+	}
+
+	later := attachments.New(attachments.Config{Dir: f.dir, Store: f.store,
+		Now: func() time.Time { return time.Now().Add(25 * time.Hour) }})
+	if err := later.CleanPending(bg); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.onDisk(); len(got) != 0 {
+		t.Errorf("on disk = %q", got)
+	}
+}
+
+func TestAQuestionInAnImportedChatUsesItsFile(t *testing.T) {
+	f := newFixture(t)
+	cfg := config.New(f.store, slog.New(slog.DiscardHandler))
+	config.Register[chats.Settings, struct{}](cfg, chats.ID, chats.DefaultSettings(), nil)
+	model := providertest.NewScripted(providertest.Turn{Text: []string{"It is blue."}})
+	installed := provider.Model{ID: "local", Kind: provider.ModelChat, Context: 8192}
+	engine := run.New(run.Config{Log: f.store.Log(), Views: f.store, Writer: f.store, Chat: model, Sched: sched.NewFIFO(nil),
+		Profiles: profile.Builtin(), Files: f.attached,
+		Model: func(context.Context, string) (provider.Model, error) { return installed, nil }})
+	t.Cleanup(engine.Close)
+	service := chats.New(chats.Config{Store: f.store, Engine: engine, Config: cfg, Files: f.attached,
+		Models: func(context.Context) ([]provider.Model, error) { return []provider.Model{installed}, nil }})
+	f.imports(f.export(withFiles("a", "Remember this", attachment{"car.txt", "The car is blue."})), datajob.ImportResult{Imported: 1})
+	f.told()
+
+	ref, err := service.Send(bg, chats.SendInput{RequestID: "r1", ChatID: f.chats()[0].ID, Text: "What colour is the car?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.finished(ref.RunID)
+	var prompt strings.Builder
+	for _, m := range model.Requests()[0].Messages {
+		for _, p := range m.Parts {
+			prompt.WriteString(p.Text)
+		}
+	}
+	if !strings.Contains(prompt.String(), "The car is blue.") {
+		t.Errorf("prompt = %q, want the file's text", prompt.String())
 	}
 }

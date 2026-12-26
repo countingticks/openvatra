@@ -653,3 +653,50 @@ func TestCleanPendingKeepsTheFilesOfABranchBeingMade(t *testing.T) {
 		t.Fatalf("text = %q, want a", got)
 	}
 }
+
+func TestAnUploadCanWaitForItsIndex(t *testing.T) {
+	f, x := newIndexedFixture(t)
+	long := []byte(strings.Repeat("word ", indexAtOnce))
+	f.put(t, Upload{Name: "a.txt", Data: long, NoIndex: true})
+	if len(x.ensured) != 0 {
+		t.Fatalf("ensured = %d", len(x.ensured))
+	}
+	f.put(t, Upload{Name: "a.txt", Data: long})
+	if len(x.ensured) != 1 {
+		t.Fatalf("ensured = %d, want the one that didn't ask to wait", len(x.ensured))
+	}
+}
+
+func TestTextUpload(t *testing.T) {
+	long := strings.Repeat("ă", maxNameRunes)
+	for _, c := range []struct{ name, stored, source string }{
+		{"notes.md", "notes.md", ""},
+		{"Dockerfile", "Dockerfile", ""},
+		{"a/report.PDF", "report.PDF", "pdf"},
+		{"plan.docx", "plan.docx.txt", ""},
+		{"photo.png", "photo.png.txt", ""},
+		{"", "file.txt", ""},
+		{long, long[:len("ă")*(maxNameRunes-4)] + ".txt", ""},
+	} {
+		u, err := TextUpload(c.name, "text")
+		if err != nil || u.Name != c.stored || u.Source != c.source || string(u.Data) != "text" || !u.NoIndex {
+			t.Errorf("TextUpload(%q) = %q, %q, %v", c.name, u.Name, u.Source, err)
+		}
+		if a, err := newFixture(t).svc.Put(ctx, u); err != nil || a.Name != c.stored {
+			t.Errorf("Put(%q) = %+v, %v", c.name, a, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		text string
+		want error
+	}{
+		"empty":     {" ", ErrEmpty},
+		"too large": {strings.Repeat("x", MaxSize+1), ErrTooLarge},
+		"too long":  {strings.Repeat("x", MaxTextRunes+1), ErrTooMuchText},
+		"binary":    {"\x00", ErrType},
+	} {
+		if _, err := TextUpload("a.txt", c.text); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}

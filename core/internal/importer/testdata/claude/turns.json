@@ -1,0 +1,23 @@
+[
+  {
+    "uuid": "turns",
+    "name": "Turns",
+    "created_at": "2023-11-14T22:13:20Z",
+    "updated_at": "2023-11-14T22:28:20Z",
+    "chat_messages": [
+      { "sender": "assistant", "created_at": "2023-11-14T22:13:21Z", "text": "An answer to nothing" },
+      { "sender": "human", "created_at": "2023-11-14T22:13:22Z", "text": "One" },
+      { "sender": "human", "created_at": "2023-11-14T22:13:23Z", "text": "Two" },
+      { "sender": "assistant", "created_at": "2023-11-14T22:13:24Z", "text": "Three" },
+      { "sender": "assistant", "created_at": "2023-11-14T22:13:25Z", "text": "Four" },
+      { "sender": "human", "created_at": "1999-01-01T00:00:00Z", "text": "No possible time" },
+      { "sender": "assistant", "created_at": "2023-11-14T22:13:21Z", "text": "An earlier time" },
+      { "sender": "human", "created_at": "2023-11-14T22:13:28Z", "text": "Never answered" }
+    ]
+  },
+  {
+    "uuid": "empty",
+    "name": "Nothing to show",
+    "chat_messages": [{ "sender": "assistant", "content": [{ "type": "thinking" }] }]
+  }
+]
