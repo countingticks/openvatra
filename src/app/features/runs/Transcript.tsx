@@ -45,8 +45,8 @@ interface TranscriptProps {
   onEdit(runId: string, text: string, quotes: Quote[], attachments: string[]): Promise<void>
   /** Removes this run and every later one and puts its first message in the box; resolves when that is done or failed. */
   onRewind(runId: string): Promise<void>
-  /** Makes a new chat with the conversation up to this answer and opens it. */
-  onBranch(seq: number): void
+  /** Makes a new chat with the conversation up to this answer and opens it; undefined when the chat can't branch. */
+  onBranch?(seq: number): void
   /** Shows an attached text file, at a passage (UTF-16 units of its text) or as it is; `from` is what was clicked. */
   onOpenFile(
     file: Attachment,
@@ -284,7 +284,7 @@ export function Transcript({
                   ? onSearchWeb
                   : undefined
               }
-              onBranch={entry.failed ? undefined : () => onBranch(entry.seq)}
+              onBranch={entry.failed || !onBranch ? undefined : () => onBranch(entry.seq)}
             />
           </AnswerBlock>
         )

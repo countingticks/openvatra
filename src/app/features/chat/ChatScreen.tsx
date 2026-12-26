@@ -64,7 +64,8 @@ import { ContextPopover } from './ContextPopover'
 import { DropFrame } from './DropFrame'
 import { withLive } from './contextRows'
 import { isLeft, isOpen, useComposerStorage } from './composerStorage'
-import { deleteTemporaryChat, deleteUploads } from './temporaryChat'
+import { deleteTemporaryChat, deleteUploads, setTemporary } from './temporaryChat'
+import { TemporaryToggle } from './TemporaryToggle'
 import { useAnnouncer } from './useAnnouncer'
 import { useChatModel } from './useChatModel'
 import { effortLabels, newChatOptionsKey, parseChatOptions, shownEffort } from './chatOptions'
@@ -223,6 +224,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
   }, [away])
   const { storage } = usePlatform()
   const boxStorage = useComposerStorage(temporary)
+  const [sending, setSending] = useState(false)
   const { showLatest, jumpToLatest, followLatest } = useFollowEnd(scroller, chatId)
   const { dock, ember, greeting, start: startSlide } = useSendSlide(chatId)
 
@@ -505,6 +507,21 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
           panel={chatId ?? newChatKey}
           title={chatId === undefined ? null : (chat?.chat.title ?? '')}
           project={project}
+          temporary={
+            temporary && chatId !== undefined
+              ? { chatId, onSaved: () => composer.current?.focus() }
+              : undefined
+          }
+          // A chat in a project is always a saved one.
+          toggle={
+            chatId === undefined && newIn === undefined ? (
+              <TemporaryToggle
+                on={temporary}
+                disabled={sending}
+                onChange={(on) => setTemporary(on, storage, dispatch)}
+              />
+            ) : undefined
+          }
           onUnarchive={chat?.chat.archivedAt === undefined ? undefined : unarchive}
         />
         <OverlayScroll
@@ -562,7 +579,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 onSearchWeb={canSearch ? () => regenerate('always') : undefined}
                 onEdit={edit}
                 onRewind={rewind}
-                onBranch={(seq) => void branch(seq)}
+                onBranch={temporary ? undefined : (seq) => void branch(seq)}
                 onOpenFile={showFile}
                 onOpenPage={showPage}
                 projectFiles={projectFiles}
@@ -580,6 +597,12 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
             {chatId === undefined && (
               <div className={cn('absolute inset-x-0 bottom-full mb-[52px]', fadeIn)}>
                 <Greeting ref={greeting} />
+                {temporary && (
+                  // Out of the flow, so the greeting stays where it is.
+                  <p className="absolute inset-x-0 top-full mt-2.5 text-center text-[13px] text-muted-foreground">
+                    Temporary chat. Not saved. Deleted when you leave it.
+                  </p>
+                )}
               </div>
             )}
             <div
@@ -612,6 +635,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 imageWarning={imageWarning}
                 onSend={send}
                 onStop={stop}
+                onSending={setSending}
                 menuItems={<WebSearchItem chatId={chatId} model={model} />}
                 prompts={saved?.filter((prompt) => !prompt.persona && !prompt.problem)}
                 onSlash={() => void readPrompts()}
@@ -630,16 +654,21 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                             Array.from(args.trim()).length > 1000 ? 'Focus is too long' : null,
                           run: (args) => compact(args)
                         },
-                        {
-                          name: 'branch',
-                          description: 'Continue in a new chat from the last answer',
-                          disabled: lastAnswerSeq(view) === null ? 'No answer to branch from yet' : null,
-                          checkArgs: (args) => (args.trim() !== '' ? 'Takes no text' : null),
-                          run: () => {
-                            const seq = lastAnswerSeq(view)
-                            if (seq !== null) void branch(seq)
-                          }
-                        }
+                        ...(temporary
+                          ? []
+                          : [
+                              {
+                                name: 'branch',
+                                description: 'Continue in a new chat from the last answer',
+                                disabled:
+                                  lastAnswerSeq(view) === null ? 'No answer to branch from yet' : null,
+                                checkArgs: (args: string) => (args.trim() !== '' ? 'Takes no text' : null),
+                                run: () => {
+                                  const seq = lastAnswerSeq(view)
+                                  if (seq !== null) void branch(seq)
+                                }
+                              }
+                            ])
                       ]
                     : undefined
                 }

@@ -83,6 +83,19 @@ describe('app menu', () => {
 
       expect(selectRoute(store.getState())).toEqual({ tab: 'chat' })
     })
+
+    it('New temporary chat, after New chat, opens a temporary one', async () => {
+      const { store } = renderWithStore(<Shell />, { lastRoute: 'code' })
+      const file = await openSubmenu('File')
+      const items = within(file)
+        .getAllByRole('menuitem')
+        .map((entry) => entry.textContent)
+      expect(items.slice(0, 2)).toEqual(['New chat Ctrl+N', 'New temporary chat Ctrl+Shift+N'])
+
+      fireEvent.click(item(file, /New temporary chat/))
+
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+    })
   })
 
   describe('Edit', () => {

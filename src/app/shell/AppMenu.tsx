@@ -147,6 +147,9 @@ export const AppMenu = memo(function AppMenu(): React.JSX.Element {
                   <DropdownMenuItem onClick={() => dispatch(navigated({ tab: 'chat' }))}>
                     New chat <DropdownMenuShortcut>Ctrl+N</DropdownMenuShortcut>
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => dispatch(navigated({ tab: 'chat', temporary: true }))}>
+                    New temporary chat <DropdownMenuShortcut>Ctrl+Shift+N</DropdownMenuShortcut>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => dispatch(settingsOpened())}>
                     Settings… <DropdownMenuShortcut>Ctrl+,</DropdownMenuShortcut>
                   </DropdownMenuItem>

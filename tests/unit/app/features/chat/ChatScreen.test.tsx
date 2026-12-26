@@ -18,7 +18,6 @@ import {
 import { coreApi } from '@app/core/coreApi'
 import type { ModelInfo } from '@app/core/types'
 import { ChatScreen } from '@app/features/chat'
-import { setTemporary } from '@app/features/chat/temporaryChat'
 import { newChatKey, panelToggled, selectChatPanel } from '@app/features/panel'
 import { SettingsDialog } from '@app/features/settings'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
@@ -2597,8 +2596,10 @@ describe('ChatScreen with a temporary chat', () => {
       Object.fromEntries(
         [...platform.storage.values].filter(([key]) => /^chat\.(draft|quotes|attachments):/.test(key))
       )
-    const toggle = ({ store, platform }: ReturnType<typeof show>, on: boolean): void =>
-      act(() => setTemporary(on, platform.platform.storage, store.dispatch))
+    const toggle = ({ store }: ReturnType<typeof show>, on: boolean): void => {
+      fireEvent.click(screen.getByRole('button', { name: 'Temporary chat', pressed: !on }))
+      expect(selectRoute(store.getState())).toEqual(on ? { tab: 'chat', temporary: true } : { tab: 'chat' })
+    }
     const attach = (name: string): void => {
       const input = document.querySelector('input[type="file"]')
       fireEvent.change(input as HTMLInputElement, {
@@ -2771,6 +2772,179 @@ describe('ChatScreen with a temporary chat', () => {
       expect(screen.getByText('more.txt')).toBeInTheDocument()
       await type('and then more')
       expect(stored(rendered)).toMatchObject({ 'chat.draft:c1': 'and then more' })
+    })
+  })
+
+  describe('its toggle and its title row', () => {
+    const toggle = (): HTMLElement | null => screen.queryByRole('button', { name: 'Temporary chat' })
+    const save = (): HTMLElement | null => screen.queryByRole('button', { name: 'Save this chat' })
+    const underGreeting = (): HTMLElement | null =>
+      screen.queryByText('Temporary chat. Not saved. Deleted when you leave it.')
+    const beside = (): HTMLElement | null => screen.queryByText('Not saved. Deleted when you leave it.')
+    const heading = (name: string): HTMLElement | null => screen.queryByRole('heading', { level: 1, name })
+
+    /** A temporary chat with a question and an answer. */
+    async function showOpen(more: Partial<Transcript> = {}): Promise<ReturnType<typeof show>> {
+      const rendered = show()
+      rendered.coreHttp.answer('/api/chats/c1', chatBody())
+      rendered.coreHttp.answer(
+        '/api/chats/c1/messages',
+        transcript({ items: [input(1, 'q'), answer(2, 'a')], seq: 2, ...more })
+      )
+      go(rendered.store, temporaryRoute)
+      await screen.findByText('q')
+      return rendered
+    }
+    /** Holds core's answer to Save until the returned function is called. */
+    function holdSave(): () => void {
+      const answered = globalThis.fetch
+      let release = (): void => {}
+      const opened = new Promise<void>((resolve) => (release = resolve))
+      vi.stubGlobal('fetch', (async (request, init) => {
+        const response = await answered(request, init)
+        if (request instanceof Request && request.method === 'PATCH') await opened
+        return response
+      }) satisfies typeof fetch)
+      return release
+    }
+
+    it('is off on a new chat, with its name as the hint, and says so under the greeting when on', async () => {
+      const { store } = show()
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      expect(toggle()).toHaveAttribute('aria-pressed', 'false')
+      expect(await showHint(toggle() as HTMLElement)).toHaveTextContent('Temporary chat')
+      expect(underGreeting()).not.toBeInTheDocument()
+
+      fireEvent.click(toggle() as HTMLElement)
+
+      expect(toggle()).toHaveAttribute('aria-pressed', 'true')
+      expect(underGreeting()).toBeInTheDocument()
+      expect(save()).not.toBeInTheDocument()
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+
+      fireEvent.click(toggle() as HTMLElement)
+
+      expect(toggle()).toHaveAttribute('aria-pressed', 'false')
+      expect(underGreeting()).not.toBeInTheDocument()
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat' })
+    })
+
+    it('cannot be switched while the first message is on its way', async () => {
+      const { coreHttp } = await showNew()
+      const release = holdRuns()
+      await type('hi')
+      enter()
+      await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+
+      expect(toggle()).toBeDisabled()
+
+      release()
+      await waitFor(() => expect(toggle()).not.toBeInTheDocument())
+    })
+
+    it("is not on a project's new chat, nor on a chat with messages", async () => {
+      const { coreHttp, store } = show({ open: {} })
+      coreHttp.answer('/api/projects', {
+        seq: 1,
+        projects: [{ id: 'p1', name: 'Taxes', instructions: '', createdAt: 1 }]
+      })
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(toggle()).not.toBeInTheDocument()
+
+      go(store, { tab: 'chat', projectId: 'p1', newChat: true })
+
+      await screen.findByRole('button', { name: 'Project Taxes' })
+      expect(toggle()).not.toBeInTheDocument()
+    })
+
+    it('with messages says "Temporary chat" in place of the title, that it is not saved, and Save', async () => {
+      await showOpen()
+
+      expect(heading('Temporary chat')).toBeInTheDocument()
+      expect(heading('Quantization formats')).not.toBeInTheDocument()
+      expect(beside()).toBeInTheDocument()
+      expect(save()).toBeEnabled()
+      expect(document.body.textContent).not.toMatch(/never written|erased/i)
+    })
+
+    it('Save keeps the chat: its title comes, the notice goes and the box takes the focus', async () => {
+      const { coreHttp, store } = await showOpen()
+      coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      const release = holdSave()
+      save()?.focus()
+
+      fireEvent.click(save() as HTMLElement)
+
+      await waitFor(() => expect(save()).toBeDisabled())
+      release()
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(coreWrites(coreHttp)).toEqual([
+        { method: 'PATCH', path: '/api/chats/c1', body: { temporary: false } }
+      ])
+      expect(save()).not.toBeInTheDocument()
+      expect(beside()).not.toBeInTheDocument()
+      await waitFor(() => expect(message()).toHaveFocus())
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c1' })
+    })
+
+    it('says when it could not be saved, and lets the user try again', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { coreHttp } = await showOpen()
+      let status = 500
+      coreHttp.respond('PATCH', '/api/chats/c1', () =>
+        status === 500 ? { status, body: { error: 'internal', message: 'disk full' } } : { body: chatBody() }
+      )
+      save()?.focus()
+
+      fireEvent.click(save() as HTMLElement)
+
+      expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
+      expect(beside()).not.toBeInTheDocument()
+      expect(heading('Temporary chat')).toBeInTheDocument()
+      expect(save()).toBeEnabled()
+      expect(save()).toHaveFocus()
+
+      status = 200
+      fireEvent.click(save() as HTMLElement)
+
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('Save works while an answer is being written', async () => {
+      const running = run({ state: 'running' })
+      const { coreHttp } = await showOpen({
+        items: [input(1, 'q')],
+        seq: 1,
+        runs: [running],
+        activeRun: running
+      })
+      coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      expect(screen.getByRole('button', { name: 'Stop (Esc)' })).toBeInTheDocument()
+
+      fireEvent.click(save() as HTMLElement)
+
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'Stop (Esc)' })).toBeInTheDocument()
+    })
+
+    it('has no Branch on its answers or in the slash menu, until it is kept', async () => {
+      const { coreHttp } = await showOpen()
+      coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      const commands = (): (string | null)[] =>
+        screen.getAllByRole('option').map((option) => option.textContent)
+      await screen.findByRole('button', { name: 'Copy answer' })
+      expect(screen.queryByRole('button', { name: 'Branch from here' })).not.toBeInTheDocument()
+
+      await type('/')
+
+      expect(commands()).toContainEqual(expect.stringContaining('/compact'))
+      expect(commands()).not.toContainEqual(expect.stringContaining('/branch'))
+
+      fireEvent.click(save() as HTMLElement)
+
+      expect(await screen.findByRole('button', { name: 'Branch from here' })).toBeInTheDocument()
+      await waitFor(() => expect(commands()).toContainEqual(expect.stringContaining('/branch')))
     })
   })
 

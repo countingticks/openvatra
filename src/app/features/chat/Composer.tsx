@@ -104,6 +104,8 @@ interface ComposerProps {
   onNewPrompt?(): void
   /** The draft has just become a `/…`: a moment to read the prompts again. */
   onSlash?(): void
+  /** Told when a send starts, its wait for uploads included, and when it ends. */
+  onSending?(sending: boolean): void
   /** On mount, take the focus only when nothing else has it. Default false: take it, as a chat opening does. */
   yieldFocus?: boolean
 }
@@ -125,6 +127,7 @@ export function Composer({
   prompts,
   onNewPrompt,
   onSlash,
+  onSending,
   yieldFocus = false
 }: ComposerProps): React.JSX.Element {
   const storage = useComposerStorage(temporary)
@@ -188,6 +191,8 @@ export function Composer({
     setQuotes(parseQuotes(storage.get(quotesKey(chatId))))
   }
   const shown = sameBox(machine.box, box) ? machine.state : idle
+  const isSending = shown.status === 'sending'
+  useEffect(() => onSending?.(isSending), [isSending, onSending])
 
   // The chat shown now, for a send that finishes after the user moved on.
   const shownNow = useRef(box)

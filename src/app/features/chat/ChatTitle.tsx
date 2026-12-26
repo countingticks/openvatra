@@ -2,6 +2,7 @@ import { cn } from '@app/lib/utils'
 import { useAppDispatch } from '@app/store/hooks'
 import { navigated } from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
+import { TemporaryNotice } from './TemporaryNotice'
 import { TitleRow } from './TitleRow'
 
 /** The open chat's title row. */
@@ -9,6 +10,8 @@ export function ChatTitle({
   panel,
   title,
   project,
+  temporary,
+  toggle,
   onUnarchive
 }: {
   /** The chat's id or newChatKey: whose side panel is beside it. */
@@ -17,6 +20,10 @@ export function ChatTitle({
   title: string | null
   /** The project the chat is in, or a new chat will be in; named before the title. */
   project?: { id: string; name: string }
+  /** Set for a temporary chat, which says so in its title's place and can be saved. */
+  temporary?: { chatId: string; onSaved(): void }
+  /** The button that makes a new chat temporary, at the row's right end. */
+  toggle?: React.ReactNode
   /** Set while the chat is archived: takes it out of the archive. */
   onUnarchive?(): void
 }): React.JSX.Element {
@@ -49,7 +56,14 @@ export function ChatTitle({
         </>
       )}
       {/* The title gives way first, so that a short project's name stays whole. */}
-      {title !== null && <h1 className="min-w-20 shrink-[999] truncate text-sm font-medium">{title}</h1>}
+      {temporary ? (
+        <>
+          <h1 className="shrink-0 text-sm font-medium">Temporary chat</h1>
+          <TemporaryNotice chatId={temporary.chatId} onSaved={temporary.onSaved} />
+        </>
+      ) : (
+        title !== null && <h1 className="min-w-20 shrink-[999] truncate text-sm font-medium">{title}</h1>
+      )}
       {onUnarchive && (
         <>
           <span className="ml-2 shrink-0 text-xs text-muted-foreground">Archived</span>
@@ -64,6 +78,7 @@ export function ChatTitle({
           </Button>
         </>
       )}
+      {toggle}
     </TitleRow>
   )
 }
