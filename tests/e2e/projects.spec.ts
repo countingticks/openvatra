@@ -565,8 +565,7 @@ async function onDisk(name: string, content: string | Buffer): Promise<string> {
 /** Holds the text recognition until the returned function is called; every page then says this. */
 async function holdRecognition(text: string): Promise<() => Promise<void>> {
   const { promise, resolve } = Promise.withResolvers<void>()
-  const route = '**/api/attachments/ocr'
-  await mainWindow.route(route, async (call) => {
+  await mainWindow.route('**/api/attachments/ocr', async (call) => {
     await promise
     await call.fulfill({
       json: { texts: [text], language: 'en-US', unsure: [] },
@@ -575,8 +574,8 @@ async function holdRecognition(text: string): Promise<() => Promise<void>> {
   })
   return async () => {
     resolve()
+    // The route stays: `unroute` loses a request that is held at that moment, and the next file's upload often is.
     await expect(files().getByText(/^Page \d/)).toHaveCount(0)
-    await mainWindow.unroute(route)
   }
 }
 
