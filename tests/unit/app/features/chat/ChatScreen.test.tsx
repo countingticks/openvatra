@@ -16,7 +16,8 @@ import {
   type TranscriptItem
 } from '@app/core/generated'
 import { coreApi } from '@app/core/coreApi'
-import type { ModelInfo } from '@app/core/types'
+import type { DownloadItem, ModelInfo } from '@app/core/types'
+import { Shell } from '@app/shell/Shell'
 import { ChatScreen } from '@app/features/chat'
 import { newChatKey, panelToggled, selectChatPanel } from '@app/features/panel'
 import { SettingsDialog } from '@app/features/settings'
@@ -27,7 +28,7 @@ import type { Route } from '@app/store/route'
 import { navigated, selectCanGoBack, selectRoute, sidebarToggled } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { endFakeFrames } from '../../../endFakeFrames'
-import { renderWithStore } from '../../../renderWithStore'
+import { exampleCatalogEntry, renderWithStore } from '../../../renderWithStore'
 import { showHint } from '../../../showHint'
 
 // Records each markdown parse, so a test can tell which answers re-rendered.
@@ -3371,5 +3372,125 @@ describe('ChatScreen with a persona that is gone', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Persona: teacher' }))
     expect(await screen.findByRole('menuitemradio', { name: 'teacher', checked: true })).toBeInTheDocument()
     expect(line()).not.toBeInTheDocument()
+  })
+})
+
+describe('a saved chat without an installed model', () => {
+  const welcome = "Let's get you a model"
+  const download = (bytes: number): DownloadItem => ({
+    id: 'qwen3-4b',
+    name: 'qwen3-4b.gguf',
+    state: 'downloading',
+    bytes,
+    total: 5 * 1024 ** 3,
+    speed: 1024 ** 2
+  })
+  const saved = transcript({
+    seq: 2,
+    items: [input(1, 'What is GGUF?'), answer(2, 'A file format.')],
+    runs: [run()]
+  })
+
+  function open(
+    lastRoute = 'chat/c1',
+    downloads: DownloadItem[] = []
+  ): ReturnType<typeof renderWithStore> & { go(route: Route): void } {
+    const rendered = renderWithStore(
+      <Shell />,
+      { lastRoute },
+      {
+        models: [],
+        setup: {
+          catalog: { entries: [exampleCatalogEntry()], diskFreeBytes: null, recommended: 'qwen3-4b' },
+          downloads
+        }
+      }
+    )
+    rendered.coreHttp.answer('/api/chats', { seq: 0, chats: [chatBody().chat] })
+    rendered.coreHttp.answer('/api/chats/c1', chatBody())
+    rendered.coreHttp.answer('/api/chats/c1/messages', saved)
+    rendered.coreHttp.answer('/api/projects', {
+      seq: 0,
+      projects: [{ id: 'p1', name: 'Taxes', instructions: '', createdAt: 1 }]
+    })
+    return {
+      ...rendered,
+      go: (route) => act(() => void rendered.store.dispatch(navigated(route)))
+    }
+  }
+
+  const reading = (): Promise<HTMLElement> => screen.findByText('A file format.')
+  const welcomePage = (): HTMLElement | null => screen.queryByRole('heading', { name: welcome })
+
+  it('is shown, while a new chat and a project page show the welcome page', async () => {
+    const { go } = open()
+
+    expect(await reading()).toBeInTheDocument()
+    expect(welcomePage()).toBeNull()
+
+    go({ tab: 'chat' })
+    expect(await screen.findByRole('heading', { name: welcome })).toBeInTheDocument()
+    go({ tab: 'chat', projectId: 'p1' })
+    expect(welcomePage()).toBeInTheDocument()
+    go({ tab: 'chat', chatId: 'c1' })
+    expect(await reading()).toBeInTheDocument()
+    expect(welcomePage()).toBeNull()
+  })
+
+  it('leaves the welcome page its download as it is then, and no end of it over the chat', async () => {
+    const { go, setup, core } = open('chat', [download(1024 ** 3)])
+    const bar = (): HTMLElement => screen.getByRole('progressbar', { name: 'Download progress' })
+    await waitFor(() => expect(bar()).toHaveAttribute('aria-valuenow', '20'))
+
+    go({ tab: 'chat', chatId: 'c1' })
+    expect(await reading()).toBeInTheDocument()
+    setup.emitDownloads([download(4 * 1024 ** 3)])
+    go({ tab: 'chat' })
+    await waitFor(() => expect(bar()).toHaveAttribute('aria-valuenow', '80'))
+
+    go({ tab: 'chat', chatId: 'c1' })
+    await reading()
+    core.emitModels([model('tiny')])
+    setup.emitDownloads([{ ...download(5 * 1024 ** 3), state: 'done' }])
+    await screen.findByRole('button', { name: /^Model: tiny/ })
+    expect(welcomePage()).toBeNull()
+    expect(screen.getByText('A file format.')).toBeInTheDocument()
+  })
+
+  it('says No model, and keeps a message that is sent in its box', async () => {
+    const { coreHttp } = open()
+    await reading()
+
+    expect(screen.getByRole('button', { name: /^Model: no model/ })).toHaveTextContent('No model')
+    fireEvent.change(message(), { target: { value: 'And GGML?' } })
+    fireEvent.keyDown(message(), { key: 'Enter' })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No chat model is installed.')
+    expect(message()).toHaveValue('And GGML?')
+    expect(runPosts(coreHttp)).toEqual([])
+  })
+
+  it('keeps the answer on Regenerate, and says why', async () => {
+    const { coreHttp } = open()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Regenerate answer' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No chat model is installed.')
+    expect(screen.getByText('A file format.')).toBeInTheDocument()
+    expect(runPosts(coreHttp)).toEqual([])
+  })
+
+  it('keeps the editor open with its text on Edit, and says why', async () => {
+    const { coreHttp } = open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit message' }))
+    const editor = screen.getByRole('textbox', { name: 'Edit message' })
+    fireEvent.change(editor, { target: { value: 'What is GGML?' } })
+
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No chat model is installed.')
+    await waitFor(() => expect(editor).toBeEnabled())
+    expect(editor).toHaveValue('What is GGML?')
+    expect(runPosts(coreHttp)).toEqual([])
   })
 })
