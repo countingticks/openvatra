@@ -514,6 +514,81 @@ func TestCoreWritesABackup(t *testing.T) {
 	waitExit(t, done)
 }
 
+// readyRestore puts a confirmed restore with the database file db into the data folder dir.
+func readyRestore(t *testing.T, dir string, db []byte) {
+	t.Helper()
+	ready := filepath.Join(dir, "restore-ready", "new")
+	for _, sub := range []string{"attachments", "prompts"} {
+		if err := os.MkdirAll(filepath.Join(ready, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ready, store.FileName), db, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCorePutsARestoreInPlaceAtItsStart(t *testing.T) {
+	from := t.TempDir()
+	st := openStore(t, from)
+	theirs, _ := seedOpenRun(t, st, false)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := os.ReadFile(filepath.Join(from, store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		db       []byte
+		restored bool
+	}{
+		"a whole backup":               {restored, true},
+		"a database that doesn't open": {bytes.Repeat([]byte("not a database "), 1000), false},
+		"a newer database":             {newerSchema(restored), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			st := openStore(t, dir)
+			mine, _ := seedOpenRun(t, st, false)
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			readyRestore(t, dir, tc.db)
+			if err := os.Mkdir(filepath.Join(dir, "restore-new"), 0o700); err != nil { // of a core that was killed
+				t.Fatal(err)
+			}
+			d, done := startCoreWith(t, []string{"--data-dir", dir})
+			want := map[string]int{mine: http.StatusOK, theirs: http.StatusNotFound}
+			if tc.restored {
+				want = map[string]int{mine: http.StatusNotFound, theirs: http.StatusOK}
+			}
+			for id, status := range want {
+				if code := request(t, http.MethodGet, d.Port, "/api/chats/"+id, d.Token); code != status {
+					t.Errorf("GET chat %s = %d, want %d (mine is %s)", id, code, status, mine)
+				}
+			}
+			for _, gone := range []string{"restore-new", "restore-ready"} {
+				if _, err := os.Stat(filepath.Join(dir, gone)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s: %v, want it gone", gone, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "before-restore", store.FileName)); err != nil {
+				t.Errorf("what was replaced: %v", err)
+			}
+			shutdown(t, d.Port, d.Token)
+			waitExit(t, done)
+		})
+	}
+}
+
+// newerSchema is a database file whose user_version, at byte 60 of its header, is 9999.
+func newerSchema(db []byte) []byte {
+	out := bytes.Clone(db)
+	copy(out[60:], []byte{0, 0, 0x27, 0x0f})
+	return out
+}
+
 func TestDeleteTemporaryChatsGoesOnAfterAFailure(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t, t.TempDir())

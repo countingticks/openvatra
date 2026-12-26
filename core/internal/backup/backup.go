@@ -51,9 +51,11 @@ type Service struct {
 	create   func(path string) (output, error) // the file at the target; tests give one that fails
 	patience time.Duration                     // how long a file that another program holds is waited for
 
-	stageMu sync.Mutex // held while restore-new/ changes
-	mu      sync.Mutex
-	staged  *Staged // the checked backup in restore-new/; nil = none
+	stageMu    sync.Mutex // held while restore-new/ changes
+	previousMu sync.Mutex // held while before-restore/ changes
+	mu         sync.Mutex // guards what follows
+	staged     *Staged    // the checked backup in restore-new/; nil = none
+	previous   *Previous  // what the last restore replaced; nil = nothing that can be put back
 }
 
 // output is what Write needs of the file it makes.
@@ -70,13 +72,26 @@ func New(c Config) *Service {
 	if c.Logger == nil {
 		c.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{Config: c, patience: 5 * time.Second, create: func(path string) (output, error) {
-		return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	}}
+	return &Service{Config: c, patience: 5 * time.Second, previous: newSwap(c.DataDir, c.Now(), c.Logger).replaced(),
+		create: func(path string) (output, error) {
+			return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		}}
 }
 
-// RemoveLeftovers deletes what a backup that core didn't survive left in the data folder. Only while none runs.
-func RemoveLeftovers(dataDir string) error { return os.RemoveAll(filepath.Join(dataDir, tmpDir)) }
+// RemoveLeftovers deletes what a backup or a restore that core didn't survive left in the data folder. Only at start,
+// after Finish.
+func RemoveLeftovers(dataDir string) error {
+	return errors.Join(removeAll(filepath.Join(dataDir, tmpDir)), removeAll(filepath.Join(dataDir, stagedDir)))
+}
+
+// removeAll is os.RemoveAll whose error doesn't name the file: a prompt's name is the user's own text.
+func removeAll(path string) error {
+	err := os.RemoveAll(path)
+	if file, ok := errors.AsType[*fs.PathError](err); ok {
+		return file.Err
+	}
+	return err
+}
 
 // Manifest is the zip's first entry. The counts are for the user to read: a chat deleted while the zip is written can
 // still take a file away.
@@ -114,15 +129,15 @@ func (s *Service) Write(ctx context.Context, path string, report func(done, tota
 	if s.full(s.DataDir, size) {
 		return noRoomForCopy(size, nil)
 	}
-	if err := RemoveLeftovers(s.DataDir); err != nil {
+	tmp := filepath.Join(s.DataDir, tmpDir)
+	if err := os.RemoveAll(tmp); err != nil {
 		return fmt.Errorf("remove an earlier copy: %w", err)
 	}
-	tmp := filepath.Join(s.DataDir, tmpDir)
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		return fmt.Errorf("make the folder of the copy: %w", err)
 	}
 	defer func() {
-		if err := s.patiently(context.WithoutCancel(ctx), func() error { return RemoveLeftovers(s.DataDir) }); err != nil {
+		if err := s.patiently(context.WithoutCancel(ctx), func() error { return os.RemoveAll(tmp) }); err != nil {
 			s.Logger.Warn("a backup's copy of the database stays until core starts again")
 		}
 	}()

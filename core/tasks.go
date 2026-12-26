@@ -30,6 +30,34 @@ func cleanAttachments(ctx context.Context, c attachmentCleaner, every time.Durat
 	}
 }
 
+type replacedCleaner interface {
+	Clean(ctx context.Context) (changed bool, err error)
+}
+
+// cleanReplaced deletes the data that a restore replaced once its time is over, at once and then every `every` until
+// ctx ends, and calls changed when that takes the Undo away. A failed cleanup is tried again next time.
+func cleanReplaced(ctx context.Context, c replacedCleaner, changed func(), every time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		gone, err := c.Clean(ctx)
+		if err != nil {
+			logger.Warn("delete the data that a restore replaced", "err", err)
+		}
+		if gone {
+			changed()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if ctx.Err() != nil { // both were ready and select picked the tick
+			return
+		}
+	}
+}
+
 // systemRetention is how long system events are kept; other streams are never trimmed.
 const systemRetention = 30 * 24 * time.Hour
 

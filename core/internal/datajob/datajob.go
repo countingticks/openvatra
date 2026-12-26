@@ -53,6 +53,12 @@ type Staged struct {
 	Bytes     int64 `json:"bytes"`
 }
 
+// Previous is the data that the last restore replaced, while it is kept.
+type Previous struct {
+	RestoredAt int64 `json:"restoredAt" doc:"Unix ms"`
+	Until      int64 `json:"until" doc:"Unix ms; deleted after it"`
+}
+
 // DataBody is the body of GET /api/data and the data of data.changed.
 type DataBody struct {
 	Job *Job `json:"job,omitempty" doc:"the current job, or the last one of this run of core; absent = none yet"`
