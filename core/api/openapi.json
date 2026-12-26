@@ -511,6 +511,10 @@
           },
           "profile": {
             "type": "string"
+          },
+          "temporary": {
+            "description": "not listed and not searched; deleted when the user leaves it",
+            "type": "boolean"
           }
         },
         "required": [
@@ -971,6 +975,51 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ChatTemporary": {
+        "properties": {
+          "temporary": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "temporary"
+        ],
+        "type": "object"
+      },
+      "ChatTemporaryEvent": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChatTemporary"
+          },
+          "seq": {
+            "description": "durable events only",
+            "type": "integer"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "chat.temporary"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "stream",
+          "type",
+          "v",
+          "data"
+        ],
         "type": "object"
       },
       "ChatTitled": {
@@ -1718,6 +1767,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatProjectEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatTemporaryEvent"
           },
           {
             "$ref": "#/components/schemas/ProjectCreatedEvent"

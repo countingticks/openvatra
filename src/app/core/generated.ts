@@ -1325,6 +1325,8 @@ export type DownloadProgressEvent = {
 export type ChatCreated = {
   model: string
   profile: string
+  /** not listed and not searched; deleted when the user leaves it */
+  temporary?: boolean
 }
 export type ChatCreatedEvent = {
   data: ChatCreated
@@ -1441,6 +1443,18 @@ export type ChatProjectEvent = {
   stream: string
   time: number
   type: 'chat.project'
+  v: number
+}
+export type ChatTemporary = {
+  temporary: boolean
+}
+export type ChatTemporaryEvent = {
+  data: ChatTemporary
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chat.temporary'
   v: number
 }
 export type ProjectCreated = {
@@ -1850,6 +1864,7 @@ export type Event =
   | ChatPinnedEvent
   | ChatArchivedEvent
   | ChatProjectEvent
+  | ChatTemporaryEvent
   | ProjectCreatedEvent
   | ProjectUpdatedEvent
   | ProjectDeletedEvent

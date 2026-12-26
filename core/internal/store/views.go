@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -21,6 +22,7 @@ type ChatRow struct {
 	Options                                event.ChatOptions
 	PinnedAt, ArchivedAt                   int64  // Unix ms; 0 = not pinned, not archived; never both set
 	ProjectID                              string // "" = none
+	Temporary                              bool   // not listed, not searched
 	// Every chat read fills these two.
 	BranchedFrom      string  // the source chat's id; "" = not a branch
 	BranchedFromTitle *string // the source's title; nil when it was deleted or this is not a branch
@@ -52,7 +54,7 @@ type RequestRef struct{ RunID, ChatID string }
 const chatColumns = `id, title, title_source, model, profile, created_at, updated_at, COALESCE(active_run, ''),
 	COALESCE(active_state, ''), last_seq, options, COALESCE(branched_from, ''),
 	(SELECT title FROM chats AS src WHERE src.id = chats.branched_from),
-	COALESCE(pinned_at, 0), COALESCE(archived_at, 0), COALESCE(project_id, '')`
+	COALESCE(pinned_at, 0), COALESCE(archived_at, 0), COALESCE(project_id, ''), temporary`
 
 const runColumns = `id, chat_id, profile, model, state, origin, action, first_seq, last_seq, created_at,
 	COALESCE(finished_at, 0), COALESCE(error_code, ''), COALESCE(error_message, '')`
@@ -65,7 +67,7 @@ func scanChat(r rowScanner) (ChatRow, error) {
 	var from sql.NullString
 	err := r.Scan(&c.ID, &c.Title, &c.TitleSource, &c.Model, &c.Profile, &c.CreatedAt, &c.UpdatedAt, &c.ActiveRun,
 		&c.ActiveState, &c.LastSeq, &options, &c.BranchedFrom, &from,
-		&c.PinnedAt, &c.ArchivedAt, &c.ProjectID)
+		&c.PinnedAt, &c.ArchivedAt, &c.ProjectID, &c.Temporary)
 	if from.Valid {
 		c.BranchedFromTitle = &from.String
 	}
@@ -135,11 +137,11 @@ func notFound(err error) error {
 	return err
 }
 
-// Chats lists the chats that have at least one message, most recently updated first.
+// Chats lists the chats that have at least one message, most recently updated first; never a temporary one.
 func (s *Store) Chats(ctx context.Context) (rows []ChatRow, seq int64, err error) {
 	seq, err = s.readAtHead(ctx, func(tx *sql.Tx) error {
 		rows, err = queryAll(ctx, tx, scanChat, `SELECT `+chatColumns+` FROM chats
-			WHERE EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id)
+			WHERE temporary = 0 AND EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id)
 			ORDER BY updated_at DESC, rowid DESC`)
 		return err
 	})
@@ -147,6 +149,19 @@ func (s *Store) Chats(ctx context.Context) (rows []ChatRow, seq int64, err error
 		return nil, 0, fmt.Errorf("chats: %w", err)
 	}
 	return rows, seq, nil
+}
+
+// TemporaryChats is the id of every temporary chat, oldest first.
+func (s *Store) TemporaryChats(ctx context.Context) ([]string, error) {
+	ids, err := queryAll(ctx, s.reader(), func(r rowScanner) (string, error) {
+		var id string
+		err := r.Scan(&id)
+		return id, err
+	}, `SELECT id FROM chats WHERE temporary = 1 ORDER BY rowid`)
+	if err != nil {
+		return nil, fmt.Errorf("temporary chats: %w", err)
+	}
+	return ids, nil
 }
 
 // SnippetPart is one piece of a search snippet; Match marks the words the query found.
@@ -206,7 +221,8 @@ func splitSnippet(s string) []SnippetPart {
 }
 
 // SearchChats finds the chats whose title or message text holds every word of q (each as a prefix, diacritics
-// ignored), most recently updated first, at most 50. Like Chats, a chat with no messages is never a hit.
+// ignored), most recently updated first, at most 50. Like Chats, it leaves out temporary chats and those with no
+// messages.
 func (s *Store) SearchChats(ctx context.Context, q string) (hits []ChatHit, seq int64, err error) {
 	match := searchQuery(q)
 	seq, err = s.readAtHead(ctx, func(tx *sql.Tx) error {
@@ -256,7 +272,7 @@ func (s *Store) SearchChats(ctx context.Context, q string) (hits []ChatHit, seq 
 			return err
 		}
 		chats, err := queryAll(ctx, tx, scanChat, `SELECT `+chatColumns+` FROM chats
-			WHERE id IN (SELECT value FROM json_each(?))
+			WHERE id IN (SELECT value FROM json_each(?)) AND temporary = 0
 				AND EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id)
 			ORDER BY updated_at DESC, rowid DESC LIMIT ?`, string(idList), searchHits)
 		if err != nil {
@@ -351,7 +367,8 @@ func (s *Store) Request(ctx context.Context, requestID string) (ref RequestRef, 
 }
 
 // DeleteChat deletes a chat's events, those of its runs and its rows in every view, then appends chat.deleted on
-// system, all in one transaction. A missing chat is ErrNotFound and writes nothing.
+// system, all in one transaction. A missing chat is ErrNotFound and writes nothing. After a temporary chat the
+// write-ahead log is cut too, so none of its text is left in the files.
 func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 	if s.readOnly != nil {
 		return ErrReadOnly
@@ -364,12 +381,13 @@ func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 	}
 	defer tx.Rollback()
 
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM chats WHERE id = ?)`, chatID).Scan(&exists); err != nil {
-		return fmt.Errorf("delete chat: %w", err)
-	}
-	if !exists {
+	var temporary bool
+	err = tx.QueryRowContext(ctx, `SELECT temporary FROM chats WHERE id = ?`, chatID).Scan(&temporary)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("delete chat: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE stream = ?
 		OR stream IN (SELECT 'run:' || id FROM runs WHERE chat_id = ?)`, "chat:"+chatID, chatID); err != nil {
@@ -388,6 +406,9 @@ func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("delete chat: %w", err)
+	}
+	if temporary {
+		s.CutWAL(ctx)
 	}
 	s.bus.Publish(events...)
 	return nil
@@ -435,6 +456,9 @@ func applyChatEvent(tx *sql.Tx, chatID string, e event.Event) error {
 		}
 		_, err = tx.Exec(`INSERT OR IGNORE INTO chats (id, model, profile, created_at, updated_at, last_seq)
 			VALUES (?, ?, ?, ?, ?, ?)`, chatID, p.Model, p.Profile, e.Time, e.Time, e.Seq)
+		if err == nil && p.Temporary {
+			_, err = tx.Exec(`UPDATE chats SET temporary = 1 WHERE id = ?`, chatID)
+		}
 	case "chat.model":
 		p, derr := decode[event.ChatModel](e)
 		if derr != nil {
@@ -482,6 +506,14 @@ func applyChatEvent(tx *sql.Tx, chatID string, e event.Event) error {
 		// The subquery gives NULL for "" and for a project that is gone, so the foreign key never fails the append.
 		_, err = tx.Exec(`UPDATE chats SET project_id = (SELECT id FROM projects WHERE id = ?) WHERE id = ?`,
 			p.ProjectID, chatID)
+	case "chat.temporary":
+		p, derr := decode[event.ChatTemporary](e)
+		if derr != nil {
+			return derr
+		}
+		if !p.Temporary {
+			err = keepChat(tx, chatID)
+		}
 	case "chat.titled":
 		p, derr := decode[event.ChatTitled](e)
 		if derr != nil {
@@ -679,9 +711,10 @@ func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 	if err != nil {
 		return err
 	}
-	parts, _ := json.Marshal(event.InputParts(p.Text, p.Quotes, p.Attachments))
+	parts := event.InputParts(p.Text, p.Quotes, p.Attachments)
+	stored, _ := json.Marshal(parts)
 	if _, err := tx.Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
-		VALUES (?, ?, ?, 'user', ?, ?)`, e.Seq, p.ChatID, runID, string(parts), e.Time); err != nil {
+		VALUES (?, ?, ?, 'user', ?, ?)`, e.Seq, p.ChatID, runID, string(stored), e.Time); err != nil {
 		return err
 	}
 	if err := claimAttachments(tx, p.Attachments, e.Time); err != nil {
@@ -692,28 +725,18 @@ func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 		p.RequestID, runID, p.ChatID); err != nil {
 		return err
 	}
-	var found []string // the search row: each quote then its reply, then the file names, then the text; blanks skipped
 	title := p.Text
 	for _, q := range p.Quotes {
-		found = append(found, q.Text, q.Reply)
 		if strings.TrimSpace(title) == "" {
 			title = q.Reply // the first non-empty reply, when the text is blank
 		}
 	}
-	for _, a := range p.Attachments { // names only: file text is never indexed
-		found = append(found, a.Name)
+	for _, a := range p.Attachments {
 		if strings.TrimSpace(title) == "" {
 			title = a.Name // a message of only files is titled from its first file
 		}
 	}
-	found = append(found, p.Text)
-	var rows []string
-	for _, f := range found {
-		if strings.TrimSpace(f) != "" {
-			rows = append(rows, f)
-		}
-	}
-	if err := indexMessage(tx, e.Seq, p.ChatID, strings.Join(rows, "\n\n")); err != nil {
+	if err := indexMessage(tx, e.Seq, p.ChatID, inputSearchText(parts)); err != nil {
 		return err
 	}
 	res, err := tx.Exec(`UPDATE chats SET title = ? WHERE id = ? AND title = ''`, CutTitle(title), p.ChatID)
@@ -729,22 +752,91 @@ func applyInput(tx *sql.Tx, runID string, e event.Event) error {
 	return err
 }
 
-// indexMessage makes a message's text findable by search; an empty text adds nothing.
+// inputSearchText is what search finds an input by: each quote then its reply, then the file names, then the text;
+// blanks skipped. Names only: file text is never indexed.
+func inputSearchText(parts []event.MessagePart) string {
+	var found []string
+	for _, q := range event.QuotesOf(parts) {
+		found = append(found, q.Text, q.Reply)
+	}
+	for _, a := range event.AttachmentsOf(parts) {
+		found = append(found, a.Name)
+	}
+	found = append(found, answerSearchText(parts))
+	return strings.Join(slices.DeleteFunc(found, func(f string) bool { return strings.TrimSpace(f) == "" }), "\n\n")
+}
+
+// answerSearchText is what search finds an answer by: its text parts.
+func answerSearchText(parts []event.MessagePart) string {
+	var text strings.Builder
+	for _, part := range parts {
+		if part.Kind == "text" {
+			text.WriteString(part.Text)
+		}
+	}
+	return text.String()
+}
+
+// keepChat ends a chat's being temporary and makes it findable: its title and each message that isn't retracted. A
+// chat that isn't temporary stays as it is.
+func keepChat(tx *sql.Tx, chatID string) error {
+	res, err := tx.Exec(`UPDATE chats SET temporary = 0 WHERE id = ? AND temporary = 1`, chatID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	if err := indexTitle(tx, chatID); err != nil {
+		return err
+	}
+	type message struct {
+		seq         int64
+		role, parts string
+	}
+	msgs, err := queryAll(context.Background(), tx, func(r rowScanner) (message, error) {
+		var m message
+		err := r.Scan(&m.seq, &m.role, &m.parts)
+		return m, err
+	}, `SELECT seq, role, parts FROM messages
+		WHERE chat_id = ? AND retracted = 0 AND role IN ('user', 'assistant') ORDER BY seq`, chatID)
+	if err != nil {
+		return err
+	}
+	for _, m := range msgs {
+		var parts []event.MessagePart
+		if err := json.Unmarshal([]byte(m.parts), &parts); err != nil {
+			return fmt.Errorf("message %d: %w", m.seq, err)
+		}
+		text := answerSearchText(parts)
+		if m.role == "user" {
+			text = inputSearchText(parts)
+		}
+		if err := indexMessage(tx, m.seq, chatID, text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// indexMessage makes a message's text findable by search; an empty text and a temporary chat's add nothing.
 func indexMessage(tx *sql.Tx, seq int64, chatID, text string) error {
 	if text == "" {
 		return nil
 	}
-	_, err := tx.Exec(`INSERT INTO messages_fts (rowid, chat_id, body) VALUES (?, ?, ?)`, seq, chatID, text)
+	_, err := tx.Exec(`INSERT INTO messages_fts (rowid, chat_id, body)
+		SELECT ?, id, ? FROM chats WHERE id = ? AND temporary = 0`, seq, text, chatID)
 	return err
 }
 
-// indexTitle replaces a chat's title row in messages_fts (rowid -chats.rowid) with its current title.
+// indexTitle replaces a chat's title row in messages_fts (rowid -chats.rowid) with its current title; a
+// temporary chat gets none.
 func indexTitle(tx *sql.Tx, chatID string) error {
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE rowid = -(SELECT rowid FROM chats WHERE id = ?)`, chatID); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO messages_fts (rowid, chat_id, body)
-		SELECT -rowid, id, title FROM chats WHERE id = ? AND title != ''`, chatID)
+		SELECT -rowid, id, title FROM chats WHERE id = ? AND title != '' AND temporary = 0`, chatID)
 	return err
 }
 
@@ -832,11 +924,5 @@ func applyMessageCompleted(tx *sql.Tx, runID string, e event.Event) error {
 		VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)`, e.Seq, p.ChatID, runID, string(parts), string(stats), p.Partial, e.Time); err != nil {
 		return err
 	}
-	var text strings.Builder
-	for _, part := range p.Parts {
-		if part.Kind == "text" {
-			text.WriteString(part.Text)
-		}
-	}
-	return indexMessage(tx, e.Seq, p.ChatID, text.String())
+	return indexMessage(tx, e.Seq, p.ChatID, answerSearchText(p.Parts))
 }

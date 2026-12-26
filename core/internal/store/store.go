@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -66,7 +67,7 @@ func open(dir string, bus *event.Bus, migrations fs.FS, root string) (*Store, er
 	if err != nil {
 		return nil, err
 	}
-	w, err := connect(path, false)
+	w, err := connect(path, writing)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +81,7 @@ func open(dir string, bus *event.Bus, migrations fs.FS, root string) (*Store, er
 	if current > len(steps) {
 		// Reopen with writes switched off at the SQLite level, so even a bug can't modify the newer data.
 		w.Close()
-		if s.w, err = connect(path, true); err != nil {
+		if s.w, err = connect(path, queryOnly); err != nil {
 			return nil, err
 		}
 		s.readOnly = fmt.Errorf("%w: it was saved by schema version %d and this version knows %d; "+
@@ -90,7 +91,11 @@ func open(dir string, bus *event.Bus, migrations fs.FS, root string) (*Store, er
 		return nil, err
 	}
 
-	if s.r, err = connect(path, s.readOnly != nil); err != nil {
+	readers := reading
+	if s.readOnly != nil {
+		readers = queryOnly
+	}
+	if s.r, err = connect(path, readers); err != nil {
 		s.w.Close()
 		return nil, err
 	}
@@ -146,18 +151,30 @@ func renameLegacy(legacy, path string) error {
 	return nil
 }
 
+// use is what a pool of connections is for.
+type use int
+
+const (
+	writing   use = iota
+	reading       // beside a writer
+	queryOnly     // a database from a newer version
+)
+
 // connect opens a pool on the file. The pragmas ride in the DSN so every new connection gets them: a pragma run once
 // with Exec would only reach the one connection that happened to serve it.
-func connect(path string, readOnly bool) (*sql.DB, error) {
+func connect(path string, u use) (*sql.DB, error) {
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)") // SQLite ignores foreign keys unless asked, per connection
 	q.Add("_pragma", "busy_timeout(5000)")
-	if readOnly {
+	if u == queryOnly {
 		q.Add("_pragma", "query_only(1)")
 	} else {
 		// WAL: writes go to a side log, so readers never wait for the writer (and the writer never waits for readers).
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(NORMAL)") // safe with WAL; a power cut can lose the last commit, never corrupt
+	}
+	if u == writing {
+		q.Add("_pragma", "secure_delete(1)") // what a delete frees is overwritten with zeros, not only marked free
 	}
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?"+q.Encode())
 	if err != nil {
@@ -168,6 +185,16 @@ func connect(path string, readOnly bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 	return db, nil
+}
+
+// CutWAL moves the write-ahead log into the database file and empties it, so what a delete removed is in neither. When
+// it can't (a reader is at work), a later call or the last connection's close does it.
+func (s *Store) CutWAL(ctx context.Context) {
+	if s.readOnly != nil {
+		return
+	}
+	// The delete before it is committed whatever became of its request.
+	_, _ = s.writer().ExecContext(context.WithoutCancel(ctx), "PRAGMA wal_checkpoint(TRUNCATE)")
 }
 
 // Close closes both pools.

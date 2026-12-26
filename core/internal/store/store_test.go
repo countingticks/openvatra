@@ -54,6 +54,13 @@ func TestPragmasApplyToEveryConnection(t *testing.T) {
 	if err := s.reader().QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys = %d, %v", fk, err)
 	}
+	var writer, reader int
+	if err := s.writer().QueryRow("PRAGMA secure_delete").Scan(&writer); err != nil || writer != 1 {
+		t.Fatalf("the writer's secure_delete = %d, %v, want 1", writer, err)
+	}
+	if err := s.reader().QueryRow("PRAGMA secure_delete").Scan(&reader); err != nil || reader != 0 {
+		t.Fatalf("a reader's secure_delete = %d, %v, want 0", reader, err)
+	}
 }
 
 func TestOldDatabaseGetsOnlyTheNewMigrations(t *testing.T) {
