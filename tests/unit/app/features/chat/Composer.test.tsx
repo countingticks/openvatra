@@ -1,10 +1,10 @@
 import { Blob as NodeBlob } from 'node:buffer'
 import { createHash, webcrypto } from 'node:crypto'
-import { createRef } from 'react'
+import { createRef, useState } from 'react'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Provider } from 'react-redux'
-import type { Attachment } from '@app/core/generated'
+import type { Attachment, PromptItem } from '@app/core/generated'
 import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { Composer, type ComposerHandle } from '@app/features/chat/Composer'
@@ -319,7 +319,7 @@ describe('Composer slash commands', () => {
     fireEvent.change(box(), { target: { value: text } })
   }
   const options = (): HTMLElement[] =>
-    within(screen.getByRole('listbox', { name: 'Commands' })).getAllByRole('option')
+    within(screen.getByRole('listbox', { name: 'Commands and prompts' })).getAllByRole('option')
 
   it('opens a listbox with every command on "/", and filters as you type', () => {
     showCommands()
@@ -440,6 +440,328 @@ describe('Composer slash commands', () => {
     type('/')
 
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+})
+
+describe('Composer prompts', () => {
+  const prompt = (name: string, body = `The ${name} text: {{text}}`, description = ''): PromptItem => ({
+    name,
+    body,
+    description,
+    persona: false,
+    updatedAt: 0
+  })
+  const summary = prompt('summary', 'Summarise {{text}} now', 'Five points')
+
+  interface Shown {
+    prompts?: readonly PromptItem[]
+    commands?: SlashCommand[]
+    answering?: boolean
+  }
+
+  function showPrompts(shown: Shown = { prompts: [summary] }): {
+    onSend: ReturnType<typeof vi.fn>
+    onStop: ReturnType<typeof vi.fn>
+    onNewPrompt: ReturnType<typeof vi.fn>
+    onSlash: ReturnType<typeof vi.fn>
+    storage: Map<string, string>
+    handle: React.RefObject<ComposerHandle | null>
+    /** The list is read again while the menu is open. */
+    read(prompts: PromptItem[] | undefined): void
+  } {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const onStop = vi.fn()
+    const onNewPrompt = vi.fn()
+    const onSlash = vi.fn()
+    const handle = createRef<ComposerHandle>()
+    let set: (prompts: readonly PromptItem[] | undefined) => void = () => {}
+    function Box(): React.JSX.Element {
+      const [prompts, setPrompts] = useState(shown.prompts)
+      set = setPrompts
+      return (
+        <Composer
+          ref={handle}
+          chatId="c1"
+          answering={shown.answering ?? false}
+          onSend={onSend}
+          onStop={onStop}
+          footer={null}
+          commands={shown.commands}
+          prompts={prompts}
+          onNewPrompt={onNewPrompt}
+          onSlash={onSlash}
+        />
+      )
+    }
+    const { platform } = renderWithStore(<Box />)
+    return {
+      onSend,
+      onStop,
+      onNewPrompt,
+      onSlash,
+      storage: platform.storage.values,
+      handle,
+      read: (prompts) => act(() => set(prompts))
+    }
+  }
+
+  const type = (text: string): void => {
+    fireEvent.change(box(), { target: { value: text } })
+  }
+  const key = (name: string, init: object = {}): boolean => fireEvent.keyDown(box(), { key: name, ...init })
+  const rows = (): (string | null)[] =>
+    within(screen.getByRole('listbox', { name: 'Commands and prompts' }))
+      .getAllByRole('option')
+      .map((option) => option.textContent)
+  const chosen = (): HTMLElement => screen.getByRole('option', { selected: true })
+  const compact = (run = vi.fn()): SlashCommand => ({
+    name: 'compact',
+    description: 'Summarise earlier messages',
+    disabled: null,
+    run
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'execCommand')
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('lists the commands first, then the prompts, with a prompt named as a command under it', () => {
+    const run = vi.fn()
+    showPrompts({ prompts: [prompt('compact', 'Make it small'), summary], commands: [compact(run)] })
+
+    type('/')
+    expect(rows()).toEqual(['/compactSummarise earlier messages', '/compact', '/summaryFive points'])
+
+    type('/compact')
+    expect(rows()).toEqual(['/compactSummarise earlier messages', '/compact'])
+    key('Enter')
+    expect(run).toHaveBeenCalledOnce()
+    expect(box()).toHaveValue('')
+
+    type('/compact')
+    key('ArrowDown')
+    key('Enter')
+    expect(box()).toHaveValue('Make it small')
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it('shows no menu without a match', () => {
+    showPrompts()
+
+    type('/zz')
+
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('shows "[text]" while text follows the name, and the whole name in a title', () => {
+    showPrompts()
+
+    type('/summary')
+    expect(rows()).toEqual(['/summaryFive points'])
+    expect(screen.getByTitle('/summary')).toBeInTheDocument()
+
+    type('/summary the notes')
+    expect(rows()).toEqual(['/summary[text]Five points'])
+  })
+
+  it('Enter picks a prompt, and the next Enter sends the filled text', async () => {
+    const { onSend } = showPrompts()
+    type('/summary the notes')
+
+    key('Enter')
+
+    expect(box()).toHaveValue('Summarise the notes now')
+    expect(box().selectionStart).toBe('Summarise the notes'.length)
+    expect(onSend).not.toHaveBeenCalled()
+
+    key('Enter')
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledExactlyOnceWith('Summarise the notes now', expect.any(String), [], [])
+    )
+  })
+
+  it('stores the filled text as the draft', () => {
+    const { storage } = showPrompts()
+    type('/sum')
+
+    key('Enter')
+
+    expect(storage.get('chat.draft:c1')).toBe('Summarise  now')
+  })
+
+  it('a click picks a prompt, and quotes and attached files stay', async () => {
+    const { handle, onSend } = showPrompts()
+    act(() => {
+      handle.current?.quote('c1', { text: 'quoted' })
+      handle.current?.attach([new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    })
+    type('/sum')
+
+    fireEvent.click(screen.getByRole('option', { name: /summary/ }))
+
+    expect(box()).toHaveValue('Summarise  now')
+    expect(screen.getByRole('group', { name: 'Quote' })).toHaveTextContent('quoted')
+    expect(screen.getByRole('list', { name: 'Attached files' })).toHaveTextContent('notes.txt')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['takes it', 'short {{text}}', true, 1],
+    ['answers false', 'short {{text}}', false, 1],
+    ['is left out for over 200 line breaks', `${'line\n'.repeat(201)}end`, true, 0],
+    ['takes 200 line breaks', `${'line\n'.repeat(200)}end`, true, 1]
+  ])("puts the text in the box when the browser's insert %s", (_, body, answer, calls) => {
+    const execCommand = vi.fn((_command: string, _ui: boolean, text: string) => {
+      if (answer) fireEvent.change(box(), { target: { value: text } })
+      return answer
+    })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand })
+    const { storage } = showPrompts({ prompts: [prompt('long', body)] })
+    type('/long')
+
+    key('Enter')
+
+    const filled = body.replace('{{text}}', '')
+    expect(execCommand).toHaveBeenCalledTimes(calls)
+    if (calls > 0) expect(execCommand).toHaveBeenCalledWith('insertText', false, filled)
+    expect(box()).toHaveValue(filled)
+    expect(storage.get('chat.draft:c1')).toBe(filled)
+  })
+
+  it('leaves the arrows to the caret once one row is left, and Shift+Enter adds a line', () => {
+    const { onSend } = showPrompts({ prompts: [summary, prompt('tutor')] })
+
+    type('/')
+    expect(key('ArrowDown')).toBe(false)
+    expect(chosen()).toHaveTextContent('tutor')
+    expect(key('ArrowDown')).toBe(false)
+    expect(chosen()).toHaveTextContent('summary')
+
+    type('/summary\nfirst\nsecond')
+    expect(rows()).toHaveLength(1)
+    expect(key('ArrowUp')).toBe(true)
+    expect(key('ArrowDown')).toBe(true)
+    expect(key('Enter', { shiftKey: true })).toBe(true)
+    expect(box()).toHaveValue('/summary\nfirst\nsecond')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('while a chat answers, Esc closes the menu before it stops, and Enter queues the picked text', async () => {
+    const { onSend, onStop } = showPrompts({ prompts: [summary], answering: true })
+    type('/sum')
+
+    key('Escape')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(onStop).not.toHaveBeenCalled()
+    key('Escape')
+    expect(onStop).toHaveBeenCalledOnce()
+
+    type('/summ')
+    key('Enter')
+    key('Enter')
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledExactlyOnceWith('Summarise  now', expect.any(String), [], [])
+    )
+  })
+
+  it('does nothing while an input method composes, by key or by click', () => {
+    const { onSend } = showPrompts({ prompts: [summary, prompt('tutor')] })
+    type('/')
+    fireEvent.compositionStart(box())
+
+    key('ArrowDown', { isComposing: true })
+    key('Enter', { isComposing: true })
+    fireEvent.click(screen.getByRole('option', { name: /tutor/ }))
+
+    expect(box()).toHaveValue('/')
+    expect(chosen()).toHaveTextContent('summary')
+    expect(onSend).not.toHaveBeenCalled()
+
+    fireEvent.compositionEnd(box())
+    fireEvent.click(screen.getByRole('option', { name: /tutor/ }))
+    expect(box()).toHaveValue('The tutor text: ')
+  })
+
+  it('keeps the active row when the list changes under the open menu, else takes the first', () => {
+    const { read } = showPrompts({ prompts: [summary, prompt('tutor')] })
+    type('/')
+    key('ArrowDown')
+
+    read([prompt('brief'), summary, prompt('tutor', 'Teach me')])
+    expect(chosen()).toHaveTextContent('tutor')
+    expect(box()).toHaveAttribute('aria-activedescendant', chosen().id)
+
+    read([prompt('brief'), summary])
+    expect(chosen()).toHaveTextContent('brief')
+
+    read([prompt('again'), prompt('brief', 'Read again')])
+    expect(chosen()).toHaveTextContent('brief')
+    key('Enter')
+    expect(box()).toHaveValue('Read again')
+  })
+
+  it('keeps the first row active by name when another comes before it', () => {
+    const { read } = showPrompts()
+    type('/')
+
+    read([prompt('brief'), summary])
+
+    expect(chosen()).toHaveTextContent('summary')
+  })
+
+  it('offers "New prompt…" at "/" without any prompt, and not at "/x" or once there is one', () => {
+    const { onNewPrompt, onSend, read, storage } = showPrompts({ prompts: [] })
+
+    type('/x')
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    type('/')
+    expect(rows()).toEqual(['New prompt…Save a text you use often'])
+    read([summary])
+    expect(rows()).toEqual(['/summaryFive points'])
+    read([])
+    key('Enter')
+
+    expect(onNewPrompt).toHaveBeenCalledOnce()
+    expect(box()).toHaveValue('')
+    expect(storage.get('chat.draft:c1')).toBeUndefined()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('puts "New prompt…" after the commands, and leaves it out while the prompts aren\'t known', () => {
+    const { read } = showPrompts({ prompts: undefined, commands: [compact()] })
+
+    type('/')
+    expect(rows()).toEqual(['/compactSummarise earlier messages'])
+
+    read([])
+    expect(rows()).toEqual(['/compactSummarise earlier messages', 'New prompt…Save a text you use often'])
+  })
+
+  it('says when the draft has just become a "/…"', () => {
+    const { onSlash } = showPrompts()
+
+    type('hi /')
+    expect(onSlash).not.toHaveBeenCalled()
+    type('/')
+    type('/su')
+    expect(onSlash).toHaveBeenCalledOnce()
+    type('')
+    type('/s')
+    expect(onSlash).toHaveBeenCalledTimes(2)
+  })
+
+  it('scrolls the active row into view', () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    showPrompts({ prompts: [summary, prompt('tutor')] })
+    type('/')
+
+    key('ArrowDown')
+
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' })
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(chosen())
   })
 })
 
