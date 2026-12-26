@@ -172,6 +172,8 @@ scripts/         Node helpers behind the npm scripts (check, inspect, perf, buil
   given only to the shell token); it refuses requests that carry an Origin.
 - llama-server writes only where core tells it: each chat's prompt cache (its text as tokens) in
   `%LOCALAPPDATA%\OpenVatra\kv`, deleted with the chat.
+- A temporary chat is never listed, indexed or written to the prompt cache; it is deleted when left, when core stops
+  and when core starts, and SQLite overwrites what a delete frees (`secure_delete`).
 - Never commit secrets, tokens, keys, `.env` files or model files.
 
 ## Git workflow
