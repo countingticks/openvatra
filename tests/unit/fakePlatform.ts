@@ -2,7 +2,14 @@
 import { vi, type Mock } from 'vitest'
 import type { CoreState } from '../../src/shared/core'
 import type { AppShortcut, NewTab, PageState } from '../../src/shared/browser'
-import type { AppWindowApi, BrowserApi, FileLocations, FilesApi, SettingsApi } from '../../src/shared/ipc'
+import type {
+  AppWindowApi,
+  BrowserApi,
+  DataApi,
+  FileLocations,
+  FilesApi,
+  SettingsApi
+} from '../../src/shared/ipc'
 import { applyPatch, defaultSettings, type Settings } from '../../src/shared/settings'
 import type { Platform } from '@app/platform/platform'
 
@@ -12,7 +19,7 @@ export const exampleLocations: FileLocations = {
 }
 
 export type OptionalMember =
-  'window' | 'files' | 'browser' | 'quit' | 'apiKey' | 'restart' | 'openLog' | 'openCoreLog'
+  'window' | 'files' | 'browser' | 'data' | 'quit' | 'apiKey' | 'restart' | 'openLog' | 'openCoreLog'
 
 export interface FakePlatformOptions {
   /** What core.state() answers; omitted: it never answers until core.answer() (store-only tests stay offline). */
@@ -87,6 +94,13 @@ export interface FakePlatform {
     emitState(state: PageState): void
     emitNewTab(opened: NewTab): void
     emitShortcut(keys: AppShortcut): void
+  }
+  data: {
+    backup: Mock<DataApi['backup']>
+    chooseRestore: Mock<DataApi['chooseRestore']>
+    confirmRestore: Mock<DataApi['confirmRestore']>
+    undoRestore: Mock<DataApi['undoRestore']>
+    importChats: Mock<DataApi['importChats']>
   }
   quit: Mock<() => Promise<void>>
   apiKey: Mock<NonNullable<Platform['apiKey']>>
@@ -193,6 +207,14 @@ export function fakePlatform(options: FakePlatformOptions = {}): FakePlatform {
     emitShortcut: shortcuts.emit
   }
 
+  const data: FakePlatform['data'] = {
+    backup: vi.fn<DataApi['backup']>().mockResolvedValue(false),
+    chooseRestore: vi.fn<DataApi['chooseRestore']>().mockResolvedValue(false),
+    confirmRestore: vi.fn<DataApi['confirmRestore']>().mockResolvedValue(undefined),
+    undoRestore: vi.fn<DataApi['undoRestore']>().mockResolvedValue(undefined),
+    importChats: vi.fn<DataApi['importChats']>().mockResolvedValue(false)
+  }
+
   const quit = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
   const apiKey = vi.fn<NonNullable<Platform['apiKey']>>().mockResolvedValue('ov-' + 'a'.repeat(64))
 
@@ -240,9 +262,10 @@ export function fakePlatform(options: FakePlatformOptions = {}): FakePlatform {
             onShortcut: shortcuts.add
           }
         }),
+    ...(omit.has('data') ? {} : { data }),
     ...(omit.has('quit') ? {} : { quit }),
     ...(omit.has('apiKey') ? {} : { apiKey })
   }
 
-  return { platform, prefs, core, window: windowFake, files, browser, quit, apiKey, storage }
+  return { platform, prefs, core, window: windowFake, files, browser, data, quit, apiKey, storage }
 }

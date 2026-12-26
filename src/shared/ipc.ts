@@ -57,7 +57,12 @@ export const ipcChannels = {
   /** Main → UI: a page asked for a window. */
   browserNewTab: 'browser:new-tab',
   /** Main → UI: one of the app's shortcuts was pressed in a page. */
-  browserShortcut: 'browser:shortcut'
+  browserShortcut: 'browser:shortcut',
+  dataBackup: 'data:backup',
+  dataChooseRestore: 'data:choose-restore',
+  dataConfirmRestore: 'data:confirm-restore',
+  dataUndoRestore: 'data:undo-restore',
+  dataImportChats: 'data:import-chats'
 } as const
 
 /** The Edit menu's commands, run by Chromium on whatever is focused in the page. */
@@ -201,6 +206,23 @@ export interface BrowserApi {
   onShortcut(callback: (keys: AppShortcut) => void): () => void
 }
 
+/** The user's data as a whole. The window never sends or learns a path. */
+export interface DataApi {
+  /** Save dialog, then core writes the backup. true: started; false: cancelled. Rejects with a sentence. */
+  backup(): Promise<boolean>
+  /** Open dialog, then core checks the backup. Nothing is replaced yet. */
+  chooseRestore(): Promise<boolean>
+  /**
+   * Puts the checked backup in place: core marks it and main restarts core. Resolves once core has restarted, or
+   * hasn't come back: then the core state says so.
+   */
+  confirmRestore(): Promise<void>
+  /** Goes back to the data before the last restore, the same way. */
+  undoRestore(): Promise<void>
+  /** Open dialog, then core imports the chats. */
+  importChats(): Promise<boolean>
+}
+
 export interface Api {
   /** Static facts about the running app; safe to read, nothing to change. */
   readonly runtime: RuntimeInfo
@@ -210,4 +232,5 @@ export interface Api {
   readonly app: AppApi
   readonly core: CoreApi
   readonly browser: BrowserApi
+  readonly data: DataApi
 }

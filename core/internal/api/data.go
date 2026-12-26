@@ -23,7 +23,7 @@ func (f DataFile) check(exts ...string) error {
 	ext := filepath.Ext(f.Path)
 	if !filepath.IsAbs(f.Path) || !slices.ContainsFunc(exts, func(e string) bool { return strings.EqualFold(e, ext) }) {
 		return &Error{Status: http.StatusBadRequest, Code: "bad_request",
-			Message: "The path must be absolute and end in " + strings.Join(exts, " or ") + "."}
+			Message: "The file's name must end in " + strings.Join(exts, " or ") + "."}
 	}
 	return nil
 }
