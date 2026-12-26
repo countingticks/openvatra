@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"reflect"
 	"slices"
@@ -80,6 +79,19 @@ type RunSnapshot struct {
 
 type ChatPath struct {
 	ID string `path:"id"`
+}
+
+type ExportChatQuery struct {
+	ID     string `path:"id"`
+	Format string `query:"format" enum:"md,json" doc:"left out = md"`
+}
+
+// ExportedChat is the JSON export.
+type ExportedChat struct {
+	Version int              `json:"version"` // 1
+	Chat    ChatItem         `json:"chat"`    // without activeRun
+	Items   []TranscriptItem `json:"items"`
+	Runs    []RunSnapshot    `json:"runs"`
 }
 
 type ActiveRun struct {
@@ -206,6 +218,28 @@ type UpdateChat struct {
 	ProjectID *string `json:"projectId,omitempty" doc:"empty = out of its project"`
 }
 
+var errBadFormat = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "format: md or json"}
+
+// exportJSON is the chat as ExportedChat, indented. It leaves out the active run and the context use: they say how
+// things are now, not what was said.
+func exportJSON(ctx context.Context, svc *chats.Service, id string) ([]byte, error) {
+	c, _, err := svc.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	msgs, runs, seq, err := svc.Transcript(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	t, err := transcript(msgs, runs, seq)
+	if err != nil {
+		return nil, err
+	}
+	chat := chatBody(seq, c).Chat
+	chat.ActiveRun = nil
+	return json.MarshalIndent(ExportedChat{Version: 1, Chat: chat, Items: t.Items, Runs: t.Runs}, "", "  ")
+}
+
 // runRoutes are the run and chat endpoints. Without a database each one answers 503, instead of not existing.
 func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 	ready := func() error {
@@ -319,22 +353,39 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 				return chatBody(seq, c), err
 			}).
 			WithErrors("chat_not_found", "chat_unavailable"),
-		Raw(http.MethodGet, "/api/chats/{id}/export", UI, "exportChat", "A chat as Markdown",
+		Raw(http.MethodGet, "/api/chats/{id}/export", UI, "exportChat", "A chat as Markdown, or with format=json as JSON",
 			func(w http.ResponseWriter, r *http.Request) {
 				if err := ready(); err != nil {
 					writeError(w, r, err)
 					return
 				}
-				text, err := svc.Export(r.Context(), r.PathValue("id"))
+				format := "md"
+				if q := r.URL.Query(); q.Has("format") {
+					format = q.Get("format")
+				}
+				var body []byte
+				var contentType string
+				var err error
+				switch format {
+				case "md":
+					var text string
+					text, err = svc.Export(r.Context(), r.PathValue("id"))
+					body, contentType = []byte(text), "text/markdown; charset=utf-8"
+				case "json":
+					body, err = exportJSON(r.Context(), svc, r.PathValue("id"))
+					contentType = "application/json"
+				default:
+					err = errBadFormat
+				}
 				if err != nil {
 					writeError(w, r, err)
 					return
 				}
-				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-				io.WriteString(w, text)
+				w.Header().Set("Content-Type", contentType)
+				_, _ = w.Write(body)
 			}).
-			WithDoc(reflect.TypeFor[ChatPath](), reflect.TypeFor[string](), "text/markdown").
-			WithErrors("chat_not_found", "chat_unavailable"),
+			WithDoc(reflect.TypeFor[ExportChatQuery](), reflect.TypeFor[string](), "text/markdown").
+			WithErrors("bad_request", "chat_not_found", "chat_unavailable"),
 		JSON(http.MethodGet, "/api/chats/{id}/messages", UI, "getTranscript", "A chat's messages and runs, oldest first",
 			func(ctx context.Context, in ChatPath) (Transcript, error) {
 				if err := ready(); err != nil {

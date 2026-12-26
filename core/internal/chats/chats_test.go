@@ -1739,19 +1739,55 @@ func searchedAnswer(chatID, text string) event.MessageCompleted {
 	return a
 }
 
-func TestExportLeavesOutAnAnswersSearchPart(t *testing.T) {
-	f := newFixture(t, installed)
-	plain := f.seedChat("Trip")
-	f.seedRun(plain, "m1", runDone, seedInput(plain, "one"), seedAnswer(plain, "a1", false))
-	searched := f.seedChat("Trip")
-	f.seedRun(searched, "m1", runDone, seedInput(searched, "one"), searchedAnswer(searched, "a1"))
-
-	want, err := f.svc.Export(bg, plain)
-	if err != nil {
-		t.Fatal(err)
+func TestExportListsAnAnswersWebSources(t *testing.T) {
+	source := func(n int, title, url string) event.SearchSource {
+		return event.SearchSource{N: n, Title: title, URL: url, Snippet: "secretsnippet"}
 	}
-	if got, err := f.svc.Export(bg, searched); err != nil || got != want {
-		t.Errorf("export =\n%s\nwant\n%s (err %v)", got, want, err)
+	const plain = "# Trip\n\n## You\n\none\n\n## m1\n\na1\n"
+	listed := func(lines string) string { return plain + "\nSources:\n\n" + lines + "\n" }
+	one := []event.SearchSource{source(1, "T", "https://t.example/")}
+
+	for _, tt := range []struct {
+		name    string
+		search  *event.WebSearch // nil = the answer has no search part
+		partial bool
+		want    string
+	}{
+		{name: "no search", want: plain},
+		{name: "numbered by each source's n", search: &event.WebSearch{Sources: []event.SearchSource{
+			source(1, "First", "https://a.example/"), source(3, "Third", "https://c.example/")}},
+			want: listed("1. [First](https://a.example/)\n3. [Third](https://c.example/)")},
+		{name: "linked answer", search: &event.WebSearch{Sources: one, Linked: true},
+			want: listed("1. [T](https://t.example/)")},
+		{name: "brackets and backslashes in a title", search: &event.WebSearch{Sources: []event.SearchSource{
+			source(1, `a [b] c\d`, "https://t.example/")}},
+			want: listed(`1. [a \[b\] c\\d](https://t.example/)`)},
+		{name: "empty title", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "", "https://t.example/[x]")}},
+			want: listed(`1. [https://t.example/\[x\]](https://t.example/[x])`)},
+		{name: "address with a space", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "T", "https://t.example/a b")}},
+			want: listed("1. [T](<https://t.example/a b>)")},
+		{name: "address with an opening parenthesis", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "T", "https://t.example/a(b")}},
+			want: listed("1. [T](<https://t.example/a(b>)")},
+		{name: "address with a closing parenthesis", search: &event.WebSearch{Sources: []event.SearchSource{source(1, "T", "https://t.example/a)b")}},
+			want: listed("1. [T](<https://t.example/a)b>)")},
+		{name: "after the stopped marker", search: &event.WebSearch{Sources: one}, partial: true,
+			want: plain + "\n_(stopped)_\n\nSources:\n\n1. [T](https://t.example/)\n"},
+		{name: "failed search", search: &event.WebSearch{Sources: one, Failed: "No network."}, want: plain},
+		{name: "search without sources", search: &event.WebSearch{Queries: []string{"q"}}, want: plain},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, installed)
+			chat := f.seedChat("Trip")
+			answer := seedAnswer(chat, "a1", tt.partial)
+			if tt.search != nil {
+				answer.Parts = append([]event.MessagePart{{Kind: "search", Search: tt.search}}, answer.Parts...)
+			}
+			f.seedRun(chat, "m1", runDone, seedInput(chat, "one"), answer)
+
+			if got, err := f.svc.Export(bg, chat); err != nil || got != tt.want {
+				t.Errorf("export =\n%q\nwant\n%q (err %v)", got, tt.want, err)
+			}
+		})
 	}
 }
 

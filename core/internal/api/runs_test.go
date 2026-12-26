@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1036,6 +1038,100 @@ func TestExportChatIsMarkdownInReadingOrder(t *testing.T) {
 	}
 
 	wantErrorCode(t, f.call(http.MethodGet, "/api/chats/nope/export", ""), 404, "chat_not_found")
+}
+
+func TestExportChatAsJSONDecodesIntoTheTranscript(t *testing.T) {
+	f := newRunsFixture(t, chatModels,
+		providertest.Turn{Reasoning: []string{"deep thoughts"}, Text: []string{"first"}})
+	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	answered := f.waitFor("message.completed", ref.RunID)
+	f.waitFor("run.finished", ref.RunID)
+	ws := event.WebSearch{Queries: []string{"q"}, Sources: []event.SearchSource{{N: 1, Title: "T", URL: "https://t.example/", Snippet: "s"}}}
+	file := event.Attachment{ID: "a1", Kind: "text", Name: "notes.md", Size: 10, Mime: "text/markdown", Tokens: 4}
+	if _, err := f.store.Log().Append(context.Background(), "run:"+ref.RunID,
+		event.AnswerLinked{ChatID: ref.ChatID, Seq: answered.Seq, Links: []event.AnswerLink{{From: 0, To: 5, Source: 1, Text: "a passage"}}},
+		event.InputReceived{ChatID: ref.ChatID, Text: "search it", Attachments: []event.Attachment{file}, RequestID: "r2"},
+		event.MessageCompleted{ChatID: ref.ChatID, Model: "m1", Parts: []event.MessagePart{
+			{Kind: "search", Search: &ws}, {Kind: "text", Text: "found [1]"}}},
+		event.CompactionCompleted{ChatID: ref.ChatID, Summary: "the summary", FirstKeptSeq: answered.Seq, TokensBefore: 90, TokensAfter: 10}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := f.call(http.MethodGet, "/api/chats/"+ref.ChatID+"/export?format=json", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("export = %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	if body := rec.Body.String(); !strings.HasPrefix(body, "{\n  \"version\": 1,\n  \"chat\": {\n    \"id\": ") {
+		t.Errorf("export is not indented by two spaces:\n%s", body)
+	}
+	var got ExportedChat
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var want Transcript
+	f.get("/api/chats/"+ref.ChatID+"/messages", &want)
+	var chat ChatBody
+	f.get("/api/chats/"+ref.ChatID, &chat)
+	if got.Version != 1 || !reflect.DeepEqual(got.Chat, chat.Chat) {
+		t.Errorf("version %d, chat %+v, want 1 and %+v", got.Version, got.Chat, chat.Chat)
+	}
+	if !reflect.DeepEqual(got.Items, want.Items) || !reflect.DeepEqual(got.Runs, want.Runs) {
+		t.Errorf("items %+v runs %+v\nwant %+v %+v", got.Items, got.Runs, want.Items, want.Runs)
+	}
+	for _, s := range []string{"deep thoughts", "https://t.example/", "a passage", "the summary", "notes.md"} {
+		if !strings.Contains(rec.Body.String(), s) {
+			t.Errorf("export lacks %q", s)
+		}
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &top); err != nil {
+		t.Fatal(err)
+	}
+	if keys := slices.Sorted(maps.Keys(top)); !slices.Equal(keys, []string{"chat", "items", "runs", "version"}) {
+		t.Errorf("fields = %v", keys)
+	}
+}
+
+func TestExportChatAsJSONLeavesOutTheActiveRun(t *testing.T) {
+	f := newRunsFixture(t, chatModels, providertest.Turn{Text: []string{"half"}, Hang: true})
+	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	f.waitFor("message.delta", ref.RunID)
+
+	rec := f.call(http.MethodGet, "/api/chats/"+ref.ChatID+"/export?format=json", "")
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %d %s", err, rec.Code, rec.Body)
+	}
+	var chat map[string]json.RawMessage
+	if err := json.Unmarshal(got["chat"], &chat); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"activeRun", "context"} {
+		if _, ok := got[key]; ok {
+			t.Errorf("the export has %s", key)
+		}
+		if _, ok := chat[key]; ok {
+			t.Errorf("the chat has %s", key)
+		}
+	}
+}
+
+func TestExportChatFormats(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn)
+	ref := f.start(`{"requestId":"r1","text":"hello"}`)
+	f.waitFor("run.finished", ref.RunID)
+	path := "/api/chats/" + ref.ChatID + "/export"
+
+	plain := f.call(http.MethodGet, path, "")
+	md := f.call(http.MethodGet, path+"?format=md", "")
+	if md.Code != http.StatusOK || md.Header().Get("Content-Type") != "text/markdown; charset=utf-8" ||
+		md.Body.String() != plain.Body.String() {
+		t.Errorf("format=md = %d %q %q, want the same as without a format: %q", md.Code, md.Header().Get("Content-Type"), md.Body, plain.Body)
+	}
+	for _, format := range []string{"html", "JSON", ""} {
+		wantErrorCode(t, f.call(http.MethodGet, path+"?format="+format, ""), 400, "bad_request")
+	}
+	wantErrorCode(t, f.call(http.MethodGet, "/api/chats/nope/export?format=json", ""), 404, "chat_not_found")
 }
 
 // twoPhase answers "ab", waits for resume, then plays its scripted turns ("c" and a hang): a stream can attach
