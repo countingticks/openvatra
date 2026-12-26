@@ -178,7 +178,7 @@ func (s *Service) writeCopy(ctx context.Context, db, path string, report func(do
 			added, err := add(src)
 			switch {
 			case err != nil:
-				return fmt.Errorf("read an attached file: %w", err)
+				return s.unreadable(ctx, src, err)
 			case !added:
 				missing++
 			case !strings.HasSuffix(src.name, textExt):
@@ -197,7 +197,7 @@ func (s *Service) writeCopy(ctx context.Context, db, path string, report func(do
 		added, err := add(source{name: promptsDir + "/" + name, limit: maxPromptBytes,
 			open: func(context.Context) (*os.File, error) { return prompts.Open(name) }})
 		if err != nil {
-			return fmt.Errorf("read a prompt: %w", err)
+			return s.unreadable(ctx, source{name: promptsDir + "/" + name}, err)
 		}
 		if added {
 			m.Prompts++
@@ -347,7 +347,7 @@ func (s *Service) writeZip(ctx context.Context, path string, m Manifest, sources
 	}
 	var done int64
 	for _, src := range sources {
-		found, err := copySource(ctx, z, src, func(n int) {
+		found, err := s.copySource(ctx, z, src, func(n int) {
 			done += int64(n)
 			report(min(done, total), total)
 		})
@@ -394,18 +394,18 @@ func writeManifest(z *zip.Writer, m Manifest) error {
 
 // copySource adds one entry; found is false when its file is gone, or has grown over its limit. The sizes are the zip
 // writer's to fill in: with them it switches to zip64 by itself.
-func copySource(ctx context.Context, z *zip.Writer, src source, read func(n int)) (found bool, err error) {
+func (s *Service) copySource(ctx context.Context, z *zip.Writer, src source, read func(n int)) (found bool, err error) {
 	f, err := src.open(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read a file for the backup: %w", err)
+		return false, s.unreadable(ctx, src, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return false, fmt.Errorf("read a file for the backup: %w", err)
+		return false, s.unreadable(ctx, src, err)
 	}
 	from := io.Reader(f)
 	if src.limit > 0 {
@@ -422,17 +422,22 @@ func copySource(ctx context.Context, z *zip.Writer, src source, read func(n int)
 	if err != nil {
 		return false, err
 	}
-	if _, err := io.Copy(w, &counted{ctx: ctx, r: from, read: read}); err != nil {
-		return false, fmt.Errorf("read a file for the backup: %w", err)
+	in := &counted{ctx: ctx, r: from, read: read}
+	if _, err := io.Copy(w, in); err != nil {
+		if in.err != nil {
+			return false, s.unreadable(ctx, src, err)
+		}
+		return false, err // the target's
 	}
 	return true, nil
 }
 
-// counted says how much was read, and ends when ctx does.
+// counted says how much was read, ends when ctx does and remembers a failure to read.
 type counted struct {
 	ctx  context.Context
 	r    io.Reader
 	read func(n int)
+	err  error
 }
 
 func (c *counted) Read(p []byte) (int, error) {
@@ -441,6 +446,9 @@ func (c *counted) Read(p []byte) (int, error) {
 	}
 	n, err := c.r.Read(p)
 	c.read(n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		c.err = err
+	}
 	return n, err
 }
 
@@ -491,6 +499,20 @@ func noRoomForCopy(need int64, cause error) error {
 	return &datajob.Error{Code: "disk_full", Err: cause,
 		Message: "Not enough space on the drive with OpenVatra's data: making a backup needs about " + sizeText(need) +
 			" there for a moment."}
+}
+
+// unreadable is a file of the user's data that is there but can't be read. A backup without it would hide the gap, so
+// none is made. The log gets an attachment's ids; a prompt's name is the user's own text.
+func (s *Service) unreadable(ctx context.Context, src source, cause error) error {
+	if ctx.Err() != nil {
+		return cause
+	}
+	what, name := "An attached file", src.name
+	if strings.HasPrefix(name, promptsDir+"/") {
+		what, name = "A prompt file", promptsDir
+	}
+	s.Logger.Warn("a file for the backup can't be read", "file", name)
+	return &datajob.Error{Code: "backup_unreadable", Err: cause, Message: what + " couldn't be read, so no backup was made."}
 }
 
 // notWritten is a failure at the target.

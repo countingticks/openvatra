@@ -501,8 +501,8 @@ func TestAnUnreadableFileFailsTheBackup(t *testing.T) {
 	}
 	err := f.write()
 	var known *datajob.Error
-	if err == nil || errors.As(err, &known) {
-		t.Errorf("Write = %v, want a failure that isn't the target's", err)
+	if !errors.As(err, &known) || known.Code != "backup_unreadable" {
+		t.Errorf("Write = %v, want backup_unreadable", err)
 	}
 	f.wantClean()
 }
