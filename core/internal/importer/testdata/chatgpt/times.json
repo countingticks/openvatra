@@ -1,0 +1,96 @@
+[
+  {
+    "id": "messages",
+    "title": "Times of messages",
+    "create_time": 1700000000.123456,
+    "current_node": "a3",
+    "mapping": {
+      "q1": {
+        "parent": null,
+        "message": {
+          "author": { "role": "user" },
+          "create_time": null,
+          "content": { "content_type": "text", "parts": ["No time"] }
+        }
+      },
+      "a1": {
+        "parent": "q1",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000005.5,
+          "content": { "content_type": "text", "parts": ["A fraction"] }
+        }
+      },
+      "q2": {
+        "parent": "a1",
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000001,
+          "content": { "content_type": "text", "parts": ["Before the answer above"] }
+        }
+      },
+      "a2": {
+        "parent": "q2",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 99999999999,
+          "content": { "content_type": "text", "parts": ["In the future"] }
+        }
+      },
+      "q3": {
+        "parent": "a2",
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 12,
+          "content": { "content_type": "text", "parts": ["Before 2000"] }
+        }
+      },
+      "a3": {
+        "parent": "q3",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": "yesterday",
+          "content": { "content_type": "text", "parts": ["Not a number"] }
+        }
+      }
+    }
+  },
+  {
+    "id": "first",
+    "title": "The conversation has none, or a later one",
+    "create_time": 1700000100,
+    "current_node": "a",
+    "mapping": {
+      "q": {
+        "parent": null,
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000010,
+          "content": { "content_type": "text", "parts": ["Question"] }
+        }
+      },
+      "a": {
+        "parent": "q",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000020,
+          "content": { "content_type": "text", "parts": ["Answer"] }
+        }
+      }
+    }
+  },
+  {
+    "id": "now",
+    "title": "No time at all",
+    "current_node": "q",
+    "mapping": {
+      "q": {
+        "parent": null,
+        "message": {
+          "author": { "role": "user" },
+          "content": { "content_type": "text", "parts": ["Question"] }
+        }
+      }
+    }
+  }
+]
