@@ -60,8 +60,9 @@ type gptMessage struct {
 		Hidden      bool   `json:"is_visually_hidden_from_conversation"`
 		Model       string `json:"model_slug"`
 		Attachments []struct {
-			Name string `json:"name"`
-			Mime string `json:"mime_type"`
+			Name  string `json:"name"`
+			Mime  string `json:"mime_type"`
+			Mime2 string `json:"mimeType"` // older exports
 		} `json:"attachments"`
 	} `json:"metadata"`
 }
@@ -300,7 +301,7 @@ func (m *gptMessage) notImported(pictures int) string {
 	var names []string
 	attached := 0
 	for _, a := range m.Metadata.Attachments {
-		if strings.HasPrefix(a.Mime, "image/") { // mostly there as a part too
+		if strings.HasPrefix(cmp.Or(a.Mime, a.Mime2), "image/") { // mostly there as a part too
 			attached++
 		} else if name := oneLine(a.Name); name != "" {
 			names = append(names, name)
@@ -323,7 +324,24 @@ func (m *gptMessage) notImported(pictures int) string {
 // the older 【4†source】.
 var sourceMark = regexp.MustCompile(`\x{E200}[^\x{E200}\x{E201}]*\x{E201}|[\x{E200}-\x{E206}]|【[^【】\n]*†[^【】\n]*】`)
 
-func withoutSources(text string) string { return sourceMark.ReplaceAllString(text, "") }
+// withoutSources is text without those marks. Two kinds of them hold words of the sentence, which stay:
+// entity["city","Paris","capital of France"] and url, a title, an address, each behind a U+E202.
+func withoutSources(text string) string {
+	return sourceMark.ReplaceAllStringFunc(text, func(mark string) string {
+		kind, rest, _ := strings.Cut(strings.Trim(mark, "\uE200\uE201"), "\uE202")
+		switch kind {
+		case "entity":
+			var fields []string
+			if json.Unmarshal([]byte(rest), &fields) == nil && len(fields) > 1 {
+				return fields[1]
+			}
+		case "url":
+			title, _, _ := strings.Cut(rest, "\uE202")
+			return title
+		}
+		return ""
+	})
+}
 
 var (
 	backticks    = regexp.MustCompile("`{3,}")

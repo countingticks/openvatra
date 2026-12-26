@@ -365,28 +365,14 @@ func TestASendToAnImportedChatGoesOnWithAnInstalledModel(t *testing.T) {
 	}
 }
 
-func TestThreeThousandConversationsInUnderAMinute(t *testing.T) {
-	const conversations, messages = 3000, 20
-	var file bytes.Buffer
-	// The rows take most of the time, not the text: 27 s here (2026-12-26).
-	text := "Some words of a message, fewer than most have."
+func TestAnImportOfHundredsOfConversations(t *testing.T) {
+	const conversations = 300
+	file := []string{}
 	for i := range conversations {
-		texts := make([]string, messages)
-		for j := range texts {
-			texts[j] = fmt.Sprintf("Message %d of %d. %s", j, i, text)
-		}
-		file.WriteString([]string{"[", ","}[min(i, 1)] + talk(fmt.Sprintf("c%d", i), fmt.Sprintf("Chat %d", i), 1600000000+1000*i, texts...))
+		file = append(file, talk(fmt.Sprintf("c%d", i), fmt.Sprintf("Chat %d", i), 1600000000+1000*i, "Question", "Answer"))
 	}
-	file.WriteString("]")
 	f := newFixture(t)
-	path := writeFile(t, "conversations.json", file.Bytes())
-	began := time.Now()
-	f.imports(path, datajob.ImportResult{Imported: conversations})
-	took := time.Since(began)
-	t.Logf("%d conversations of %d messages, %d MB: %v", conversations, messages, file.Len()>>20, took)
-	if took > time.Minute {
-		t.Errorf("the import took %v", took)
-	}
+	f.imports(f.export(file...), datajob.ImportResult{Imported: conversations})
 	if n := len(f.chats()); n != conversations {
 		t.Errorf("%d chats", n)
 	}

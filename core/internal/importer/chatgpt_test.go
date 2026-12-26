@@ -128,3 +128,18 @@ func TestAConversationWithoutAnIDIsFoundByItsContent(t *testing.T) {
 		t.Errorf("id = %q, want one of the content", first)
 	}
 }
+
+func TestSourceMarks(t *testing.T) {
+	for in, want := range map[string]string{
+		"Rain\ue200cite\ue202turn0search1\ue202turn0search2\ue201.":                       "Rain.",
+		"In \ue200entity\ue202[\"city\",\"Paris\",\"capital of France\"]\ue201 it rains.": "In Paris it rains.",
+		"In \ue200entity\ue202[broken\ue201 it rains.":                                    "In  it rains.",
+		"See \ue200url\ue202The forecast\ue202https://example.com\ue201 today.":           "See The forecast today.",
+		"See \ue200url\ue201 and \ue203that\ue204, a cut one \ue200cite\ue202turn0":       "See  and that, a cut one citeturn0",
+		"As the file says【4:0†notes.txt】, and 【this】 stays.":                              "As the file says, and 【this】 stays.",
+	} {
+		if got := withoutSources(in); got != want {
+			t.Errorf("withoutSources(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -848,6 +848,11 @@ func setRunState(tx *sql.Tx, runID, chatID, state string) error {
 	return err
 }
 
+// skipCompact ends a run's unanswered requests to compact. It names the chat for its index: without it every finished
+// run would read all messages of all chats, and an import of thousands of chats would take minutes.
+const skipCompact = `UPDATE messages SET stats = '{"state":"skipped"}'
+	WHERE chat_id = ? AND run_id = ? AND role = 'compact' AND json_extract(stats, '$.state') = 'pending'`
+
 func applyRunFinished(tx *sql.Tx, runID string, e event.Event) error {
 	p, err := decode[event.RunFinished](e)
 	if err != nil {
@@ -868,11 +873,8 @@ func applyRunFinished(tx *sql.Tx, runID string, e event.Event) error {
 	if _, err := tx.Exec(`UPDATE chats SET updated_at = ? WHERE id = ?`, e.Time, p.ChatID); err != nil {
 		return err
 	}
-	// A request the run never answered is over with it. The chat is named for its index: without it every finished run
-	// would read all messages of all chats.
-	if _, err := tx.Exec(`UPDATE messages SET stats = '{"state":"skipped"}'
-		WHERE chat_id = ? AND run_id = ? AND role = 'compact' AND json_extract(stats, '$.state') = 'pending'`,
-		p.ChatID, runID); err != nil {
+	// A request the run never answered is over with it.
+	if _, err := tx.Exec(skipCompact, p.ChatID, runID); err != nil {
 		return err
 	}
 	if p.State != "failed" {
