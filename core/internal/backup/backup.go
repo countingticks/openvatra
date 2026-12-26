@@ -1,4 +1,5 @@
-// Package backup writes the user's chats, projects, files, prompts and settings to one zip file.
+// Package backup writes the user's chats, projects, files, prompts and settings to one zip file, and puts such a file in
+// their place again.
 package backup
 
 import (
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,15 +37,23 @@ type Config struct {
 	DataDir, Version string
 	Store            *store.Store
 	DiskFree         func(dir string) (uint64, error) // hw.DiskFree in production
-	Now              func() time.Time                 // nil = time.Now
-	Logger           *slog.Logger                     // nil = discard
+	// Check is what a change of a config section through the API passes: the value as it is stored, or why it is refused.
+	// nil = every section stays this PC's.
+	Check  func(section string, value json.RawMessage) (json.RawMessage, error)
+	Now    func() time.Time // nil = time.Now
+	Logger *slog.Logger     // nil = discard
 }
 
-// Service writes backups. One Write at a time: datajob sees to that.
+// Service writes backups and restores them. One Write or Stage at a time, and no Confirm or Undo meanwhile: datajob
+// sees to that.
 type Service struct {
 	Config
 	create   func(path string) (output, error) // the file at the target; tests give one that fails
 	patience time.Duration                     // how long a file that another program holds is waited for
+
+	stageMu sync.Mutex // held while restore-new/ changes
+	mu      sync.Mutex
+	staged  *Staged // the checked backup in restore-new/; nil = none
 }
 
 // output is what Write needs of the file it makes.
@@ -469,8 +479,12 @@ func (t *target) Write(p []byte) (int, error) {
 // patiently tries again for a while when another program, mostly a virus scanner, holds the file: Windows then says
 // that access is denied or that the file is in use.
 func (s *Service) patiently(ctx context.Context, try func() error) error {
+	return patiently(ctx, s.patience, try)
+}
+
+func patiently(ctx context.Context, patience time.Duration, try func() error) error {
 	const inUse = syscall.Errno(32) // ERROR_SHARING_VIOLATION
-	for end := time.Now().Add(s.patience); ; {
+	for end := time.Now().Add(patience); ; {
 		err := try()
 		if err == nil || !(errors.Is(err, fs.ErrPermission) || errors.Is(err, inUse)) || !time.Now().Before(end) {
 			return err
@@ -517,13 +531,15 @@ func (s *Service) unreadable(ctx context.Context, src source, cause error) error
 
 // notWritten is a failure at the target.
 func notWritten(cause error, need int64) error {
-	// ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED
-	for _, full := range []syscall.Errno{39, 112, 1295} {
-		if errors.Is(cause, full) {
-			return noRoomThere(need, cause)
-		}
+	if diskFull(cause) {
+		return noRoomThere(need, cause)
 	}
 	return &datajob.Error{Code: "backup_not_written", Err: cause, Message: "The file couldn't be written there."}
+}
+
+func diskFull(err error) bool {
+	// ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED
+	return slices.ContainsFunc([]syscall.Errno{39, 112, 1295}, func(full syscall.Errno) bool { return errors.Is(err, full) })
 }
 
 // sizeText is a size as the app shows it.

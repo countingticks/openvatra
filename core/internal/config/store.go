@@ -271,6 +271,21 @@ func (s *Store) Put(name string, rev int, value json.RawMessage) (SectionEntry, 
 	return sec.entry(newRev, v, raw), nil
 }
 
+// Check is what Put does with a value before it saves it: the value as it would be stored, or why it is refused.
+func (s *Store) Check(name string, value json.RawMessage) (json.RawMessage, error) {
+	s.mu.RLock()
+	sec, ok := s.sections[name]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, ErrUnknownSection
+	}
+	v, err := sec.decode(value)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
+}
+
 // Subscribe registers fn to be called after every accepted Put, in commit order, on Put's goroutine. fn may call Get
 // or Section but not Put. cancel removes it; calling it twice is harmless.
 func (s *Store) Subscribe(fn func(section string, rev int)) (cancel func()) {

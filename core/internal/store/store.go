@@ -166,6 +166,7 @@ func connect(path string, u use) (*sql.DB, error) {
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)") // SQLite ignores foreign keys unless asked, per connection
 	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "trusted_schema(0)") // a database can come from a backup file: its schema may call no risky function
 	if u == queryOnly {
 		q.Add("_pragma", "query_only(1)")
 	} else {

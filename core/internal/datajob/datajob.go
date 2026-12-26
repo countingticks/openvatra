@@ -43,6 +43,16 @@ type Job struct {
 	Error *event.RunError `json:"error,omitempty"`
 }
 
+// Staged is what a checked backup holds.
+type Staged struct {
+	CreatedAt int64 `json:"createdAt" doc:"Unix ms"`
+	Chats     int   `json:"chats"`
+	Projects  int   `json:"projects"`
+	Files     int   `json:"files"`
+	Prompts   int   `json:"prompts"`
+	Bytes     int64 `json:"bytes"`
+}
+
 // DataBody is the body of GET /api/data and the data of data.changed.
 type DataBody struct {
 	Job *Job `json:"job,omitempty" doc:"the current job, or the last one of this run of core; absent = none yet"`

@@ -19,8 +19,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/countingticks/openvatra/core/internal/chats"
+	"github.com/countingticks/openvatra/core/internal/config"
 	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/event"
+	"github.com/countingticks/openvatra/core/internal/provider/llamacpp"
 	"github.com/countingticks/openvatra/core/internal/store"
 )
 
@@ -47,7 +50,10 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { st.Close() })
 	f := &fixture{t: t, target: t.TempDir(), logged: &bytes.Buffer{}, free: map[string]uint64{}}
 	f.path = filepath.Join(f.target, "backup.zip")
-	f.Service = New(Config{DataDir: dir, Version: "1.2.3", Store: st, Now: func() time.Time { return createdAt },
+	sections := config.New(st, nil)
+	config.Register[chats.Settings, struct{}](sections, chats.ID, chats.DefaultSettings(), nil)
+	config.Register[llamacpp.LlamaCppSettings, struct{}](sections, llamacpp.ID, llamacpp.DefaultSettings(), nil)
+	f.Service = New(Config{DataDir: dir, Version: "1.2.3", Store: st, Now: func() time.Time { return createdAt }, Check: sections.Check,
 		Logger: slog.New(slog.NewTextHandler(f.logged, nil)),
 		DiskFree: func(dir string) (uint64, error) {
 			if free, ok := f.free[dir]; ok {

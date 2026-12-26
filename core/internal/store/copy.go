@@ -69,7 +69,7 @@ func (s *Store) CopyTo(ctx context.Context, path string) error {
 	}
 	err := s.vacuumInto(ctx, path)
 	if err == nil {
-		err = prune(ctx, path)
+		err = prune(ctx, path, nil)
 	}
 	if err != nil {
 		for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
@@ -97,8 +97,9 @@ func (s *Store) vacuumInto(ctx context.Context, path string) error {
 	return err
 }
 
-// prune runs notCopied on the copy at path and leaves it as one file, without a log beside it.
-func prune(ctx context.Context, path string) error {
+// prune runs notCopied and then more (nil = nothing) on the copy at path and leaves it as one file, without a log
+// beside it.
+func prune(ctx context.Context, path string, more func(tx *sql.Tx) error) error {
 	db, err := connect(path, writing)
 	if err != nil {
 		return err
@@ -116,10 +117,22 @@ func prune(ctx context.Context, path string) error {
 			return fmt.Errorf("prune, step %d: %w", i+1, err)
 		}
 	}
+	if more != nil {
+		if err := more(tx); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if err := foldLog(ctx, db); err != nil {
+		return err
+	}
+	return db.Close()
+}
 
+// foldLog moves the write-ahead log into the database file and leaves none beside it.
+func foldLog(ctx context.Context, db *sql.DB) error {
 	var busy, frames, moved int
 	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &moved); err != nil {
 		return err
@@ -131,7 +144,7 @@ func prune(ctx context.Context, path string) error {
 	if busy != 0 || mode != "delete" {
 		return fmt.Errorf("the log could not be folded in: busy %d, journal mode %s", busy, mode)
 	}
-	return db.Close()
+	return nil
 }
 
 // orFull is err, as ErrFull when SQLite ran out of room.
