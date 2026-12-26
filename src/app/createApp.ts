@@ -6,7 +6,8 @@ import {
   registerChatList,
   registerProjectFiles,
   registerProjects,
-  registerProjectUploads
+  registerProjectUploads,
+  registerTemporaryChat
 } from './features/chat'
 import { registerModels } from './features/models'
 import { followPages, registerPanel } from './features/panel'
@@ -27,6 +28,7 @@ export function createApp(options: AppStoreOptions): AppStore {
   registerProjects(startListening)
   registerProjectFiles(startListening)
   registerProjectUploads(startListening)
+  registerTemporaryChat(startListening)
   registerPromptDrafts()
   followCoreStream({ dispatch: store.dispatch, getState: store.getState, subscribe: store.subscribe })
   followCoreState(options.platform.core, store.dispatch)

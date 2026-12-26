@@ -50,6 +50,30 @@ describe('app store', () => {
     expect(selectRoute(store.getState())).toEqual({ tab: 'chat' })
   })
 
+  it.each(['chat/temporary', 'chat/temporary/a'])('opens on a new chat when %s was saved', (lastRoute) => {
+    const { store } = createAppStore({
+      platform: fakePlatform().platform,
+      initialSettings: { ...defaultSettings, lastRoute }
+    })
+
+    expect(selectRoute(store.getState())).toEqual({ tab: 'chat' })
+    expect(store.getState().ui.tabRoutes.chat).toEqual({ tab: 'chat' })
+  })
+
+  it('saves a temporary chat as chat, before and after its first message', async () => {
+    const fake = fakePlatform()
+    const store = createAppStore({ platform: fake.platform }).store
+    store.dispatch(navigated({ tab: 'chat', chatId: 'a' }))
+    await settle()
+
+    store.dispatch(navigated({ tab: 'chat', temporary: true }))
+    await settle()
+    store.dispatch(routeReplaced({ tab: 'chat', chatId: 't', temporary: true }))
+    await settle()
+
+    expect(fake.prefs.update.mock.calls).toEqual([[{ lastRoute: 'chat/a' }], [{ lastRoute: 'chat' }]])
+  })
+
   it('saves the route path when a route is navigated to', async () => {
     const fake = fakePlatform()
     const store = createAppStore({ platform: fake.platform }).store

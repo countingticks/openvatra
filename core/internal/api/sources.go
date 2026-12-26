@@ -113,7 +113,6 @@ func sourceRoutes(files *attachments.Service) []Route {
 				}
 				w.Header().Set("Content-Type", mime)
 				w.Header().Set("X-Content-Type-Options", "nosniff")
-				w.Header().Set("Cache-Control", "no-store")
 				_, _ = w.Write(data)
 			}).
 			WithDoc(reflect.TypeFor[SourcePath](), reflect.TypeFor[string](), "text/plain").

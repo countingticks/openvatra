@@ -1,6 +1,5 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowUp, Paperclip, Plus, Square } from 'lucide-react'
-import { usePlatform } from '@app/platform/usePlatform'
 import type { Attachment, PromptItem, Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
 import { SlashMenu, type SlashRow } from './SlashMenu'
@@ -17,10 +16,7 @@ import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { FileChip } from '@app/features/runs'
 import { useComposerFiles } from './useComposerFiles'
 import { composerReducer, sendErrorMessage, type ComposerEvent, type ComposerState } from './composerMachine'
-
-const draftKey = (chatId: string | undefined): string => `chat.draft:${chatId || 'new'}`
-
-const quotesKey = (chatId: string | undefined): string => `chat.quotes:${chatId || 'new'}`
+import { draftKey, isLeft, quotesKey, sameBox, useComposerStorage, type Box } from './composerStorage'
 
 /** One stored item: a quote, or a plain string (the first shape stored) read as a quote without a reply. */
 function parseQuote(item: unknown): Quote | null {
@@ -64,9 +60,9 @@ function showCaret(el: HTMLTextAreaElement, at: number): void {
 
 const idle: ComposerState = { status: 'idle' }
 
-interface KeyedState {
-  /** The draft key of the chat this send cycle belongs to. */
-  key: string
+interface BoxState {
+  /** The draft of the chat this send cycle belongs to. */
+  box: Box
   state: ComposerState
 }
 
@@ -90,6 +86,8 @@ interface ComposerProps {
   chatId: string | undefined
   /** The project of a new chat: going to another one is going to another new chat, which takes the focus too. */
   projectId?: string
+  /** The chat is a temporary one: nothing in the box is written to disk. */
+  temporary?: boolean
   /** The chat's active run is queued or running: the button stops it, and Enter queues the message. */
   answering: boolean
   onSend(text: string, requestId: string, quotes: Quote[], attachments: string[]): Promise<void>
@@ -106,6 +104,8 @@ interface ComposerProps {
   onNewPrompt?(): void
   /** The draft has just become a `/…`: a moment to read the prompts again. */
   onSlash?(): void
+  /** Told when a send starts, its wait for uploads included, and when it ends. */
+  onSending?(sending: boolean): void
   /** On mount, take the focus only when nothing else has it. Default false: take it, as a chat opening does. */
   yieldFocus?: boolean
 }
@@ -115,6 +115,7 @@ export function Composer({
   ref,
   chatId,
   projectId,
+  temporary = false,
   answering,
   imageWarning,
   onSend,
@@ -126,20 +127,22 @@ export function Composer({
   prompts,
   onNewPrompt,
   onSlash,
+  onSending,
   yieldFocus = false
 }: ComposerProps): React.JSX.Element {
-  const { storage } = usePlatform()
+  const storage = useComposerStorage(temporary)
   const key = draftKey(chatId)
+  const box: Box = { key, storage }
   const [text, setText] = useState(() => storage.get(key) ?? '')
   const [quotes, setQuotes] = useState(() => parseQuotes(storage.get(quotesKey(chatId))))
-  const [shownKey, setShownKey] = useState(key)
+  const [shownBox, setShownBox] = useState(box)
   // The send cycle belongs to the chat it started in: another chat starts idle.
-  const [machine, setMachine] = useState<KeyedState>({ key, state: idle })
+  const [machine, setMachine] = useState<BoxState>({ box, state: idle })
   // The state as of the last event, read by handlers that run before React re-renders (two quick Enters).
   const current = useRef(machine)
   const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const composerFiles = useComposerFiles(chatId)
+  const composerFiles = useComposerFiles(chatId, storage)
   const { files } = composerFiles
 
   // The slash menu: open while the draft is a `/name` that a command or a prompt matches. Esc closes it for this
@@ -173,29 +176,29 @@ export function Composer({
   // While an input method composes, a click on a row does nothing, as no key does.
   const composing = useRef(false)
 
-  /** Moves the send cycle of `forKey`'s chat; an event for a chat no longer shown starts from idle there too. */
-  const fire = (forKey: string, event: ComposerEvent): ComposerState => {
-    const from = current.current.key === forKey ? current.current.state : idle
-    current.current = { key: forKey, state: composerReducer(from, event) }
+  const status = (of: Box): ComposerState => (sameBox(current.current.box, of) ? current.current.state : idle)
+  /** Moves the send cycle of this box; an event for a chat no longer shown starts from idle there too. */
+  const fire = (of: Box, event: ComposerEvent): ComposerState => {
+    current.current = { box: of, state: composerReducer(status(of), event) }
     setMachine(current.current)
     return current.current.state
   }
-  const status = (forKey: string): ComposerState =>
-    current.current.key === forKey ? current.current.state : idle
 
   // Another chat: its own draft. Done while rendering, so the old text never shows there.
-  if (shownKey !== key) {
-    setShownKey(key)
+  if (!sameBox(shownBox, box)) {
+    setShownBox(box)
     setText(storage.get(key) ?? '')
     setQuotes(parseQuotes(storage.get(quotesKey(chatId))))
   }
-  const shown = machine.key === key ? machine.state : idle
+  const shown = sameBox(machine.box, box) ? machine.state : idle
+  const isSending = shown.status === 'sending'
+  useEffect(() => onSending?.(isSending), [isSending, onSending])
 
   // The chat shown now, for a send that finishes after the user moved on.
-  const shownNow = useRef(key)
+  const shownNow = useRef(box)
   useEffect(() => {
-    shownNow.current = key
-  }, [key])
+    shownNow.current = { key, storage }
+  }, [key, storage])
 
   // Only the first mount may yield: a change of chat focuses the field as always.
   const [yieldsAtMount] = useState(yieldFocus)
@@ -213,7 +216,7 @@ export function Composer({
     setText(next)
     setClosedFor(null)
     storage.set(key, next === '' ? null : next)
-    fire(key, { type: 'edited' })
+    fire(box, { type: 'edited' })
   }
 
   // Bumped by fill: focus the box with the cursor at the end, after the render that shows the new text.
@@ -235,16 +238,18 @@ export function Composer({
   const storedQuotes = (forChatId: string | undefined): Quote[] =>
     parseQuotes(storage.get(quotesKey(forChatId)))
 
+  const isShown = (forChatId: string | undefined): boolean =>
+    sameBox({ key: draftKey(forChatId), storage }, shownNow.current)
+
   function changeQuotes(forChatId: string | undefined, next: Quote[]): void {
     storage.set(quotesKey(forChatId), next.length === 0 ? null : JSON.stringify(next))
-    if (draftKey(forChatId) === shownNow.current) setQuotes(next)
+    if (isShown(forChatId)) setQuotes(next)
   }
 
   useImperativeHandle(ref, () => ({
     fill(forChatId, filled, filledQuotes, filledFiles) {
-      const forKey = draftKey(forChatId)
-      if (forKey !== shownNow.current) {
-        storage.set(forKey, filled)
+      if (!isShown(forChatId)) {
+        storage.set(draftKey(forChatId), filled)
         changeQuotes(forChatId, filledQuotes ?? [])
         composerFiles.fill(forChatId, filledFiles ?? [])
         return
@@ -259,7 +264,7 @@ export function Composer({
       if (!held.some((q) => q.text === quoted.text)) {
         changeQuotes(forChatId, [...held, quoted])
       }
-      if (draftKey(forChatId) === shownNow.current) setFocusEnd((n) => n + 1)
+      if (isShown(forChatId)) setFocusEnd((n) => n + 1)
     },
     attach: attachFiles,
     focus: () => setFocusEnd((n) => n + 1)
@@ -267,12 +272,12 @@ export function Composer({
 
   function attachFiles(added: File[]): void {
     composerFiles.add(added)
-    fire(key, { type: 'edited' })
+    fire(box, { type: 'edited' })
   }
 
   function removeFile(fileKey: string): void {
     composerFiles.remove(fileKey)
-    fire(key, { type: 'edited' })
+    fire(box, { type: 'edited' })
     field.current?.focus()
   }
 
@@ -284,15 +289,28 @@ export function Composer({
   const blocked = !!imageWarning && files.some((file) => file.image && file.status !== 'error')
 
   async function send(): Promise<void> {
-    const sentKey = key
+    const sentBox = box
     const sentChatId = chatId
-    if (blocked || !sendable || status(sentKey).status === 'sending') return
-    const sending = fire(sentKey, { type: 'send', requestId: crypto.randomUUID() })
+    if (blocked || !sendable || status(sentBox).status === 'sending') return
+    const sending = fire(sentBox, { type: 'send', requestId: crypto.randomUUID() })
     if (sending.status !== 'sending') return
     try {
       const attached = await composerFiles.settled()
+      // A temporary chat left while its files were uploading: the message is gone with it.
+      if (isLeft(storage)) return
+      if (attached === null) {
+        // Those files were dropped with the switch. The message stays in its box instead of going without them.
+        const now = status(sentBox)
+        if (now.status === 'sending' && now.requestId === sending.requestId) {
+          fire(sentBox, {
+            type: 'failed',
+            message: 'Not sent: you left this chat while a file was uploading. Attach it again.'
+          })
+        }
+        return
+      }
       if (!hasText(text) && !hasReply && attached.length === 0) {
-        fire(sentKey, { type: 'failed', message: 'No file could be attached.' })
+        fire(sentBox, { type: 'failed', message: 'No file could be attached.' })
         return
       }
       await onSend(
@@ -302,13 +320,13 @@ export function Composer({
         attached.map((a) => a.id)
       )
     } catch (error) {
-      fire(sentKey, { type: 'failed', message: sendErrorMessage(error) })
+      fire(sentBox, { type: 'failed', message: sendErrorMessage(error) })
       return
     }
-    fire(sentKey, { type: 'sent' })
-    storage.set(sentKey, null)
+    fire(sentBox, { type: 'sent' })
+    storage.set(sentBox.key, null)
     // A new chat has its id by now and shows that chat's (empty) draft; elsewhere the sent text goes.
-    if (shownNow.current === sentKey) setText('')
+    if (isShown(sentChatId)) setText('')
     changeQuotes(sentChatId, [])
     composerFiles.clear(sentChatId)
   }

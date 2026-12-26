@@ -23,6 +23,7 @@ import { SettingsDialog } from '@app/features/settings'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { applyMotion } from '@app/ui/motion'
 import { useOverPanel } from '@app/ui/overPanel'
+import type { Route } from '@app/store/route'
 import { navigated, selectCanGoBack, selectRoute, sidebarToggled } from '@app/store/uiSlice'
 import { coreWrites } from '../../../fakeCoreHttp'
 import { endFakeFrames } from '../../../endFakeFrames'
@@ -2489,6 +2490,475 @@ describe('ChatScreen with an archived chat', () => {
 
     await waitFor(() => expect(error).toHaveBeenCalledWith('Could not unarchive the chat', expect.anything()))
     expect(unarchive()).toBeInTheDocument()
+  })
+})
+
+describe('ChatScreen with a temporary chat', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const temporaryRoute = { tab: 'chat', chatId: 'c1', temporary: true } as const
+  const go = (store: ReturnType<typeof show>['store'], route: Route): void => {
+    act(() => {
+      store.dispatch(navigated(route))
+    })
+  }
+  const deletes = (http: ReturnType<typeof show>['coreHttp']): string[] =>
+    coreWrites(http)
+      .filter((write) => write.method === 'DELETE')
+      .map((write) => write.path)
+
+  /** A new temporary chat, ready to send from. */
+  async function showNew(options: Options = {}): Promise<ReturnType<typeof show>> {
+    const rendered = show(options)
+    rendered.coreHttp.respond('DELETE', '/api/chats/c1', () => ({ status: 204 }))
+    go(rendered.store, { tab: 'chat', temporary: true })
+    await screen.findByRole('button', { name: /^Model: tiny,/ })
+    return rendered
+  }
+
+  /** Holds the answer to POST /api/runs until the returned function is called. */
+  function holdRuns(): () => void {
+    const answered = globalThis.fetch
+    let release = (): void => {}
+    const opened = new Promise<void>((resolve) => (release = resolve))
+    vi.stubGlobal('fetch', (async (input, init) => {
+      const response = await answered(input, init)
+      if (input instanceof Request && input.method === 'POST' && input.url.endsWith('/api/runs')) await opened
+      return response
+    }) satisfies typeof fetch)
+    return release
+  }
+
+  it('makes it with the first message and stays on it', async () => {
+    const { coreHttp, store } = await showNew()
+
+    await type('hi')
+    enter()
+
+    await waitFor(() => expect(selectRoute(store.getState())).toEqual(temporaryRoute))
+    expect(runPosts(coreHttp)).toEqual([
+      { requestId: expect.any(String), text: 'hi', model: 'tiny', temporary: true }
+    ])
+    expect(deletes(coreHttp)).toEqual([])
+  })
+
+  it.each<[string, Route]>([
+    ['another chat', { tab: 'chat', chatId: 'c2' }],
+    ['a new chat', { tab: 'chat' }]
+  ])('deletes one that core answers after the user went to %s, and does not open it', async (_name, to) => {
+    const { coreHttp, store } = await showNew()
+    coreHttp.answer('/api/chats/c2/messages', transcript())
+    const release = holdRuns()
+    await type('hi')
+    enter()
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+
+    go(store, to)
+    release()
+
+    await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/chats/c1']))
+    expect(selectRoute(store.getState())).toEqual(to)
+  })
+
+  it('deletes one that core answers after the user started another temporary chat', async () => {
+    const { coreHttp, store } = await showNew()
+    const release = holdRuns()
+    await type('first')
+    enter()
+    await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+
+    go(store, { tab: 'chat' })
+    go(store, { tab: 'chat', temporary: true })
+    release()
+
+    await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/chats/c1']))
+    expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+  })
+
+  describe('its message box', () => {
+    const attached = (id: string, name: string): object => ({
+      id,
+      kind: 'text',
+      mime: 'text/plain',
+      name,
+      size: 5,
+      tokens: 1
+    })
+    const drafted = {
+      'chat.draft:new': 'half a thought',
+      'chat.quotes:new': JSON.stringify([{ text: 'a quoted line' }]),
+      'chat.attachments:new': JSON.stringify([attached('a1', 'notes.txt')])
+    }
+    /** What the platform's storage holds of message boxes. */
+    const stored = ({ platform }: ReturnType<typeof show>): Record<string, string> =>
+      Object.fromEntries(
+        [...platform.storage.values].filter(([key]) => /^chat\.(draft|quotes|attachments):/.test(key))
+      )
+    const toggle = ({ store }: ReturnType<typeof show>, on: boolean): void => {
+      fireEvent.click(screen.getByRole('button', { name: 'Temporary chat', pressed: !on }))
+      expect(selectRoute(store.getState())).toEqual(on ? { tab: 'chat', temporary: true } : { tab: 'chat' })
+    }
+    const attach = (name: string): void => {
+      const input = document.querySelector('input[type="file"]')
+      fireEvent.change(input as HTMLInputElement, {
+        target: { files: [new File(['hello'], name, { type: 'text/plain' })] }
+      })
+    }
+    const uploaded = async (): Promise<void> => {
+      await waitFor(() => expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull())
+    }
+    /** Answers uploads with the id a2; `gated` ones only once the returned function is called. */
+    function answerUploads({ coreHttp }: ReturnType<typeof show>, gated = false): () => void {
+      coreHttp.respond('POST', '/api/attachments', () => ({ status: 201, body: attached('a2', 'more.txt') }))
+      coreHttp.respond('DELETE', '/api/attachments/a1', () => ({ status: 204 }))
+      coreHttp.respond('DELETE', '/api/attachments/a2', () => ({ status: 204 }))
+      if (!gated) return () => {}
+      const answered = globalThis.fetch
+      let release = (): void => {}
+      const opened = new Promise<void>((resolve) => (release = resolve))
+      vi.stubGlobal('fetch', (async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (url.endsWith('/api/attachments')) await opened
+        return answered(input, init)
+      }) satisfies typeof fetch)
+      return release
+    }
+
+    it('writes no draft, quote or file to storage, before and after the first message', async () => {
+      const rendered = await showNew()
+      answerUploads(rendered)
+
+      await type('secret plan')
+      attach('more.txt')
+      await screen.findByText('more.txt')
+      await uploaded()
+      enter()
+      await waitFor(() => expect(selectRoute(rendered.store.getState())).toEqual(temporaryRoute))
+      await waitFor(() => expect(message()).toHaveValue(''))
+      await type('and another')
+      attach('more.txt')
+      await screen.findByText('more.txt')
+      await uploaded()
+
+      const keys = rendered.platform.storage.set.mock.calls.map(([key]) => key)
+      expect(keys.filter((key) => /^chat\.(draft|quotes|attachments):/.test(key))).toEqual([])
+      expect(message()).toHaveValue('and another')
+    })
+
+    it('takes the draft, quotes and files of a new chat along, and gives them back', async () => {
+      const rendered = show({ storage: drafted })
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      const shown = (): void => {
+        expect(message()).toHaveValue('half a thought')
+        expect(screen.getByText('“a quoted line”')).toBeInTheDocument()
+        expect(screen.getByText('notes.txt')).toBeInTheDocument()
+      }
+
+      toggle(rendered, true)
+      expect(stored(rendered)).toEqual({})
+      shown()
+
+      toggle(rendered, false)
+      expect(stored(rendered)).toEqual(drafted)
+      shown()
+      expect(deletes(rendered.coreHttp)).toEqual([])
+    })
+
+    it('keeps a file that is still uploading when it is turned on', async () => {
+      const rendered = show()
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      const release = answerUploads(rendered, true)
+      attach('more.txt')
+      await screen.findByText('more.txt')
+
+      toggle(rendered, true)
+      release()
+
+      await uploaded()
+      expect(screen.getByText('more.txt')).toBeInTheDocument()
+      expect(stored(rendered)).toEqual({})
+    })
+
+    it('takes only the instructions of the options along, and sends them', async () => {
+      const options = { thinking: false, effort: 'high', preset: 'precise', instructions: 'Be brief' }
+      const rendered = show({ storage: { 'chat.options:new': JSON.stringify(options) } })
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      const kept = (): unknown =>
+        JSON.parse(rendered.platform.storage.values.get('chat.options:new') ?? 'null')
+
+      toggle(rendered, true)
+      expect(kept()).toEqual({ ...options, instructions: '' })
+      toggle(rendered, false)
+      expect(kept()).toEqual(options)
+
+      toggle(rendered, true)
+      await type('hi')
+      enter()
+      await waitFor(() => expect(runPosts(rendered.coreHttp)).toHaveLength(1))
+      expect(runPosts(rendered.coreHttp)[0]).toMatchObject({ temporary: true, options })
+      await waitFor(() => expect(kept()).toBeNull())
+    })
+
+    it('is emptied when the chat is left, and its unsent files are deleted', async () => {
+      const rendered = show({ storage: drafted })
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      answerUploads(rendered)
+      toggle(rendered, true)
+
+      go(rendered.store, { tab: 'chat' })
+
+      expect(message()).toHaveValue('')
+      expect(screen.queryByText('notes.txt')).not.toBeInTheDocument()
+      await waitFor(() => expect(deletes(rendered.coreHttp)).toEqual(['/api/attachments/a1']))
+      expect(stored(rendered)).toEqual({})
+      go(rendered.store, { tab: 'chat', temporary: true })
+      expect(message()).toHaveValue('')
+      expect(screen.queryByText('“a quoted line”')).not.toBeInTheDocument()
+    })
+
+    it('deletes a file whose upload ends after the chat was left', async () => {
+      const rendered = await showNew()
+      const release = answerUploads(rendered, true)
+      attach('more.txt')
+      await screen.findByText('more.txt')
+
+      go(rendered.store, { tab: 'chat' })
+      release()
+
+      await waitFor(() => expect(deletes(rendered.coreHttp)).toEqual(['/api/attachments/a2']))
+      expect(stored(rendered)).toEqual({})
+    })
+
+    it("leaves an ordinary new chat's draft alone", async () => {
+      const rendered = await showNew({ storage: drafted })
+      const release = holdRuns()
+      await type('hi')
+      enter()
+      await waitFor(() => expect(runPosts(rendered.coreHttp)).toHaveLength(1))
+
+      go(rendered.store, { tab: 'chat' })
+      expect(message()).toHaveValue('half a thought')
+      release()
+
+      await waitFor(() => expect(deletes(rendered.coreHttp)).toEqual(['/api/chats/c1']))
+      expect(message()).toHaveValue('half a thought')
+      expect(screen.getByText('notes.txt')).toBeInTheDocument()
+      expect(stored(rendered)).toEqual(drafted)
+    })
+
+    it('moves to storage when the chat is kept', async () => {
+      const rendered = await showNew()
+      answerUploads(rendered)
+      rendered.coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      await type('hi')
+      enter()
+      await waitFor(() => expect(selectRoute(rendered.store.getState())).toEqual(temporaryRoute))
+      await type('and then')
+      attach('more.txt')
+      await screen.findByText('more.txt')
+      await uploaded()
+
+      await act(async () => {
+        await rendered.store.dispatch(
+          coreApi.endpoints.updateChat.initiate({ id: 'c1', body: { temporary: false } })
+        )
+      })
+
+      const files = JSON.stringify([attached('a2', 'more.txt')])
+      expect(stored(rendered)).toEqual({ 'chat.draft:c1': 'and then', 'chat.attachments:c1': files })
+      expect(message()).toHaveValue('and then')
+      expect(screen.getByText('more.txt')).toBeInTheDocument()
+      await type('and then more')
+      expect(stored(rendered)).toMatchObject({ 'chat.draft:c1': 'and then more' })
+    })
+  })
+
+  describe('its toggle and its title row', () => {
+    const toggle = (): HTMLElement | null => screen.queryByRole('button', { name: 'Temporary chat' })
+    const save = (): HTMLElement | null => screen.queryByRole('button', { name: 'Save this chat' })
+    const underGreeting = (): HTMLElement | null =>
+      screen.queryByText('Temporary chat. Not saved. Deleted when you leave it.')
+    const beside = (): HTMLElement | null => screen.queryByText('Not saved. Deleted when you leave it.')
+    const heading = (name: string): HTMLElement | null => screen.queryByRole('heading', { level: 1, name })
+
+    /** A temporary chat with a question and an answer. */
+    async function showOpen(more: Partial<Transcript> = {}): Promise<ReturnType<typeof show>> {
+      const rendered = show()
+      rendered.coreHttp.answer('/api/chats/c1', chatBody())
+      rendered.coreHttp.answer(
+        '/api/chats/c1/messages',
+        transcript({ items: [input(1, 'q'), answer(2, 'a')], seq: 2, ...more })
+      )
+      go(rendered.store, temporaryRoute)
+      await screen.findByText('q')
+      return rendered
+    }
+    /** Holds core's answer to Save until the returned function is called. */
+    function holdSave(): () => void {
+      const answered = globalThis.fetch
+      let release = (): void => {}
+      const opened = new Promise<void>((resolve) => (release = resolve))
+      vi.stubGlobal('fetch', (async (request, init) => {
+        const response = await answered(request, init)
+        if (request instanceof Request && request.method === 'PATCH') await opened
+        return response
+      }) satisfies typeof fetch)
+      return release
+    }
+
+    it('is off on a new chat, with its name as the hint, and says so under the greeting when on', async () => {
+      const { store } = show()
+      await screen.findByRole('button', { name: /^Model: tiny,/ })
+      expect(toggle()).toHaveAttribute('aria-pressed', 'false')
+      expect(await showHint(toggle() as HTMLElement)).toHaveTextContent('Temporary chat')
+      expect(underGreeting()).not.toBeInTheDocument()
+
+      fireEvent.click(toggle() as HTMLElement)
+
+      expect(toggle()).toHaveAttribute('aria-pressed', 'true')
+      expect(underGreeting()).toBeInTheDocument()
+      expect(save()).not.toBeInTheDocument()
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+
+      fireEvent.click(toggle() as HTMLElement)
+
+      expect(toggle()).toHaveAttribute('aria-pressed', 'false')
+      expect(underGreeting()).not.toBeInTheDocument()
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat' })
+    })
+
+    it('cannot be switched while the first message is on its way', async () => {
+      const { coreHttp } = await showNew()
+      const release = holdRuns()
+      await type('hi')
+      enter()
+      await waitFor(() => expect(runPosts(coreHttp)).toHaveLength(1))
+
+      expect(toggle()).toBeDisabled()
+
+      release()
+      await waitFor(() => expect(toggle()).not.toBeInTheDocument())
+    })
+
+    it("is not on a project's new chat, nor on a chat with messages", async () => {
+      const { coreHttp, store } = show({ open: {} })
+      coreHttp.answer('/api/projects', {
+        seq: 1,
+        projects: [{ id: 'p1', name: 'Taxes', instructions: '', createdAt: 1 }]
+      })
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(toggle()).not.toBeInTheDocument()
+
+      go(store, { tab: 'chat', projectId: 'p1', newChat: true })
+
+      await screen.findByRole('button', { name: 'Project Taxes' })
+      expect(toggle()).not.toBeInTheDocument()
+    })
+
+    it('with messages says "Temporary chat" in place of the title, that it is not saved, and Save', async () => {
+      await showOpen()
+
+      expect(heading('Temporary chat')).toBeInTheDocument()
+      expect(heading('Quantization formats')).not.toBeInTheDocument()
+      expect(beside()).toBeInTheDocument()
+      expect(save()).toBeEnabled()
+      expect(document.body.textContent).not.toMatch(/never written|erased/i)
+    })
+
+    it('Save keeps the chat: its title comes, the notice goes and the box takes the focus', async () => {
+      const { coreHttp, store } = await showOpen()
+      coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      const release = holdSave()
+      save()?.focus()
+
+      fireEvent.click(save() as HTMLElement)
+
+      await waitFor(() => expect(save()).toBeDisabled())
+      release()
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(coreWrites(coreHttp)).toEqual([
+        { method: 'PATCH', path: '/api/chats/c1', body: { temporary: false } }
+      ])
+      expect(save()).not.toBeInTheDocument()
+      expect(beside()).not.toBeInTheDocument()
+      await waitFor(() => expect(message()).toHaveFocus())
+      expect(selectRoute(store.getState())).toEqual({ tab: 'chat', chatId: 'c1' })
+    })
+
+    it('says when it could not be saved, and lets the user try again', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { coreHttp } = await showOpen()
+      let status = 500
+      coreHttp.respond('PATCH', '/api/chats/c1', () =>
+        status === 500 ? { status, body: { error: 'internal', message: 'disk full' } } : { body: chatBody() }
+      )
+      save()?.focus()
+
+      fireEvent.click(save() as HTMLElement)
+
+      expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
+      expect(beside()).not.toBeInTheDocument()
+      expect(heading('Temporary chat')).toBeInTheDocument()
+      expect(save()).toBeEnabled()
+      expect(save()).toHaveFocus()
+
+      status = 200
+      fireEvent.click(save() as HTMLElement)
+
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('Save works while an answer is being written', async () => {
+      const running = run({ state: 'running' })
+      const { coreHttp } = await showOpen({
+        items: [input(1, 'q')],
+        seq: 1,
+        runs: [running],
+        activeRun: running
+      })
+      coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      expect(screen.getByRole('button', { name: 'Stop (Esc)' })).toBeInTheDocument()
+
+      fireEvent.click(save() as HTMLElement)
+
+      await waitFor(() => expect(heading('Quantization formats')).toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'Stop (Esc)' })).toBeInTheDocument()
+    })
+
+    it('has no Branch on its answers or in the slash menu, until it is kept', async () => {
+      const { coreHttp } = await showOpen()
+      coreHttp.respond('PATCH', '/api/chats/c1', () => ({ body: chatBody() }))
+      const commands = (): (string | null)[] =>
+        screen.getAllByRole('option').map((option) => option.textContent)
+      await screen.findByRole('button', { name: 'Copy answer' })
+      expect(screen.queryByRole('button', { name: 'Branch from here' })).not.toBeInTheDocument()
+
+      await type('/')
+
+      expect(commands()).toContainEqual(expect.stringContaining('/compact'))
+      expect(commands()).not.toContainEqual(expect.stringContaining('/branch'))
+
+      fireEvent.click(save() as HTMLElement)
+
+      expect(await screen.findByRole('button', { name: 'Branch from here' })).toBeInTheDocument()
+      await waitFor(() => expect(commands()).toContainEqual(expect.stringContaining('/branch')))
+    })
+  })
+
+  it('opens a new, ordinary chat when core has it no longer', async () => {
+    const { coreHttp, store } = show()
+    coreHttp.answer(
+      '/api/chats/c9/messages',
+      { error: 'chat_not_found', message: 'No such chat.' },
+      { status: 404 }
+    )
+
+    go(store, { tab: 'chat', chatId: 'c9', temporary: true })
+
+    await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat' }))
   })
 })
 

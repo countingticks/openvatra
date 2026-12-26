@@ -121,6 +121,29 @@ describe('registerChatList', () => {
     expect(listRequests()).toBe(2)
   })
 
+  it('leaves the list alone for a temporary chat, and reads it once the chat is kept', async () => {
+    const { rendered, push, flush, listRequests } = show({ seq: 1, chats: [chat('c1', 'Trip to Cluj')] })
+    await screen.findByRole('list', { name: 'Chats' })
+
+    await push(
+      event('chat.created', 2, { model: 'tiny', profile: 'chat', temporary: true }, 'chat:c9'),
+      queued(3, 'c9', 'r9'),
+      event('input.received', 4, { chatId: 'c9', requestId: 'q', text: 'Hello' }, 'run:r9')
+    )
+    await flush()
+    expect(listRequests()).toBe(1)
+    expect(titles()).toEqual(['Trip to Cluj'])
+
+    rendered.coreHttp.answer('/api/chats', {
+      seq: 5,
+      chats: [chat('c9', 'Hello'), chat('c1', 'Trip to Cluj')]
+    })
+    await push(event('chat.temporary', 5, { temporary: false }, 'chat:c9'))
+
+    await waitFor(() => expect(titles()).toEqual(['Hello', 'Trip to Cluj']))
+    expect(listRequests()).toBe(2)
+  })
+
   it('removes a chat on chat.deleted', async () => {
     const { push } = show({
       seq: 1,

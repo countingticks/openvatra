@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  chatForgotten,
+  chatKept,
   historyLimit,
   initialUiState,
   navigated,
@@ -19,6 +21,7 @@ import {
   sidebarToggled,
   sidebarYieldsSet,
   tabSelected,
+  temporaryChatStarted,
   uiSlice,
   wentBack,
   wentForward,
@@ -274,6 +277,61 @@ describe('back and forward', () => {
     const many = Array.from({ length: historyLimit + 10 }, (_, i) => chat(String(i)))
 
     expect(go(...many).back).toHaveLength(historyLimit)
+  })
+
+  describe('forgetting a chat', () => {
+    const temporary: Route = { tab: 'chat', chatId: 't', temporary: true }
+
+    it('goes Back to the place before a temporary chat that was left', () => {
+      const state = reduce(go(chat('a'), temporary, chat('b')), chatForgotten('t'))
+
+      expect(state.route).toEqual(chat('b'))
+      expect(reduce(state, wentBack()).route).toEqual(chat('a'))
+    })
+
+    it('takes it out of Forward', () => {
+      const state = reduce(reduce(go(chat('a'), temporary), wentBack()), chatForgotten('t'))
+
+      expect(state).toMatchObject({ route: chat('a'), back: [{ tab: 'chat' }], forward: [] })
+    })
+
+    it('leaves one of two equal neighbours, the current route included', () => {
+      const inStack = reduce(go(chat('a'), temporary, chat('a'), chat('b')), chatForgotten('t'))
+      expect(inStack.back).toEqual([{ tab: 'chat' }, chat('a')])
+
+      const atRoute = reduce(go(chat('a'), temporary, chat('a')), chatForgotten('t'))
+      expect(atRoute.back).toEqual([{ tab: 'chat' }])
+
+      const ahead = go(chat('a'), temporary, chat('a'), chat('b'))
+      const back = reduce(reduce(reduce(ahead, wentBack()), wentBack()), wentBack())
+      expect(reduce(back, chatForgotten('t')).forward).toEqual([chat('b')])
+    })
+
+    it('leaves a new chat in the Chat tab when it was the one open there', () => {
+      const state = reduce(reduce(go(temporary), tabSelected('code')), chatForgotten('t'))
+
+      expect(state.route).toEqual({ tab: 'code' })
+      expect(state.tabRoutes.chat).toEqual({ tab: 'chat' })
+      expect(state.back).toEqual([{ tab: 'chat' }])
+    })
+
+    it('changes nothing for a chat that was never open', () => {
+      const state = go(chat('a'), chat('b'))
+
+      expect(reduce(state, chatForgotten('t'))).toBe(state)
+    })
+  })
+
+  it('gives a new temporary chat its id, and makes it ordinary, wherever it stands', () => {
+    const empty: Route = { tab: 'chat', temporary: true }
+    const started = reduce(reduce(go(empty), tabSelected('code')), temporaryChatStarted('t'))
+    const temporary: Route = { ...empty, chatId: 't' }
+    expect(started).toMatchObject({ route: { tab: 'code' }, back: [{ tab: 'chat' }, temporary] })
+    expect(started.tabRoutes.chat).toEqual(temporary)
+
+    const kept = reduce(started, chatKept('t'))
+    expect(kept).toMatchObject({ route: { tab: 'code' }, back: [{ tab: 'chat' }, chat('t')] })
+    expect(kept.tabRoutes.chat).toStrictEqual(chat('t'))
   })
 
   it('replaces a new chat with its id without a Back entry', () => {

@@ -158,7 +158,6 @@ func eventsHandler(log event.Log, partials func(event.Filter) []event.Event, kee
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusOK)
 
 		// writeFrame writes without flushing, so the live loop can send the events waiting in one flush.

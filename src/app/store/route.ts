@@ -4,7 +4,8 @@ import type { TabId } from '@shared/settings'
 
 export type Route =
   /** A chat, or a project's page, or with `newChat` a new chat in that project. Never a chat and a project. */
-  | { tab: 'chat'; chatId?: string; projectId?: string; newChat?: true }
+  /** `temporary`: the chat, or the new chat, is deleted when it is left. Never with a project. */
+  | { tab: 'chat'; chatId?: string; projectId?: string; newChat?: true; temporary?: true }
   | { tab: 'code'; project?: string; runId?: string }
   | { tab: 'automations'; triggerId?: string }
 
@@ -16,13 +17,18 @@ export type RouteTabsMatch = [_RouteCoversTabs, _TabsCoverRoute]
 
 /** What stands in a chat path where a chat's id would. Ids are UUIDs, so none is called this. */
 const projectSegment = 'project'
+const temporarySegment = 'temporary'
 const newSegment = 'new'
 
-/** The route as a path: `chat`, `chat/<chatId>`, `chat/project/<projectId>[/new]`, `code/<project>/<runId>`. Ids are URI-encoded; '' counts as absent. */
+/** The route as a path: `chat`, `chat/<chatId>`, `chat/temporary[/<chatId>]`, `chat/project/<projectId>[/new]`, `code/<project>/<runId>`. Ids are URI-encoded; '' counts as absent. */
 export function routePath(route: Route): string {
   let ids: (string | undefined)[]
   switch (route.tab) {
     case 'chat':
+      if (route.temporary) {
+        ids = [temporarySegment, route.chatId]
+        break
+      }
       // An open chat says by itself which project it is in.
       ids =
         route.chatId || !route.projectId
@@ -65,6 +71,10 @@ export function parseRoute(path: string): Route | null {
     case 'chat': {
       const [first, projectId, last] = ids
       if (first === undefined) return { tab }
+      if (first === temporarySegment) {
+        if (ids.length > 2) return null
+        return ids.length === 1 ? { tab, temporary: true } : { tab, chatId: ids[1], temporary: true }
+      }
       if (first !== projectSegment) return ids.length === 1 ? { tab, chatId: first } : null
       if (projectId === undefined) return null
       if (last === undefined) return { tab, projectId }
@@ -79,6 +89,11 @@ export function parseRoute(path: string): Route | null {
       return route
     }
   }
+}
+
+/** The route to open the app on when it was closed on this one: a temporary chat isn't kept, so not even named. */
+export function savedRoute(route: Route): Route {
+  return route.tab === 'chat' && route.temporary ? { tab: 'chat' } : route
 }
 
 export function sameRoute(a: Route, b: Route): boolean {

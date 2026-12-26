@@ -77,6 +77,33 @@ function navigate(state: UiState, route: Route): void {
   state.tabRoutes[route.tab] = route
 }
 
+const isChat = (route: Route, chatId: string): boolean => route.tab === 'chat' && route.chatId === chatId
+
+/** The routes without `chatId`'s and without one that would then stand beside its equal. */
+function withoutChat(routes: Route[], chatId: string): Route[] {
+  const kept: Route[] = []
+  let removed = false
+  for (const route of routes) {
+    if (isChat(route, chatId)) {
+      removed = true
+      continue
+    }
+    const last = kept.at(-1)
+    if (!removed || last === undefined || !sameRoute(last, route)) kept.push(route)
+    removed = false
+  }
+  return kept
+}
+
+/** Puts `next` in the place of every route that matches, without a move: the tab shown stays the same. */
+function replaceRoutes(state: UiState, matches: (route: Route) => boolean, next: Route): void {
+  const replace = (route: Route): Route => (matches(route) ? next : route)
+  state.route = replace(state.route)
+  state.tabRoutes.chat = replace(state.tabRoutes.chat)
+  state.back = state.back.map(replace)
+  state.forward = state.forward.map(replace)
+}
+
 export const uiSlice = createSlice({
   name: 'ui',
   initialState: initialUiState,
@@ -107,6 +134,29 @@ export const uiSlice = createSlice({
       state.back.push(state.route)
       state.route = next
       state.tabRoutes[next.tab] = next
+    },
+    /** Takes a deleted chat out of the history: Back and Forward never lead to it. */
+    chatForgotten(state, action: PayloadAction<string>) {
+      const chatId = action.payload
+      if (isChat(state.tabRoutes.chat, chatId)) state.tabRoutes.chat = { tab: 'chat' }
+      for (const stack of ['back', 'forward'] as const) {
+        const next = withoutChat(state[stack], chatId)
+        if (next.length === state[stack].length) continue
+        // The end of each stack stands beside the current route.
+        while (next.length > 0 && sameRoute(next[next.length - 1], state.route)) next.pop()
+        state[stack] = next
+      }
+    },
+    /** A new temporary chat got its id: wherever the window would lead to the new one, it leads to the chat. */
+    temporaryChatStarted(state, action: PayloadAction<string>) {
+      const empty: Route = { tab: 'chat', temporary: true }
+      replaceRoutes(state, (route) => sameRoute(route, empty), { ...empty, chatId: action.payload })
+    },
+    /** A temporary chat is kept: an ordinary one now in the history too, where leaving it would still delete it. */
+    chatKept(state, action: PayloadAction<string>) {
+      const chatId = action.payload
+      const temporary: Route = { tab: 'chat', chatId, temporary: true }
+      replaceRoutes(state, (route) => sameRoute(route, temporary), { tab: 'chat', chatId })
     },
     /** Shows or hides it. Hidden for the side panel it comes back, and the panel closes (registerPanel). */
     sidebarToggled(state) {
@@ -166,6 +216,9 @@ export const {
   tabSelected,
   wentBack,
   wentForward,
+  chatForgotten,
+  temporaryChatStarted,
+  chatKept,
   sidebarToggled,
   sidebarYieldsSet,
   settingsOpened,

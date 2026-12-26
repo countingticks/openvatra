@@ -827,6 +827,11 @@ describe('Composer attachments', () => {
     return rendered
   }
 
+  const deletes = (http: ReturnType<typeof renderWithStore>['coreHttp']): string[] =>
+    http.requests
+      .filter((r) => r.method === 'DELETE' && r.url.includes('/api/attachments/'))
+      .map((r) => new URL(r.url).pathname)
+
   async function showUploading(
     onSend?: OnSend,
     omit?: readonly OptionalMember[]
@@ -951,10 +956,6 @@ describe('Composer attachments', () => {
   })
 
   describe('removing a chip', () => {
-    const deletes = (http: ReturnType<typeof renderWithStore>['coreHttp']): string[] =>
-      http.requests
-        .filter((r) => r.method === 'DELETE' && r.url.includes('/api/attachments/'))
-        .map((r) => new URL(r.url).pathname)
     const remove = (name = 'notes.txt'): void => {
       fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }))
     }
@@ -1455,6 +1456,49 @@ describe('Composer attachments', () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('', expect.any(String), [], ['a1']))
     expect(screen.queryByRole('status', { name: /Uploading/ })).toBeNull()
+  })
+
+  it.each([
+    ['another chat is shown', false],
+    ['the chat was left and is shown again', true]
+  ])('sends nothing when the upload it waited for ends while %s', async (_when, back) => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const { coreHttp, platform, store, rerender } = await showUploading(onSend)
+    coreHttp.respond('DELETE', '/api/attachments/a1', () => ({ status: 204 }))
+    platform.storage.values.set(
+      'chat.attachments:c2',
+      JSON.stringify([attachment({ id: 'a2', name: 'other.md' })])
+    )
+    const showChat = (chatId: string): void =>
+      rerender(
+        <PlatformProvider platform={platform.platform}>
+          <Provider store={store}>
+            <Composer chatId={chatId} answering={false} onSend={onSend} onStop={vi.fn()} footer={null} />
+          </Provider>
+        </PlatformProvider>
+      )
+    fireEvent.change(box(), { target: { value: 'about this file' } })
+    pick(file())
+    fireEvent.keyDown(box(), { key: 'Enter' })
+
+    showChat('c2')
+    if (back) showChat('c1')
+    await waitFor(() => expect(deletes(coreHttp)).toEqual(['/api/attachments/a1']))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(onSend).not.toHaveBeenCalled()
+    expect(platform.storage.values.get('chat.draft:c1')).toBe('about this file')
+    expect(platform.storage.values.get('chat.attachments:c2')).toContain('a2')
+    if (back) {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Not sent: you left this chat while a file was uploading.'
+      )
+    } else {
+      expect(screen.getByText('other.md')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).toBeNull()
+    }
   })
 
   it('only a failed chip and no text: nothing is sent and the box says no file could be attached', async () => {

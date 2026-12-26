@@ -166,6 +166,14 @@ function PaletteBody({ onChoose }: { onChoose: (row: Row) => void }): React.JSX.
       run: () => dispatch(navigated({ tab: 'chat' }))
     },
     {
+      key: 'new-temporary-chat',
+      group: 'Actions',
+      label: 'New temporary chat',
+      shortcut: 'Control+Shift+N',
+      disabled: null,
+      run: () => dispatch(navigated({ tab: 'chat', temporary: true }))
+    },
+    {
       key: 'toggle-sidebar',
       group: 'Actions',
       label: 'Toggle sidebar',

@@ -88,11 +88,22 @@ describe('CommandPalette', () => {
     await screen.findByRole('dialog', { name: 'Command palette' })
 
     type('new')
-    await waitFor(() => expect(optionNames()).toHaveLength(1))
+    await waitFor(() => expect(optionNames()).toEqual(['New chatCtrl+N', 'New temporary chatCtrl+Shift+N']))
     fireEvent.keyDown(search(), { key: 'Enter' })
 
     await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat' }))
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+  })
+
+  it('opens a new temporary chat', async () => {
+    const { store } = show()
+    await openFromComposer()
+
+    type('temporary')
+    await waitFor(() => expect(optionNames()).toEqual(['New temporary chatCtrl+Shift+N']))
+    fireEvent.keyDown(search(), { key: 'Enter' })
+
+    await waitFor(() => expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true }))
   })
 
   it('opens Settings on a section and saves a theme', async () => {

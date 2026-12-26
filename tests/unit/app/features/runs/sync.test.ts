@@ -161,7 +161,7 @@ describe('registerRuns', () => {
     await flush()
 
     expect(cachedTranscript(store)).toBeUndefined()
-    expect(http.requests.some((request) => request.url.includes('/api/chats'))).toBe(false)
+    expect(http.requests.some((request) => request.url.includes('/api/chats/c1'))).toBe(false)
   })
 
   const contextEvent = (used: number, chatId = 'c1'): Event =>
@@ -215,7 +215,7 @@ describe('registerRuns', () => {
     await flush()
 
     expect(cachedTranscript(store)).toBeUndefined()
-    expect(http.requests.some((request) => request.url.includes('/api/chats'))).toBe(false)
+    expect(http.requests.some((request) => request.url.includes('/api/chats/c1'))).toBe(false)
   })
 
   it("leaves another chat's cached context as it was", async () => {

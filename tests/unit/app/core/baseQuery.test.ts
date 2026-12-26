@@ -43,11 +43,11 @@ function stubFetch(answer: () => Response): FetchMock {
   return fetch
 }
 
-/** The requests the generated endpoints made, in order. */
+/** The requests these tests made through the generated endpoints, in order; the other two the window makes by itself. */
 const sent = (fetch: FetchMock): Request[] =>
   fetch.mock.calls
     .map(([input, init]) => asRequest(input, init))
-    .filter((request) => new URL(request.url).pathname !== '/api/events')
+    .filter((request) => !['/api/events', '/api/chats/temporary'].includes(new URL(request.url).pathname))
 
 async function getVersion(store: AppStore): Promise<{ data?: unknown; error?: unknown }> {
   const request = store.dispatch(coreApi.endpoints.getVersion.initiate(undefined, { forceRefetch: true }))

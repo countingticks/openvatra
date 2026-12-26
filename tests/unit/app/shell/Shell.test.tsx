@@ -1,7 +1,8 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { Shell } from '@app/shell/Shell'
-import { selectActiveTab, selectRoute } from '@app/store/uiSlice'
+import { navigated, selectActiveTab, selectRoute } from '@app/store/uiSlice'
+import { coreWrites } from '../../fakeCoreHttp'
 import { renderWithStore } from '../../renderWithStore'
 import { showHint } from '../../showHint'
 
@@ -77,6 +78,34 @@ describe('Shell', () => {
 
     expect(tabButton('Chat')).toHaveAttribute('aria-current', 'page')
     expect(selectRoute(store.getState())).toEqual({ tab: 'chat' })
+  })
+
+  it('Ctrl+Shift+N opens the Chat tab on a new temporary chat', () => {
+    const { store } = renderWithStore(<Shell />, { lastRoute: 'code' })
+
+    fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true })
+
+    expect(tabButton('Chat')).toHaveAttribute('aria-current', 'page')
+    expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+  })
+
+  it('Ctrl+Shift+N leaves a temporary chat with messages for a new one', async () => {
+    const { store, coreHttp } = renderWithStore(<Shell />)
+    coreHttp.respond('DELETE', '/api/chats/c1', () => ({ status: 204 }))
+    // Core is reached by now.
+    await screen.findByText(/^(No chats yet|Chats couldn.t be loaded)$/)
+    act(() => {
+      store.dispatch(navigated({ tab: 'chat', chatId: 'c1', temporary: true }))
+    })
+
+    fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true })
+
+    expect(selectRoute(store.getState())).toEqual({ tab: 'chat', temporary: true })
+    await waitFor(() =>
+      expect(coreWrites(coreHttp)).toContainEqual(
+        expect.objectContaining({ method: 'DELETE', path: '/api/chats/c1' })
+      )
+    )
   })
 
   it('ignores the digit without Ctrl, and Ctrl with other modifiers or digits', () => {

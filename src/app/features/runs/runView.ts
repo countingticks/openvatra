@@ -450,6 +450,7 @@ export function chatIdOf(event: Event): string | null {
     case 'chat.pinned':
     case 'chat.archived':
     case 'chat.project':
+    case 'chat.temporary':
     case 'turn.retracted':
       return event.stream.startsWith('chat:') ? event.stream.slice('chat:'.length) : null
     default:

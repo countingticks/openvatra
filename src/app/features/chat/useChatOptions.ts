@@ -1,7 +1,8 @@
 import { useEffect, useReducer } from 'react'
 import { useGetChatQuery, useGetConfigChatQuery, useUpdateChatMutation } from '@app/core/generated'
 import type { ChatOptions } from '@app/core/generated'
-import { usePlatform } from '@app/platform/usePlatform'
+import { useAppSelector } from '@app/store/hooks'
+import { useComposerStorage } from './composerStorage'
 import {
   defaultChatOptions,
   forModel,
@@ -29,7 +30,8 @@ export function useChatOptions(
   modelPicked(id: string): void
 } {
   const saved = chatId !== undefined && chatId !== ''
-  const { storage } = usePlatform()
+  const temporary = useAppSelector(({ ui: { route } }) => route.tab === 'chat' && route.temporary === true)
+  const storage = useComposerStorage(temporary)
   const { currentData: chat } = useGetChatQuery({ id: chatId ?? '' }, { skip: !saved })
   const { data: config } = useGetConfigChatQuery()
   const [updateChat] = useUpdateChatMutation()

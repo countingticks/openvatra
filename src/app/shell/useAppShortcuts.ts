@@ -1,5 +1,5 @@
-// App-wide shortcuts: Ctrl+K (command palette), Ctrl+N (new chat), Ctrl+, (Settings), Ctrl+W (close window),
-// Ctrl+Q (quit), Alt+← / Alt+→ (back / forward).
+// App-wide shortcuts: Ctrl+K (command palette), Ctrl+N (new chat), Ctrl+Shift+N (new temporary chat), Ctrl+, (Settings),
+// Ctrl+W (close window), Ctrl+Q (quit), Alt+← / Alt+→ (back / forward).
 import { useEffect } from 'react'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
@@ -19,7 +19,14 @@ export function useAppShortcuts(): void {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.shiftKey || event.metaKey) return
+      if (event.metaKey) return
+
+      if (event.shiftKey) {
+        if (!event.ctrlKey || event.altKey || event.key.toLowerCase() !== 'n') return
+        dispatch(navigated({ tab: 'chat', temporary: true }))
+        event.preventDefault()
+        return
+      }
 
       if (event.altKey && !event.ctrlKey) {
         if (event.key === 'ArrowLeft') dispatch(wentBack())

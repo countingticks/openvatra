@@ -17,7 +17,12 @@ function applyListEvent(list: ChatList, event: Event): { list: ChatList; missing
   const next: ChatList = { seq: event.seq, chats: list.chats }
   const index = list.chats.findIndex((chat) => chat.id === chatId)
   if (index === -1) {
-    return { list: next, missing: event.type === 'run.queued' || event.type === 'input.received' }
+    // A kept chat has been in no list so far.
+    const { type } = event
+    return {
+      list: next,
+      missing: type === 'run.queued' || type === 'input.received' || type === 'chat.temporary'
+    }
   }
   const chat = list.chats[index]!
   const runId = runIdOf(event)
@@ -109,19 +114,27 @@ const isFullList = (arg: { q?: string }): boolean => arg.q === undefined
 export function registerChatList(startListening: AppStartListening): void {
   // The events that arrived while the list was loading, in arrival order.
   let held: Event[] = []
+  // The temporary chats: no list has them, so their events say nothing of it.
+  const temporary = new Set<string>()
 
   startListening({
     actionCreator: coreEvent,
     effect: (action, api) => {
       const event = action.payload
+      const chatId = chatIdOf(event)
+      if (chatId !== null) {
+        if (event.type === 'chat.created' && event.data.temporary) temporary.add(chatId)
+        else if (event.type === 'chat.temporary' || event.type === 'chat.deleted') temporary.delete(chatId)
+      }
       // The open chat was deleted (here or elsewhere): its screen has nothing left to show.
       if (event.type === 'chat.deleted') {
         const route = selectRoute(api.getState())
-        if (route.tab === 'chat' && route.chatId && route.chatId === chatIdOf(event)) {
+        if (route.tab === 'chat' && route.chatId && route.chatId === chatId) {
           api.dispatch(routeReplaced({ tab: 'chat' }))
         }
       }
       if (event.seq === undefined) return
+      if (chatId !== null && temporary.has(chatId)) return
       const entry = coreApi.endpoints.listChats.select(listArg)(api.getState())
       if (entry.status === 'pending') {
         // The list on its way may or may not hold this event; decide when it lands.

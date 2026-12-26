@@ -35,6 +35,8 @@ func gate(t *tokens, port int, origins []string, next http.Handler) http.Handler
 	wantHost := fmt.Sprintf("127.0.0.1:%d", port)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The window's browser would keep the answers in its cache on disk, where a chat's text outlives the chat.
+		w.Header().Set("Cache-Control", "no-store")
 		if !fromLoopback(r.RemoteAddr) {
 			writeError(w, r, &Error{Status: http.StatusForbidden, Code: "forbidden_remote", Message: "requests must come from this PC"})
 			return

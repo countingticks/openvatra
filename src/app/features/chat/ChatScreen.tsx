@@ -35,7 +35,13 @@ import {
 } from '@app/features/runs'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch, useAppSelector } from '@app/store/hooks'
-import { navigated, routeReplaced, selectRoute, settingsOpened } from '@app/store/uiSlice'
+import {
+  navigated,
+  routeReplaced,
+  selectRoute,
+  settingsOpened,
+  temporaryChatStarted
+} from '@app/store/uiSlice'
 import { Button } from '@app/ui/button'
 import { useRegisterCommands, type Command } from '@app/ui/commands'
 import { Hint } from '@app/ui/Hint'
@@ -57,6 +63,9 @@ import { compactDescription, compactReason, compactState } from './compactState'
 import { ContextPopover } from './ContextPopover'
 import { DropFrame } from './DropFrame'
 import { withLive } from './contextRows'
+import { isLeft, isOpen, useComposerStorage } from './composerStorage'
+import { deleteTemporaryChat, deleteUploads, setTemporary } from './temporaryChat'
+import { TemporaryToggle } from './TemporaryToggle'
 import { useAnnouncer } from './useAnnouncer'
 import { useChatModel } from './useChatModel'
 import { effortLabels, newChatOptionsKey, parseChatOptions, shownEffort } from './chatOptions'
@@ -149,6 +158,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
   // The project a new chat will be in.
   const newIn =
     route.tab === 'chat' && !route.chatId && route.newChat ? route.projectId || undefined : undefined
+  const temporary = route.tab === 'chat' && route.temporary === true
   const projects = useListProjectsQuery()
   const showFile = useShowFile(chatId)
   const showPage = useShowPage(chatId)
@@ -213,6 +223,8 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     return () => setOverPanel(false)
   }, [away])
   const { storage } = usePlatform()
+  const boxStorage = useComposerStorage(temporary)
+  const [sending, setSending] = useState(false)
   const { showLatest, jumpToLatest, followLatest } = useFollowEnd(scroller, chatId)
   const { dock, ember, greeting, start: startSlide } = useSendSlide(chatId)
 
@@ -271,7 +283,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     attachments: string[]
   ): Promise<void> {
     // A new chat carries the options it was given; a saved chat's are core's.
-    const options = chatId ? null : parseChatOptions(storage.get(newChatOptionsKey))
+    const options = chatId ? null : parseChatOptions(boxStorage.get(newChatOptionsKey))
     // Before the request: the message's event can arrive before core's answer.
     setSent(chatId === undefined ? { chatId, after: 0 } : view === null ? null : { chatId, after: view.seq })
     // Sending goes to the end even from further up: the message and its answer appear there.
@@ -283,6 +295,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
         text,
         ...(chatId ? { chatId } : model ? { model } : {}),
         ...(newIn ? { projectId: newIn } : {}),
+        ...(temporary && !chatId ? { temporary } : {}),
         ...(options ? { options } : {}),
         ...(quotes.length > 0 ? { quotes } : {}),
         ...(attachments.length > 0 ? { attachments } : {})
@@ -293,14 +306,22 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
         setSent(null)
         throw error
       })
-    if (!chatId) storage.set(newChatOptionsKey, null)
+    if (chatId === undefined && temporary && !isOpen(boxStorage, storage)) {
+      // Left while core was making it, so leaving had no chat to delete yet.
+      setSent(null)
+      deleteTemporaryChat(ref.chatId, dispatch)
+      return
+    }
+    if (!chatId) boxStorage.set(newChatOptionsKey, null)
     if (chatId === undefined) {
       startSlide()
       // Together, so no render sees the new chat with the old mark (which would clear it) or without its side panel.
       flushSync(() => {
         setSent({ chatId: ref.chatId, after: 0 })
         dispatch(panelMoved({ to: ref.chatId }))
-        dispatch(routeReplaced({ tab: 'chat', chatId: ref.chatId }))
+        dispatch(
+          temporary ? temporaryChatStarted(ref.chatId) : routeReplaced({ tab: 'chat', chatId: ref.chatId })
+        )
       })
     }
   }
@@ -415,6 +436,14 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     if (chatId === undefined) return
     try {
       const result = await rewindChat({ id: chatId, body: { runId } }).unwrap()
+      if (isLeft(boxStorage)) {
+        // A temporary chat that was left meanwhile: its message must not land in the storage of the one shown now.
+        deleteUploads(
+          (result.attachments ?? []).map((file) => file.id),
+          dispatch
+        )
+        return
+      }
       composer.current?.fill(chatId, result.text, result.quotes, result.attachments ?? [])
     } catch (error) {
       console.error('Could not rewind the chat', error)
@@ -478,6 +507,21 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
           panel={chatId ?? newChatKey}
           title={chatId === undefined ? null : (chat?.chat.title ?? '')}
           project={project}
+          temporary={
+            temporary && chatId !== undefined
+              ? { chatId, onSaved: () => composer.current?.focus() }
+              : undefined
+          }
+          // A chat in a project is always a saved one.
+          toggle={
+            chatId === undefined && newIn === undefined ? (
+              <TemporaryToggle
+                on={temporary}
+                disabled={sending}
+                onChange={(on) => setTemporary(on, storage, dispatch)}
+              />
+            ) : undefined
+          }
           onUnarchive={chat?.chat.archivedAt === undefined ? undefined : unarchive}
         />
         <OverlayScroll
@@ -535,7 +579,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 onSearchWeb={canSearch ? () => regenerate('always') : undefined}
                 onEdit={edit}
                 onRewind={rewind}
-                onBranch={(seq) => void branch(seq)}
+                onBranch={temporary ? undefined : (seq) => void branch(seq)}
                 onOpenFile={showFile}
                 onOpenPage={showPage}
                 projectFiles={projectFiles}
@@ -553,6 +597,12 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
             {chatId === undefined && (
               <div className={cn('absolute inset-x-0 bottom-full mb-[52px]', fadeIn)}>
                 <Greeting ref={greeting} />
+                {temporary && (
+                  // Out of the flow, so the greeting stays where it is.
+                  <p className="absolute inset-x-0 top-full mt-2.5 text-center text-[13px] text-muted-foreground">
+                    Temporary chat. Not saved. Deleted when you leave it.
+                  </p>
+                )}
               </div>
             )}
             <div
@@ -580,10 +630,12 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 ref={composer}
                 chatId={chatId}
                 projectId={newIn}
+                temporary={temporary}
                 answering={answering}
                 imageWarning={imageWarning}
                 onSend={send}
                 onStop={stop}
+                onSending={setSending}
                 menuItems={<WebSearchItem chatId={chatId} model={model} />}
                 prompts={saved?.filter((prompt) => !prompt.persona && !prompt.problem)}
                 onSlash={() => void readPrompts()}
@@ -602,16 +654,21 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                             Array.from(args.trim()).length > 1000 ? 'Focus is too long' : null,
                           run: (args) => compact(args)
                         },
-                        {
-                          name: 'branch',
-                          description: 'Continue in a new chat from the last answer',
-                          disabled: lastAnswerSeq(view) === null ? 'No answer to branch from yet' : null,
-                          checkArgs: (args) => (args.trim() !== '' ? 'Takes no text' : null),
-                          run: () => {
-                            const seq = lastAnswerSeq(view)
-                            if (seq !== null) void branch(seq)
-                          }
-                        }
+                        ...(temporary
+                          ? []
+                          : [
+                              {
+                                name: 'branch',
+                                description: 'Continue in a new chat from the last answer',
+                                disabled:
+                                  lastAnswerSeq(view) === null ? 'No answer to branch from yet' : null,
+                                checkArgs: (args: string) => (args.trim() !== '' ? 'Takes no text' : null),
+                                run: () => {
+                                  const seq = lastAnswerSeq(view)
+                                  if (seq !== null) void branch(seq)
+                                }
+                              }
+                            ])
                       ]
                     : undefined
                 }
