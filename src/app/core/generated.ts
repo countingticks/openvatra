@@ -1860,6 +1860,28 @@ export type AttachmentIndexingEvent = {
   type: 'attachment.indexing'
   v: number
 }
+export type Job = {
+  /** bytes, of total */
+  done: number
+  error?: RunError | null
+  kind: 'backup' | 'restore' | 'import'
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  /** 0 = not known yet */
+  total: number
+}
+export type DataBody = {
+  /** the current job, or the last one of this run of core; absent = none yet */
+  job?: Job | null
+}
+export type DataChangedEvent = {
+  data: DataBody
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'data.changed'
+  v: number
+}
 export type Event =
   | ConfigChangedEvent
   | ModelStateEvent
@@ -1902,6 +1924,7 @@ export type Event =
   | SchedStateEvent
   | CatalogUpdatedEvent
   | AttachmentIndexingEvent
+  | DataChangedEvent
 export type Gpu = {
   freeBytes: number
   name: string

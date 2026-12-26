@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/countingticks/openvatra/core/internal/api/openapi"
+	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/feed"
 )
@@ -76,6 +77,7 @@ var eventDocs = []eventDoc{
 	{event.SchedState{}.EventType(), reflect.TypeFor[event.SchedState]()},
 	{event.CatalogUpdated{}.EventType(), reflect.TypeFor[event.CatalogUpdated]()},
 	{event.AttachmentIndexing{}.EventType(), reflect.TypeFor[event.AttachmentIndexing]()},
+	{event.DataChanged{}.EventType(), reflect.TypeFor[datajob.DataBody]()},
 }
 
 // eventStreamSchema is the schema of one stream frame's data: the hello, or an event of any type.
