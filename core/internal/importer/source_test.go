@@ -167,8 +167,8 @@ func TestABadConversationIsCountedAndTheNextOneRead(t *testing.T) {
 
 func TestFormatsAreToldApartPerConversation(t *testing.T) {
 	r, err := read(filepath.Join("testdata", "chatgpt", "mixed.json"))
-	if err != nil || r.bad != 3 || !slices.Equal(r.ids(), []string{"one", "two"}) {
-		t.Fatalf("read %v, %d bad, %v; want one and two, 3 bad", r.ids(), r.bad, err)
+	if err != nil || r.bad != 2 || !slices.Equal(r.ids(), []string{"one", "claude", "two"}) {
+		t.Fatalf("read %v, %d bad, %v; want one, claude and two, 2 bad", r.ids(), r.bad, err)
 	}
 	if got := r.chats[0].Turns[0].Text; got != `Brackets ]}, and "quotes\"` {
 		t.Errorf("text = %q", got)
