@@ -293,4 +293,185 @@ test.describe('in the message box', () => {
 
     await measure()
   })
+
+  const row = (): Locator => page.getByRole('button', { name: /^Persona: / })
+  const modelButton = (): Locator => page.getByRole('button', { name: /^Model: / })
+  const modelMenu = (): Locator => page.getByRole('dialog', { name: 'Models service' })
+  const submenu = (): Locator => page.getByRole('menu')
+  const gone = (): Locator => page.getByText(/^Persona not found: /)
+  const persona = (name: string, text: string): Promise<void> =>
+    writeFile(join(folder(), `${name}.md`), `---\npersona: true\n---\n${text}\n`)
+  /** What the window hears when Windows activates it; the test window is never activated. */
+  const windowFocused = (): Promise<void> =>
+    page.evaluate(() => void window.dispatchEvent(new Event('focus')))
+
+  interface Request {
+    max_tokens?: number
+    messages: { role: string; content: unknown }[]
+  }
+
+  /** The answer requests the fake model server saw; title requests set max_tokens, answers don't. */
+  async function requests(): Promise<Request[]> {
+    const log = await readFile(join(workDir, 'requests.jsonl'), 'utf8').catch(() => '')
+    return log
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as Request)
+      .filter((body) => body.max_tokens === undefined)
+  }
+
+  /** Sends text and gives the request the answer was asked with, once the answer is whole. */
+  async function ask(text: string, answers: number): Promise<string> {
+    const before = (await requests()).length
+    await box().fill(text)
+    await box().press('Enter')
+    await expect.poll(async () => (await requests()).length, { timeout: 20_000 }).toBeGreaterThan(before)
+    await expect(page.getByRole('button', { name: 'Copy answer' })).toHaveCount(answers, { timeout: 20_000 })
+    return JSON.stringify((await requests()).at(-1))
+  }
+
+  async function choose(from: string, name: string): Promise<void> {
+    await modelButton().click()
+    await page.getByRole('button', { name: `Persona: ${from}` }).click()
+    await page.getByRole('menuitemradio', { name, exact: true }).click()
+    await expect(page.getByRole('button', { name: `Persona: ${name}` })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(submenu()).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(modelMenu()).toHaveCount(0)
+  }
+
+  test('a persona goes from the menu to the answer, through a rename and until its file goes', async () => {
+    await persona('tutor', 'Answer as a patient tutor.')
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await expect(box()).toHaveAttribute('placeholder', 'Ask anything…')
+
+    await choose('None', 'tutor')
+    expect(await ask('first', 1)).toContain('Answer as a patient tutor.')
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByRole('button', { name: 'Prompts', exact: true }).click()
+    await settings.getByRole('button', { name: /^tutor/ }).click()
+    await settings.getByRole('textbox', { name: 'Name' }).fill('teacher')
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await expect(settings.getByRole('button', { name: /^teacher/ })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+
+    expect(await ask('second', 2)).toContain('Answer as a patient tutor.')
+    await expect(gone()).toHaveCount(0)
+
+    await rm(join(folder(), 'teacher.md'))
+    await windowFocused()
+    await expect(page.getByText('Persona not found: teacher')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Remove the persona from this chat' }).click()
+    await expect(gone()).toHaveCount(0)
+    await expect(box()).toBeFocused()
+
+    expect(await ask('third', 3)).not.toContain('Answer as a patient tutor.')
+  })
+
+  test('many personas and a long name fit, at the usual size and the smallest', async () => {
+    const long = 'regulatory-compliance-review-for-housing'
+    for (let i = 1; i <= 12; i++) await persona(`persona-${String(i).padStart(2, '0')}`, 'Be brief.')
+    await persona(long, 'Be brief.')
+    await windowFocused()
+    await choose('None', long)
+
+    for (const size of sizes) {
+      await resize(size)
+      await modelButton().click()
+      await expect(row()).toHaveAccessibleName(`Persona: ${long}`)
+      // By keyboard: Enter opens the submenu.
+      await row().focus()
+      await row().press('Enter')
+      await expect(submenu().getByRole('menuitemradio')).toHaveCount(14)
+      const manage = submenu().getByRole('menuitem', { name: 'Manage personas…' })
+      await expect(manage).toBeInViewport({ ratio: 0.99 })
+      // Polled: the menus grow into place.
+      await expect
+        .poll(() => submenu().evaluate((e) => e.getBoundingClientRect().width))
+        .toBeGreaterThanOrEqual(207.5)
+      const inside = (box: Element): object => {
+        const r = box.getBoundingClientRect()
+        return {
+          left: Math.round(r.left),
+          top: Math.round(r.top),
+          right: Math.round(r.right),
+          bottom: Math.round(r.bottom),
+          inWindow: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+          // Manage personas… is reached without scrolling the menu itself.
+          scrolls: box.scrollHeight - box.clientHeight,
+          wider: box.scrollWidth - box.clientWidth
+        }
+      }
+      const found = {
+        window: await page.evaluate(() => [innerWidth, innerHeight]),
+        menu: await modelMenu().evaluate(inside),
+        submenu: await submenu().evaluate(inside),
+        names: await submenu()
+          .getByRole('group')
+          .evaluate((e) => ({ height: e.clientHeight, content: e.scrollHeight })),
+        row: await row().evaluate((e) => {
+          const [label, value] = [...e.children].map((child) => child.getBoundingClientRect())
+          return { height: e.clientHeight, label: Math.round(label.width), value: Math.round(value.width) }
+        })
+      }
+      console.log('persona menu', JSON.stringify(found))
+      expect(found.menu).toMatchObject({ inWindow: true, wider: 0 })
+      expect(found.submenu).toMatchObject({ inWindow: true, scrolls: 0, wider: 0 })
+      expect(found.names.height).toBeLessThanOrEqual(224)
+
+      // Escape closes the submenu alone.
+      await page.keyboard.press('Escape')
+      await expect(submenu()).toHaveCount(0)
+      await expect(modelMenu()).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(modelMenu()).toHaveCount(0)
+    }
+
+    const meter = page.getByRole('button', { name: /^Context: / })
+    const boxes = async (): Promise<Record<string, unknown>> => {
+      const [model, context] = await Promise.all([modelButton().boundingBox(), meter.boundingBox()])
+      return { model, context }
+    }
+    const whole: Record<string, unknown>[] = []
+    for (const size of sizes) {
+      await resize(size)
+      await expect(meter).toBeInViewport({ ratio: 0.99 })
+      // Polled: the column eases to its width.
+      let last = ''
+      await expect
+        .poll(async () => {
+          const now = JSON.stringify(await boxes())
+          const still = now === last
+          last = now
+          return still
+        })
+        .toBe(true)
+      whole.push(await boxes())
+    }
+
+    await rm(join(folder(), `${long}.md`))
+    await windowFocused()
+    const line = page.getByText(`Persona not found: ${long}`)
+    for (const [i, size] of sizes.entries()) {
+      await resize(size)
+      await expect(line).toBeVisible()
+      await expect.poll(boxes).toEqual(whole[i])
+      await expect(modelButton()).toBeInViewport({ ratio: 0.99 })
+      const remove = page.getByRole('button', { name: 'Remove the persona from this chat' })
+      await expect(remove).toBeInViewport({ ratio: 0.99 })
+      const [text, button, model] = await Promise.all([
+        line.evaluate((e) => ({ width: e.clientWidth, content: e.scrollWidth })),
+        remove.boundingBox(),
+        modelButton().boundingBox()
+      ])
+      console.log('persona gone', size.width, JSON.stringify({ text, remove: button, ...whole[i] }))
+      expect(button!.x + button!.width).toBeLessThanOrEqual(model!.x)
+    }
+    await resize(sizes[0])
+  })
 })

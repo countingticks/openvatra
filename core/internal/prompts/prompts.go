@@ -341,7 +341,7 @@ func (s *Service) load(f file, info fs.FileInfo) (Prompt, mdfile.File) {
 	}
 	if v, ok := md.Get("persona"); ok {
 		if v != "true" && v != "false" {
-			return bad("persona is true or false.", 0)
+			return bad("persona must be true or false.", 0)
 		}
 		p.Persona = v == "true"
 	}

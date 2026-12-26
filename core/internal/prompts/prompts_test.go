@@ -145,8 +145,8 @@ func TestAFileThatCantBeUsedHasAProblem(t *testing.T) {
 		"too large":             {"a.md", strings.Repeat("x", 128<<10+1), "The file is too large.", 0},
 		"a line it can't read":  {"a.md", "---\nb: c\nnope\n---\nx", `This line isn't "key: value".`, 3},
 		"not text":              {"a.md", "a\x00", "The file isn't UTF-8 text.", 1},
-		"persona neither way":   {"a.md", "---\npersona: yes\n---\nx", "persona is true or false.", 0},
-		"persona empty":         {"a.md", "---\npersona:\n---\nx", "persona is true or false.", 0},
+		"persona neither way":   {"a.md", "---\npersona: yes\n---\nx", "persona must be true or false.", 0},
+		"persona empty":         {"a.md", "---\npersona:\n---\nx", "persona must be true or false.", 0},
 		"no text":               {"a.md", "---\ndescription: d\n---\n \n", "There is no text under the frontmatter.", 0},
 		"an empty file":         {"a.md", "", "There is no text under the frontmatter.", 0},
 		"a prompt over 20,000":  {"a.md", strings.Repeat("x", 20001), "The text is too long: at most 20,000 characters.", 0},
@@ -370,7 +370,7 @@ func TestAFileWithAProblemIsntWrittenOver(t *testing.T) {
 	f := newFixture(t)
 	path := f.put("a.md", "---\npersona: maybe\n---\nx")
 	_, err := f.s.Update("a", Input{Name: "a", Body: "new"})
-	if !errors.Is(err, ErrBadPrompt) || !strings.Contains(err.Error(), "Fix the file first: persona is true or false.") {
+	if !errors.Is(err, ErrBadPrompt) || !strings.Contains(err.Error(), "Fix the file first: persona must be true or false.") {
 		t.Errorf("Update = %v", err)
 	}
 	if got := f.read(path); got != "---\npersona: maybe\n---\nx" {

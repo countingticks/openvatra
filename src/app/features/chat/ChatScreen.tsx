@@ -50,6 +50,7 @@ import type { ChipWarning } from '@app/ui/AttachmentChip'
 import { ChatTitle } from './ChatTitle'
 import { ProjectPage } from './ProjectPage'
 import { Composer, type ComposerHandle } from './Composer'
+import { PersonaGone } from './PersonaGone'
 import { WebSearchItem } from './WebSearchItem'
 import { QuoteButton } from './QuoteButton'
 import { compactDescription, compactReason, compactState } from './compactState'
@@ -614,6 +615,15 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                       ]
                     : undefined
                 }
+                notice={
+                  <PersonaGone
+                    // Keyed: a refused Remove belongs to its chat.
+                    key={chatId ?? newChatKey}
+                    chatId={chatId}
+                    model={model}
+                    onRemoved={() => composer.current?.focus()}
+                  />
+                }
                 footer={
                   <div className="flex items-center justify-end px-1.5">
                     <ModelButton
@@ -627,6 +637,13 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                           onCustom={() => {
                             close()
                             setCustomOpen(true)
+                          }}
+                          onPersonas={(create) => {
+                            close()
+                            const page = create
+                              ? ({ page: 'new', persona: true } as const)
+                              : ({ page: 'list' } as const)
+                            dispatch(settingsOpened({ section: 'prompts', page }))
                           }}
                         />
                       )}

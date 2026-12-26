@@ -2705,3 +2705,201 @@ describe('ChatScreen in a project', () => {
     })
   })
 })
+
+describe('ChatScreen with a persona that is gone', () => {
+  const file = (name: string, overrides: Partial<PromptItem> = {}): PromptItem => ({
+    name,
+    body: 'Teach',
+    description: '',
+    persona: true,
+    updatedAt: 0,
+    ...overrides
+  })
+  const options = { thinking: true, effort: 'medium', preset: 'default', instructions: '' } as const
+  const chosen = { ...options, persona: 'tutor' }
+  type Http = ReturnType<typeof renderWithStore>['coreHttp']
+  const listing = (http: Http, prompts: PromptItem[]): void => http.answer('/api/prompts', { prompts })
+  const listReads = (http: Http): number =>
+    http.requests.filter(({ url }) => url.endsWith('/api/prompts')).length
+  const patches = (http: Http): unknown[] =>
+    coreWrites(http)
+      .filter((write) => write.method === 'PATCH')
+      .map((write) => write.body)
+  const line = (): HTMLElement | null => screen.queryByText(/^Persona not found/)
+  const remove = (): HTMLElement => screen.getByRole('button', { name: 'Remove the persona from this chat' })
+  const focusWindow = (): void => {
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+  }
+  const chatWith = (persona: string): ChatBody => {
+    const body = chatBody()
+    return { ...body, chat: { ...body.chat, options: { ...options, persona } } }
+  }
+
+  /** A saved chat (or a new one) that chose "tutor", with this list. */
+  function showChosen(prompts: PromptItem[], saved = true): ReturnType<typeof show> {
+    const rendered = show(
+      saved
+        ? { open: { chat: chatWith('tutor') } }
+        : { storage: { 'chat.options:new': JSON.stringify(chosen) } }
+    )
+    listing(rendered.coreHttp, prompts)
+    return rendered
+  }
+
+  it.each([
+    ['deleted', []],
+    ['renamed in Explorer', [file('teacher')]],
+    ['turned into a prompt', [file('tutor', { persona: false })]],
+    ['broken', [file('tutor', { body: '', problem: { message: 'No text', line: 0 } })]]
+  ])('says so when it was %s', async (_how, prompts) => {
+    showChosen(prompts)
+
+    const text = await screen.findByText('Persona not found: tutor')
+    expect(text).toHaveAttribute('role', 'status')
+    expect(remove()).toHaveTextContent('Remove')
+  })
+
+  it('shows the whole name in a hint', async () => {
+    showChosen([])
+
+    showHint(await screen.findByText('Persona not found: tutor'))
+
+    await waitFor(() => expect(screen.getAllByText('Persona not found: tutor')).toHaveLength(2))
+  })
+
+  it.each([
+    ['the persona is there', 200, { prompts: [file('tutor')] }],
+    ["the list can't be loaded", 500, { error: 'internal', message: 'disk' }]
+  ])('says nothing while %s', async (_case, status, body) => {
+    const { coreHttp } = show({ open: { chat: chatWith('tutor') } })
+    coreHttp.answer('/api/prompts', body, { status })
+    await screen.findByRole('heading', { level: 1, name: 'Quantization formats' })
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(0))
+    // The answer is in the store before it is asked for again.
+    focusWindow()
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(1))
+
+    expect(line()).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Remove the persona/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps what the first read said when a later one fails', async () => {
+    const { coreHttp } = showChosen([])
+    await screen.findByText('Persona not found: tutor')
+    const before = listReads(coreHttp)
+
+    coreHttp.answer('/api/prompts', { error: 'internal', message: 'disk' }, { status: 500 })
+    focusWindow()
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(before))
+
+    expect(line()).toBeInTheDocument()
+  })
+
+  it('takes the line away once the file is back', async () => {
+    const { coreHttp } = showChosen([])
+    await screen.findByText('Persona not found: tutor')
+
+    listing(coreHttp, [file('tutor')])
+    focusWindow()
+
+    await waitFor(() => expect(line()).not.toBeInTheDocument())
+  })
+
+  it('Remove in a saved chat sends the options without it and gives the box the focus', async () => {
+    const { coreHttp } = showChosen([])
+    coreHttp.respond('PATCH', '/api/chats/c1', () => ({ status: 200, body: { seq: 1, chat: {} } }))
+    await screen.findByText('Persona not found: tutor')
+    remove().focus()
+
+    fireEvent.click(remove())
+
+    await waitFor(() => expect(patches(coreHttp)).toEqual([{ options }]))
+    await waitFor(() => expect(message()).toHaveFocus())
+  })
+
+  it('Remove in a new chat takes it from the draft and gives the box the focus', async () => {
+    const { coreHttp, platform } = showChosen([], false)
+    await screen.findByText('Persona not found: tutor')
+    remove().focus()
+
+    fireEvent.click(remove())
+
+    await waitFor(() => expect(line()).not.toBeInTheDocument())
+    await waitFor(() => expect(message()).toHaveFocus())
+    expect(platform.storage.values.get('chat.options:new') ?? '').not.toContain('persona')
+    expect(coreWrites(coreHttp)).toEqual([])
+  })
+
+  it('says a refused Remove in its place, until the next try or another chat', async () => {
+    const { coreHttp, store } = showChosen([])
+    let refuse = true
+    coreHttp.respond('PATCH', '/api/chats/c1', () =>
+      refuse
+        ? { status: 500, body: { error: 'internal', message: 'disk' } }
+        : { status: 200, body: { seq: 1, chat: {} } }
+    )
+    await screen.findByText('Persona not found: tutor')
+
+    fireEvent.click(remove())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. Try again.")
+    expect(line()).not.toBeInTheDocument()
+    expect(remove()).toBeInTheDocument()
+
+    act(() => {
+      store.dispatch(navigated({ tab: 'chat' }))
+    })
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    act(() => {
+      store.dispatch(navigated({ tab: 'chat', chatId: 'c1' }))
+    })
+    await screen.findByText('Persona not found: tutor')
+    fireEvent.click(remove())
+    await screen.findByRole('alert')
+    refuse = false
+    fireEvent.click(remove())
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(patches(coreHttp)).toHaveLength(3)
+  })
+
+  it('gives its place to a send error and comes back after it', async () => {
+    const { coreHttp } = showChosen([], false)
+    coreHttp.respond('POST', '/api/runs', () => ({
+      status: 409,
+      body: { error: 'no_chat_model', message: 'Install a chat model first.' }
+    }))
+    await screen.findByText('Persona not found: tutor')
+
+    await type('hi')
+    enter()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Install a chat model first.')
+    expect(line()).not.toBeInTheDocument()
+
+    await type('hi again')
+
+    expect(await screen.findByText('Persona not found: tutor')).toBeInTheDocument()
+  })
+
+  it('says nothing after a rename in Settings', async () => {
+    const { coreHttp, push } = showChosen([file('tutor')])
+    await screen.findByRole('heading', { level: 1, name: 'Quantization formats' })
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(0))
+
+    listing(coreHttp, [file('teacher')])
+    coreHttp.answer('/api/chats/c1', chatWith('teacher'))
+    await push(event('chat.options', 4, { ...options, persona: 'teacher' }, 'chat:c1'))
+    const before = listReads(coreHttp)
+    focusWindow()
+
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(before))
+    // The menu shows both have arrived: the chat's new name, and the list that holds it.
+    fireEvent.click(screen.getByRole('button', { name: /^Model:/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Persona: teacher' }))
+    expect(await screen.findByRole('menuitemradio', { name: 'teacher', checked: true })).toBeInTheDocument()
+    expect(line()).not.toBeInTheDocument()
+  })
+})
