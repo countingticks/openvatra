@@ -1,6 +1,6 @@
 import { app, dialog, ipcMain, shell } from 'electron'
 import { mkdir, writeFile } from 'fs/promises'
-import { dirname, join } from 'path'
+import { dirname, extname, join } from 'path'
 import { z } from 'zod'
 import { attachableExtensions, opensInOwnApp } from '../../shared/fileTypes'
 import {
@@ -104,15 +104,21 @@ export function registerFilesIpc(
       log.warn('Refused to export an unknown chat', chatId)
       throw new Error('Unknown chat')
     }
-    const { fileName, markdown } = await chats.read(parsed.data)
+    const fileName = await chats.fileName(parsed.data)
     const result = await dialog.showSaveDialog(window, {
       title: 'Export chat',
       defaultPath: join(app.getPath('documents'), fileName),
-      filters: [{ name: 'Markdown', extensions: ['md'] }]
+      filters: [
+        { name: 'Markdown', extensions: ['md'] },
+        { name: 'JSON', extensions: ['json'] }
+      ]
     })
     if (result.canceled || !result.filePath) return false
+    // Electron doesn't say which type was chosen: the extension does.
+    const format = extname(result.filePath).toLowerCase() === '.json' ? 'json' : 'md'
+    const text = await chats.read(parsed.data, format)
     try {
-      await writeFile(result.filePath, markdown, 'utf8')
+      await writeFile(result.filePath, text, 'utf8')
       return true
     } catch (error) {
       log.warn('Could not save the chat export', error)

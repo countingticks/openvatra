@@ -188,7 +188,7 @@ export function ChatRow({
     ...(platform.files
       ? [
           {
-            label: 'Export as Markdown',
+            label: 'Export…',
             icon: Download,
             run: () => {
               platform.files?.exportChat(chat.id).catch((error: unknown) => {

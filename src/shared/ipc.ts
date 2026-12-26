@@ -122,8 +122,8 @@ export interface FilesApi {
    */
   pick(target: PickTarget): Promise<boolean>
   /**
-   * Asks core for the chat as Markdown and saves it where the user picks in Windows' Save dialog. The window names
-   * only the chat. true: saved; false: the user cancelled.
+   * Saves the chat where the user picks in Windows' Save dialog, as Markdown or JSON by the type chosen there. The
+   * window names only the chat. true: saved; false: the user cancelled.
    */
   exportChat(chatId: string): Promise<boolean>
   /** Tells core where an attached file is. The preload reads the path from the File itself. true: core stored it. */

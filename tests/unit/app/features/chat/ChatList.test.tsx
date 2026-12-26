@@ -471,9 +471,9 @@ describe('chat actions', () => {
   const patches = (rendered: ReturnType<typeof renderWithStore>): unknown[] =>
     coreWrites(rendered.coreHttp).filter((write) => write.method === 'PATCH')
 
-  const allItems = ['Pin', 'Rename', 'Branch', 'Move to project', 'Export as Markdown', 'Archive', 'Delete']
+  const allItems = ['Pin', 'Rename', 'Branch', 'Move to project', 'Export…', 'Archive', 'Delete']
 
-  it('offers Pin, Rename, Branch, Move to project, Export as Markdown, Archive and Delete from … and from a right-click', async () => {
+  it('offers Pin, Rename, Branch, Move to project, Export…, Archive and Delete from … and from a right-click', async () => {
     show([chat('c1', 'Trip to Cluj')])
 
     expect(itemNames(await openActions('Trip to Cluj'))).toEqual(allItems)
@@ -488,13 +488,9 @@ describe('chat actions', () => {
     [
       'pinned',
       { pinnedAt: 1 },
-      ['Unpin', 'Rename', 'Branch', 'Move to project', 'Export as Markdown', 'Archive', 'Delete']
+      ['Unpin', 'Rename', 'Branch', 'Move to project', 'Export…', 'Archive', 'Delete']
     ],
-    [
-      'archived',
-      { archivedAt: 1 },
-      ['Rename', 'Branch', 'Move to project', 'Export as Markdown', 'Unarchive', 'Delete']
-    ]
+    ['archived', { archivedAt: 1 }, ['Rename', 'Branch', 'Move to project', 'Export…', 'Unarchive', 'Delete']]
   ])('offers a %s chat its own items', async (_, filed, items) => {
     show([chat('c1', 'Trip to Cluj', filed)], {}, [], { 'chat.groups.archivedOpen': 'true' })
 
@@ -585,9 +581,7 @@ describe('chat actions', () => {
   it('exports through the host', async () => {
     const rendered = show([chat('c1', 'Trip to Cluj')])
 
-    fireEvent.click(
-      within(await openActions('Trip to Cluj')).getByRole('menuitem', { name: 'Export as Markdown' })
-    )
+    fireEvent.click(within(await openActions('Trip to Cluj')).getByRole('menuitem', { name: 'Export…' }))
 
     expect(rendered.platform.files.exportChat).toHaveBeenCalledWith('c1')
   })

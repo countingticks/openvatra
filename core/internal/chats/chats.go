@@ -471,8 +471,8 @@ func (s *Service) Search(ctx context.Context, q string) ([]store.ChatHit, int64,
 }
 
 // Export is the chat as Markdown, in the order a person reads it: its title, then each input under "You" and each
-// answer under its run's model. Retracted turns, summaries and reasoning are left out. store.ErrNotFound for an
-// unknown chat.
+// answer under its run's model, ending with the web sources it was given. Retracted turns, summaries and reasoning are
+// left out. store.ErrNotFound for an unknown chat.
 func (s *Service) Export(ctx context.Context, id string) (string, error) {
 	chat, _, err := s.c.Store.Chat(ctx, id)
 	if err != nil {
@@ -525,8 +525,36 @@ func (s *Service) Export(ctx context.Context, id string) (string, error) {
 		case m.Partial:
 			sections = append(sections, "_(stopped)_")
 		}
+		if list := sourceList(parts); m.Role == "assistant" && list != "" {
+			sections = append(sections, list)
+		}
 	}
 	return strings.Join(sections, "\n\n") + "\n", nil
+}
+
+var linkTitle = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
+
+// sourceList is the web sources of an answer as Markdown, numbered as the answer cites them; "" when it was given
+// none. Linked answers get it too: their links in the window aren't in the text.
+func sourceList(parts []event.MessagePart) string {
+	for _, p := range parts {
+		if p.Kind != "search" || p.Search == nil || p.Search.Failed != "" || len(p.Search.Sources) == 0 {
+			continue
+		}
+		lines := []string{"Sources:", ""}
+		for _, src := range p.Search.Sources {
+			title, address := strings.Join(strings.Fields(src.Title), " "), src.URL
+			if title == "" {
+				title = src.URL
+			}
+			if strings.ContainsAny(address, " ()") {
+				address = "<" + address + ">"
+			}
+			lines = append(lines, fmt.Sprintf("%d. [%s](%s)", src.N, linkTitle.Replace(title), address))
+		}
+		return strings.Join(lines, "\n")
+	}
+	return ""
 }
 
 // fileSize is a size for a person: "512 B", "2 KB", "3.4 MB"; whole megabytes drop the ".0".

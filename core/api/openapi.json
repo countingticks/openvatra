@@ -5742,6 +5742,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "description": "left out = md",
+              "enum": [
+                "md",
+                "json"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5763,10 +5776,10 @@
                 }
               }
             },
-            "description": "Error. Codes: chat_not_found, chat_unavailable."
+            "description": "Error. Codes: bad_request, chat_not_found, chat_unavailable."
           }
         },
-        "summary": "A chat as Markdown",
+        "summary": "A chat as Markdown, or with format=json as JSON",
         "tags": [
           "chats"
         ],

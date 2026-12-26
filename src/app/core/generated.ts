@@ -117,7 +117,12 @@ const injectedRtkApi = api
         invalidatesTags: ['chats']
       }),
       exportChat: build.query<ExportChatApiResponse, ExportChatApiArg>({
-        query: (queryArg) => ({ url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/export` }),
+        query: (queryArg) => ({
+          url: `/api/chats/${encodeURIComponent(String(queryArg.id))}/export`,
+          params: {
+            format: queryArg.format
+          }
+        }),
         providesTags: ['chats']
       }),
       getTranscript: build.query<GetTranscriptApiResponse, GetTranscriptApiArg>({
@@ -510,6 +515,7 @@ export type CompactChatApiArg = {
 export type ExportChatApiResponse = /** status 200 OK */ string
 export type ExportChatApiArg = {
   id: string
+  format?: 'md' | 'json'
 }
 export type GetTranscriptApiResponse = /** status 200 OK */ Transcript
 export type GetTranscriptApiArg = {
