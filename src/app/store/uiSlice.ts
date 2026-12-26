@@ -77,6 +77,24 @@ function navigate(state: UiState, route: Route): void {
   state.tabRoutes[route.tab] = route
 }
 
+const isChat = (route: Route, chatId: string): boolean => route.tab === 'chat' && route.chatId === chatId
+
+/** The routes without `chatId`'s and without one that would then stand beside its equal. */
+function withoutChat(routes: Route[], chatId: string): Route[] {
+  const kept: Route[] = []
+  let removed = false
+  for (const route of routes) {
+    if (isChat(route, chatId)) {
+      removed = true
+      continue
+    }
+    const last = kept.at(-1)
+    if (!removed || last === undefined || !sameRoute(last, route)) kept.push(route)
+    removed = false
+  }
+  return kept
+}
+
 export const uiSlice = createSlice({
   name: 'ui',
   initialState: initialUiState,
@@ -107,6 +125,18 @@ export const uiSlice = createSlice({
       state.back.push(state.route)
       state.route = next
       state.tabRoutes[next.tab] = next
+    },
+    /** Takes a deleted chat out of the history: Back and Forward never lead to it. */
+    chatForgotten(state, action: PayloadAction<string>) {
+      const chatId = action.payload
+      if (isChat(state.tabRoutes.chat, chatId)) state.tabRoutes.chat = { tab: 'chat' }
+      for (const stack of ['back', 'forward'] as const) {
+        const next = withoutChat(state[stack], chatId)
+        if (next.length === state[stack].length) continue
+        // The end of each stack stands beside the current route.
+        while (next.length > 0 && sameRoute(next[next.length - 1], state.route)) next.pop()
+        state[stack] = next
+      }
     },
     /** Shows or hides it. Hidden for the side panel it comes back, and the panel closes (registerPanel). */
     sidebarToggled(state) {
@@ -166,6 +196,7 @@ export const {
   tabSelected,
   wentBack,
   wentForward,
+  chatForgotten,
   sidebarToggled,
   sidebarYieldsSet,
   settingsOpened,

@@ -16,7 +16,7 @@ import { connectionSlice } from '@app/core/connectionSlice'
 import { coreApi } from '@app/core/coreApi'
 import type { Platform } from '@app/platform/platform'
 import { settingsChanged, settingsReplaced, settingsSlice } from './settingsSlice'
-import { parseRoute, routePath } from './route'
+import { parseRoute, routePath, savedRoute } from './route'
 import {
   initialUiState,
   navigated,
@@ -77,11 +77,11 @@ export function createAppStore({ platform, initialSettings }: AppStoreOptions): 
     // Every move changes the route, and the app should reopen on it.
     matcher: isAnyOf(navigated, routeReplaced, tabSelected, wentBack, wentForward),
     effect: async (_action, api) => {
-      const route = api.getState().ui.route
+      const lastRoute = routePath(savedRoute(api.getState().ui.route))
       // Selecting the open tab, or Back with no history, changes nothing, so there's nothing to save.
-      if (routePath(api.getOriginalState().ui.route) === routePath(route)) return
+      if (routePath(savedRoute(api.getOriginalState().ui.route)) === lastRoute) return
       try {
-        await save({ lastRoute: routePath(route) }, api.dispatch)
+        await save({ lastRoute }, api.dispatch)
       } catch (error) {
         // The tab still switches; only remembering it for next launch failed.
         console.error('Could not save the last open tab', error)
@@ -117,7 +117,7 @@ export function createAppStore({ platform, initialSettings }: AppStoreOptions): 
 
   const startup = initialSettings ?? structuredClone(defaultSettings)
   // A saved path that names nothing (an old or edited file) opens on Chat.
-  const route = parseRoute(startup.lastRoute) ?? { tab: 'chat' }
+  const route = savedRoute(parseRoute(startup.lastRoute) ?? { tab: 'chat' })
   const store = configureStore({
     reducer: rootReducer,
     preloadedState: {
