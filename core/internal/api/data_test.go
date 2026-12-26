@@ -11,8 +11,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/countingticks/openvatra/core/internal/backup"
 	"github.com/countingticks/openvatra/core/internal/datajob"
@@ -22,12 +24,14 @@ import (
 
 // dataFixture is the data routes over a real store and runner.
 type dataFixture struct {
-	t      *testing.T
-	h      http.Handler
-	jobs   *datajob.Runner
-	log    event.Log
-	target string // a folder a backup can go to
-	logged *bytes.Buffer
+	t       *testing.T
+	h       http.Handler
+	dir     string // the data folder
+	jobs    *datajob.Runner
+	backups *backup.Service
+	log     event.Log
+	target  string // a folder a backup can go to
+	logged  *bytes.Buffer
 }
 
 func newDataFixture(t *testing.T) *dataFixture {
@@ -42,9 +46,40 @@ func newDataFixture(t *testing.T) *dataFixture {
 	logger := slog.New(slog.NewTextHandler(f.logged, nil))
 	f.jobs = datajob.New(f.log, logger)
 	t.Cleanup(f.jobs.Close)
-	f.h = testHandler(t, Deps{Log: f.log, Data: f.jobs, Logger: logger, Backup: backup.New(backup.Config{DataDir: dir,
-		Version: "1", Store: st, Logger: logger, DiskFree: func(string) (uint64, error) { return math.MaxUint64, nil }})})
+	f.dir = dir
+	f.backups = backup.New(backup.Config{DataDir: dir,
+		Version: "1", Store: st, Logger: logger, DiskFree: func(string) (uint64, error) { return math.MaxUint64, nil }})
+	f.jobs.Describe(func(b *datajob.DataBody) { b.Staged, b.Previous = f.backups.State() })
+	f.h = testHandler(t, Deps{Log: f.log, Data: f.jobs, Logger: logger, Backup: f.backups})
 	return f
+}
+
+// body is what GET /api/data answers, with the window's token.
+func (f *dataFixture) body() datajob.DataBody {
+	f.t.Helper()
+	rec := callWith(f.h, http.MethodGet, "/api/data", issueUI(f.t, f.h))
+	var body datajob.DataBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+		f.t.Fatalf("GET /api/data = %d %s", rec.Code, rec.Body)
+	}
+	return body
+}
+
+// ended waits until the job is over.
+func (f *dataFixture) ended() datajob.DataBody {
+	f.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if b := f.body(); b.Job != nil && b.Job.State != datajob.StateRunning {
+			return b
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("the job didn't end")
+		}
+	}
+}
+
+func (f *dataFixture) post(path, body string) *httptest.ResponseRecorder {
+	return callHandler(f.h, http.MethodPost, path, body)
 }
 
 func (f *dataFixture) backup(path string) *httptest.ResponseRecorder {
@@ -55,12 +90,7 @@ func (f *dataFixture) backup(path string) *httptest.ResponseRecorder {
 // job is what GET /api/data answers, with the window's token.
 func (f *dataFixture) job() *datajob.Job {
 	f.t.Helper()
-	rec := callWith(f.h, http.MethodGet, "/api/data", issueUI(f.t, f.h))
-	var body datajob.DataBody
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
-		f.t.Fatalf("GET /api/data = %d %s", rec.Code, rec.Body)
-	}
-	return body.Job
+	return f.body().Job
 }
 
 // block starts a job that runs until it is cancelled.
@@ -145,6 +175,145 @@ func TestTheWindowCannotNameABackupsFile(t *testing.T) {
 	wantCode(t, rec, http.StatusForbidden, "forbidden_scope")
 	if got := f.job(); got != nil {
 		t.Errorf("a job was started: %+v", got)
+	}
+}
+
+// staged makes a backup of the empty store and has it checked.
+func (f *dataFixture) staged() {
+	f.t.Helper()
+	path := filepath.Join(f.target, "a.zip")
+	if rec := f.backup(path); rec.Code != http.StatusAccepted {
+		f.t.Fatalf("POST backup = %d %s", rec.Code, rec.Body)
+	}
+	f.ended()
+	if rec := f.post("/api/data/restore", jsonBody(f.t, map[string]string{"path": path})); rec.Code != http.StatusAccepted {
+		f.t.Fatalf("POST restore = %d %s", rec.Code, rec.Body)
+	}
+	if b := f.ended(); b.Job.Kind != datajob.Restore || b.Job.State != datajob.StateDone || b.Staged == nil {
+		f.t.Fatalf("after the restore job: %+v", b)
+	}
+}
+
+// replaced puts what a restore replaced into the data folder.
+func (f *dataFixture) replaced() {
+	f.t.Helper()
+	dir := filepath.Join(f.dir, "before-restore")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	for name, data := range map[string]string{store.FileName: "x", "restored.json": `{"restoredAt":1}`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func TestOnlyMainRestores(t *testing.T) {
+	f := newDataFixture(t)
+	f.staged()
+	f.replaced()
+	ui := issueUI(t, f.h)
+	for _, path := range []string{"/api/data/restore", "/api/data/restore/confirm", "/api/data/restore/undo"} {
+		wantCode(t, callWith(f.h, http.MethodPost, path, ui), http.StatusForbidden, "forbidden_scope")
+	}
+	if b := f.body(); b.Staged == nil || f.jobs.Sealed() {
+		t.Errorf("the window changed something: %+v", b)
+	}
+	// It may drop one.
+	for range 2 {
+		if rec := callWith(f.h, http.MethodDelete, "/api/data/staged", ui); rec.Code != http.StatusNoContent {
+			t.Fatalf("DELETE staged = %d %s", rec.Code, rec.Body)
+		}
+		if b := f.body(); b.Staged != nil {
+			t.Errorf("staged = %+v after the drop", b.Staged)
+		}
+	}
+	wantCode(t, f.post("/api/data/restore/confirm", ""), http.StatusConflict, "nothing_staged")
+}
+
+func TestRestoreErrors(t *testing.T) {
+	f := newDataFixture(t)
+	path := filepath.Join(f.target, "Private.zip")
+	body := jsonBody(t, map[string]string{"path": path})
+	wantCode(t, f.post("/api/data/restore", `{"path":"a.zip"}`), http.StatusBadRequest, "bad_request")
+	wantCode(t, f.post("/api/data/restore", `{}`), http.StatusBadRequest, "invalid_request")
+	wantCode(t, f.post("/api/data/restore/confirm", ""), http.StatusConflict, "nothing_staged")
+	wantCode(t, f.post("/api/data/restore/undo", ""), http.StatusConflict, "nothing_to_undo")
+	if f.jobs.Sealed() {
+		t.Fatal("a refused confirm stops the writes")
+	}
+
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.post("/api/data/restore", body); rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	want := event.RunError{Code: "not_a_backup", Message: "This isn't an OpenVatra backup."}
+	if b := f.ended(); b.Job.State != datajob.StateFailed || b.Job.Error == nil || *b.Job.Error != want || b.Staged != nil {
+		t.Errorf("body = %+v, want the job failed with %+v", b, want)
+	}
+
+	f.staged()
+	f.replaced()
+	f.block()
+	wantCode(t, f.post("/api/data/restore", body), http.StatusConflict, "data_busy")
+	wantCode(t, f.post("/api/data/restore/confirm", ""), http.StatusConflict, "data_busy")
+	wantCode(t, f.post("/api/data/restore/undo", ""), http.StatusConflict, "data_busy")
+
+	readOnly := testHandler(t, Deps{Data: datajob.New(f.log, nil)})
+	for route, body := range map[string]string{"/api/data/restore": body, "/api/data/restore/confirm": "", "/api/data/restore/undo": ""} {
+		wantCode(t, callHandler(readOnly, http.MethodPost, route, body), http.StatusServiceUnavailable, "chat_unavailable")
+	}
+	if strings.Contains(f.logged.String(), "Private") {
+		t.Errorf("the path is in the log: %s", f.logged)
+	}
+}
+
+func TestNothingIsWrittenAfterAConfirm(t *testing.T) {
+	confirm := map[string]func(f *dataFixture) string{
+		"a restore": func(f *dataFixture) string { f.staged(); return "/api/data/restore/confirm" },
+		"an undo": func(f *dataFixture) string {
+			f.replaced()
+			return "/api/data/restore/undo"
+		},
+	}
+	for name, prepare := range confirm {
+		t.Run(name, func(t *testing.T) {
+			f := newDataFixture(t)
+			if rec := f.post(prepare(f), ""); rec.Code != http.StatusNoContent {
+				t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+			}
+			if _, err := os.Stat(filepath.Join(f.dir, "restore-ready", "new", store.FileName)); err != nil {
+				t.Errorf("nothing waits for the next start: %v", err)
+			}
+			if b := f.body(); b.Staged != nil || b.Previous != nil {
+				t.Errorf("body = %+v, want nothing to confirm or undo", b)
+			}
+			const message = `"message":"Restarting to restore a backup."`
+			refused := 0
+			for _, rt := range Routes(Deps{}) {
+				if rt.Method == http.MethodGet || slices.Contains(writesNoData, rt.OperationID) {
+					continue
+				}
+				refused++
+				path := strings.NewReplacer("{id}", store.NewID(), "{fileId}", store.NewID(), "{name}", "x", "{provider}", "brave").Replace(rt.Path)
+				rec := callHandler(f.h, rt.Method, path, "{}")
+				if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"error":"restore_pending"`) ||
+					!strings.Contains(rec.Body.String(), message) {
+					t.Errorf("%s %s = %d %s, want restore_pending", rt.Method, path, rec.Code, rec.Body)
+				}
+			}
+			if refused < 30 {
+				t.Errorf("only %d routes write data", refused)
+			}
+			if err := f.jobs.Start(datajob.Import, nil); err != datajob.ErrSealed {
+				t.Errorf("a job = %v, want ErrSealed", err)
+			}
+			if rec := callWith(f.h, http.MethodGet, "/api/version", issueUI(t, f.h)); rec.Code != http.StatusOK {
+				t.Errorf("GET /api/version = %d, want it answered", rec.Code)
+			}
+		})
 	}
 }
 

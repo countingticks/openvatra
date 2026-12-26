@@ -214,6 +214,22 @@ const injectedRtkApi = api
         query: () => ({ url: `/api/data/job`, method: 'DELETE' }),
         invalidatesTags: ['data']
       }),
+      startRestore: build.mutation<StartRestoreApiResponse, StartRestoreApiArg>({
+        query: (queryArg) => ({ url: `/api/data/restore`, method: 'POST', body: queryArg.dataFile }),
+        invalidatesTags: ['data']
+      }),
+      confirmRestore: build.mutation<ConfirmRestoreApiResponse, ConfirmRestoreApiArg>({
+        query: () => ({ url: `/api/data/restore/confirm`, method: 'POST' }),
+        invalidatesTags: ['data']
+      }),
+      undoRestore: build.mutation<UndoRestoreApiResponse, UndoRestoreApiArg>({
+        query: () => ({ url: `/api/data/restore/undo`, method: 'POST' }),
+        invalidatesTags: ['data']
+      }),
+      dropStagedRestore: build.mutation<DropStagedRestoreApiResponse, DropStagedRestoreApiArg>({
+        query: () => ({ url: `/api/data/staged`, method: 'DELETE' }),
+        invalidatesTags: ['data']
+      }),
       listDownloads: build.query<ListDownloadsApiResponse, ListDownloadsApiArg>({
         query: () => ({ url: `/api/downloads` }),
         providesTags: ['downloads']
@@ -646,6 +662,16 @@ export type GetDataApiResponse = /** status 200 OK */ DataBody
 export type GetDataApiArg = void
 export type CancelDataJobApiResponse = unknown
 export type CancelDataJobApiArg = void
+export type StartRestoreApiResponse = /** status 202 Accepted */ StatusBody
+export type StartRestoreApiArg = {
+  dataFile: DataFile
+}
+export type ConfirmRestoreApiResponse = unknown
+export type ConfirmRestoreApiArg = void
+export type UndoRestoreApiResponse = unknown
+export type UndoRestoreApiArg = void
+export type DropStagedRestoreApiResponse = unknown
+export type DropStagedRestoreApiArg = void
 export type ListDownloadsApiResponse = /** status 200 OK */ DownloadsBody
 export type ListDownloadsApiArg = void
 export type StartDownloadApiResponse = /** status 202 Accepted */ StatusBody
@@ -1211,9 +1237,37 @@ export type Job = {
   /** 0 = not known yet */
   total: number
 }
+export type Previous = {
+  /** Unix ms */
+  restoredAt: number
+  /** Unix ms; deleted after it */
+  until: number
+}
+export type Staged = {
+  bytes: number
+  chats: number
+  /** Unix ms */
+  createdAt: number
+  files: number
+  projects: number
+  prompts: number
+}
 export type DataBody = {
   /** the current job, or the last one of this run of core; absent = none yet */
   job?: Job | null
+  /** what this start of core did about a confirmed restore or undo; absent = there was none */
+  lastRestore?: 'done' | 'failed'
+  /** what the last restore replaced; absent = nothing to undo */
+  previous?: Previous | null
+  /** a checked backup that waits for the user's confirmation */
+  staged?: Staged | null
+}
+export type StatusBody = {
+  status: string
+}
+export type DataFile = {
+  /** an absolute path that ends in .zip; a backup replaces a file there once the new one is whole */
+  path: string
 }
 export type DownloadItem = {
   bytes: number
@@ -1226,9 +1280,6 @@ export type DownloadItem = {
 }
 export type DownloadsBody = {
   items: DownloadItem[]
-}
-export type StatusBody = {
-  status: string
 }
 export type HfStart = {
   quant: string
@@ -2147,6 +2198,10 @@ export const {
   usePutConfigSearchMutation,
   useGetDataQuery,
   useCancelDataJobMutation,
+  useStartRestoreMutation,
+  useConfirmRestoreMutation,
+  useUndoRestoreMutation,
+  useDropStagedRestoreMutation,
   useListDownloadsQuery,
   useStartDownloadMutation,
   useCancelDownloadMutation,

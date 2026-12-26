@@ -42,6 +42,7 @@ type Route struct {
 	Stream       *StreamDoc   // set for text/event-stream rows
 	handle       http.HandlerFunc
 	call         func(ctx context.Context, in any) (any, error) // JSON rows; nil for Raw ones
+	refuse       func() error                                   // asked before each call; nil = never refused
 }
 
 // StreamDoc documents a text/event-stream response. A nil Schema documents the content type only.
@@ -144,6 +145,12 @@ func newMux(routes []Route, logger *slog.Logger) *http.ServeMux {
 			if !covers(callerScope(r.Context()), rt.Scope) {
 				writeError(w, r, &Error{Status: http.StatusForbidden, Code: "forbidden_scope", Message: "this token may not call this route"})
 				return
+			}
+			if rt.refuse != nil {
+				if err := rt.refuse(); err != nil {
+					writeError(w, r, err)
+					return
+				}
 			}
 			h(w, r)
 		})

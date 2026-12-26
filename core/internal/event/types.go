@@ -568,10 +568,13 @@ func (AttachmentIndexing) EventType() Type {
 	return Type{Name: "attachment.indexing", V: 1, Class: Ephemeral}
 }
 
-// DataChanged is what GET /api/data answers: the job on the user's data that runs, or how the last one ended. Job is
-// that JSON object.
+// DataChanged is what GET /api/data answers: the job on the user's data that runs, or how the last one ended, and what
+// there is to restore or undo. The raw fields are that body's JSON objects.
 type DataChanged struct {
-	Job json.RawMessage `json:"job,omitempty"`
+	Job         json.RawMessage `json:"job,omitempty"`
+	Staged      json.RawMessage `json:"staged,omitempty"`
+	Previous    json.RawMessage `json:"previous,omitempty"`
+	LastRestore string          `json:"lastRestore,omitempty"`
 }
 
 func (DataChanged) EventType() Type { return Type{Name: "data.changed", V: 1, Class: Retained} }

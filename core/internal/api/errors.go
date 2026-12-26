@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/countingticks/openvatra/core/internal/attachments"
+	"github.com/countingticks/openvatra/core/internal/backup"
 	"github.com/countingticks/openvatra/core/internal/catalog"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
@@ -128,6 +129,9 @@ var errorTable = []mapped{
 	{store.ErrReadOnly, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},
 	{event.ErrUnavailable, http.StatusServiceUnavailable, "chat_unavailable", "chat storage is not available"},
 	{datajob.ErrBusy, http.StatusConflict, "data_busy", "Another backup, restore or import is running."},
+	{datajob.ErrSealed, http.StatusConflict, "restore_pending", "Restarting to restore a backup."},
+	{backup.ErrNothingStaged, http.StatusConflict, "nothing_staged", "There is no checked backup to restore."},
+	{backup.ErrNothingToUndo, http.StatusConflict, "nothing_to_undo", "There is no restore to undo."},
 	{hf.ErrBadQuery, http.StatusBadRequest, "bad_request", ""},
 	{hf.ErrBadSort, http.StatusBadRequest, "bad_request", ""},
 	{hf.ErrBadPage, http.StatusBadRequest, "bad_request", ""},

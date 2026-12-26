@@ -128,7 +128,7 @@ func routes(d Deps, t *tokens) []Route {
 	routes = append(routes, localAPIRoutes(d.LocalAPI)...)
 	routes = append(routes, browserRoutes(d.Relay)...)
 	routes = append(routes, dataRoutes(d.Data, d.Backup)...)
-	return append(routes,
+	routes = append(routes,
 		Raw(http.MethodGet, "/v1/models", UI, "openaiModels", "List the models on disk, OpenAI style",
 			modelList(d.ListModels)).
 			WithErrors("models_unreadable"),
@@ -152,6 +152,7 @@ func routes(d Deps, t *tokens) []Route {
 		Raw(http.MethodPost, "/shutdown", Shell, "shutdown", "Stop core", shutdownHandler(d.Shutdown)).
 			WithStatus(http.StatusAccepted),
 	)
+	return refuseWhileSealed(routes, d.Data)
 }
 
 // partialsOf is the engine's Partials, or nil without an engine.

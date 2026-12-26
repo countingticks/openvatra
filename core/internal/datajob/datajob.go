@@ -43,13 +43,35 @@ type Job struct {
 	Error *event.RunError `json:"error,omitempty"`
 }
 
+// Staged is what a checked backup holds.
+type Staged struct {
+	CreatedAt int64 `json:"createdAt" doc:"Unix ms"`
+	Chats     int   `json:"chats"`
+	Projects  int   `json:"projects"`
+	Files     int   `json:"files"`
+	Prompts   int   `json:"prompts"`
+	Bytes     int64 `json:"bytes"`
+}
+
+// Previous is the data that the last restore replaced, while it is kept.
+type Previous struct {
+	RestoredAt int64 `json:"restoredAt" doc:"Unix ms"`
+	Until      int64 `json:"until" doc:"Unix ms; deleted after it"`
+}
+
 // DataBody is the body of GET /api/data and the data of data.changed.
 type DataBody struct {
-	Job *Job `json:"job,omitempty" doc:"the current job, or the last one of this run of core; absent = none yet"`
+	Job         *Job      `json:"job,omitempty" doc:"the current job, or the last one of this run of core; absent = none yet"`
+	Staged      *Staged   `json:"staged,omitempty" doc:"a checked backup that waits for the user's confirmation"`
+	Previous    *Previous `json:"previous,omitempty" doc:"what the last restore replaced; absent = nothing to undo"`
+	LastRestore string    `json:"lastRestore,omitempty" enum:"done,failed" doc:"what this start of core did about a confirmed restore or undo; absent = there was none"`
 }
 
 // ErrBusy is a second job while one runs, or any job once the Runner is closed.
 var ErrBusy = errors.New("another data job is running")
+
+// ErrSealed is anything that would write the user's data once a restore waits for the next start of core.
+var ErrSealed = errors.New("a restore waits for the restart")
 
 // Error is a failure the user is told about: a stable code and a sentence. Err is its cause, for the log only.
 type Error struct {
@@ -70,13 +92,15 @@ const reportInterval = 250 * time.Millisecond
 
 // Runner runs the jobs. It is safe for concurrent use.
 type Runner struct {
-	events event.Log
-	log    *slog.Logger
+	events   event.Log
+	log      *slog.Logger
+	describe func(*DataBody)
 
 	mu     sync.Mutex
 	last   *Job     // nil = none yet
 	active *running // nil = none runs
 	closed bool
+	sealed bool
 }
 
 // running is the job that runs now.
@@ -94,22 +118,79 @@ func New(events event.Log, log *slog.Logger) *Runner {
 	return &Runner{events: events, log: log}
 }
 
+// Describe sets what fills in the fields of DataBody that no job knows; before the first job. fill must not call the
+// Runner.
+func (r *Runner) Describe(fill func(*DataBody)) { r.describe = fill }
+
 // Body is what GET /api/data answers now.
 func (r *Runner) Body() DataBody {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.last == nil {
-		return DataBody{}
-	}
-	job := *r.last
-	return DataBody{Job: &job}
+	return r.body()
 }
 
-// Start runs work in its own goroutine, or answers ErrBusy. report may be called often. data.changed is published at
-// the start, at most 4 times a second while it runs, and at the end.
+// body is called with mu held.
+func (r *Runner) body() DataBody {
+	var b DataBody
+	if r.last != nil {
+		job := *r.last
+		b.Job = &job
+	}
+	if r.describe != nil {
+		r.describe(&b)
+	}
+	return b
+}
+
+// Changed publishes data.changed because something other than a job changed the body.
+func (r *Runner) Changed() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.publish()
+}
+
+// Seal runs mark, which prepares the next start of core. From then on no job starts and Sealed is true, until core
+// stops; when mark fails, everything is as before. It answers ErrBusy while a job runs and ErrSealed the second time.
+func (r *Runner) Seal(mark func() error) error {
+	r.mu.Lock()
+	var err error
+	switch {
+	case r.sealed:
+		err = ErrSealed
+	case r.closed || r.active != nil:
+		err = ErrBusy
+	default:
+		r.sealed = true // before mark, so nothing starts while it runs
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := mark(); err != nil {
+		r.mu.Lock()
+		r.sealed = false
+		r.mu.Unlock()
+		return err
+	}
+	r.Changed()
+	return nil
+}
+
+// Sealed reports whether a restore waits for the next start of core, so that nothing may write the user's data.
+func (r *Runner) Sealed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sealed
+}
+
+// Start runs work in its own goroutine, or answers ErrBusy or ErrSealed. report may be called often. data.changed is
+// published at the start, at most 4 times a second while it runs, and at the end.
 func (r *Runner) Start(kind Kind, work func(ctx context.Context, report func(done, total int64)) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.sealed {
+		return ErrSealed
+	}
 	if r.closed || r.active != nil {
 		return ErrBusy
 	}
@@ -215,11 +296,26 @@ func (r *Runner) publishLocked() {
 
 // publish is called with mu held, so the events arrive in the order of what they say.
 func (r *Runner) publish() {
-	job, err := json.Marshal(r.last)
-	if err != nil {
-		panic(fmt.Sprintf("datajob: marshal job: %v", err)) // plain fields only
+	b := r.body()
+	e := event.DataChanged{LastRestore: b.LastRestore}
+	if b.Job != nil {
+		e.Job = raw(b.Job)
 	}
-	r.events.Publish("system", event.DataChanged{Job: job})
+	if b.Staged != nil {
+		e.Staged = raw(b.Staged)
+	}
+	if b.Previous != nil {
+		e.Previous = raw(b.Previous)
+	}
+	r.events.Publish("system", e)
+}
+
+func raw(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("datajob: marshal %T: %v", v, err)) // plain fields only
+	}
+	return data
 }
 
 // withoutPaths is err's text without the paths that the file errors in it name: those say where the user keeps things.

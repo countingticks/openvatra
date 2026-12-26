@@ -191,9 +191,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("lock data folder: %w", err)
 	}
 	defer lock.Close()
-	// Before the database opens: the leftover is a whole copy of it.
+	// Before anything opens a file of the data folder. Fatal when it can't be finished or taken back: the folder may hold
+	// the files of two backups then, and the next start goes on.
+	restore, err := backup.Finish(*dataDir, time.Now(), logger)
+	if err != nil {
+		return err
+	}
+	// Before the database opens: the leftovers are whole copies of it.
 	if err := backup.RemoveLeftovers(*dataDir); err != nil {
-		logger.Warn("could not remove what an unfinished backup left", "err", errors.Unwrap(err))
+		logger.Warn("could not remove what an unfinished backup or restore left", "err", err)
 	}
 
 	// stop is the single "please exit" signal; /shutdown and the parent's exit fire it.
@@ -230,7 +236,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 	var chatStore *store.Store
 	var cfgDB config.DB // an untyped nil without a database, never a nil *store.Store inside the interface
 	eventLog := event.MemoryLog(bus)
-	if db, err := store.Open(*dataDir, bus); err != nil {
+	db, err := store.Open(*dataDir, bus)
+	if restore == backup.Done && (err != nil || db.ReadOnly() != nil) {
+		logger.Error("the restored database doesn't open; putting the data from before back", "err", err)
+		if err == nil {
+			db.Close()
+		}
+		if err := backup.Revert(*dataDir, time.Now(), logger); err != nil {
+			return err
+		}
+		restore = backup.Failed
+		db, err = store.Open(*dataDir, bus)
+	}
+	if err != nil {
 		logger.Error("open chat database", "err", err)
 	} else {
 		defer db.Close()
@@ -573,7 +591,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		chatService = chats.New(chats.Config{Store: chatStore, Engine: engine, Config: cfg, Models: lc.Models, Files: files,
 			ForgetCache: lc.ForgetChat, Logger: logger})
 		backups = backup.New(backup.Config{DataDir: *dataDir, Version: version, Store: chatStore, DiskFree: hw.DiskFree,
-			Logger: logger})
+			Check: cfg.Check, Logger: logger})
 		projectService = projects.New(projects.Config{Store: chatStore, Chats: chatService, Files: files, Logger: logger})
 		scheduler = fifo
 		// Before Recover, which would mark an open run of one interrupted.
@@ -598,6 +616,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}()
 	}
 	jobs := datajob.New(eventLog, logger)
+	jobs.Describe(func(b *datajob.DataBody) {
+		b.LastRestore = string(restore)
+		if backups != nil {
+			b.Staged, b.Previous = backups.State()
+		}
+	})
 	// Deferred after the engine, the index and the store, so it runs before them: a job reads what they close.
 	defer jobs.Close()
 	// The side panel browser's way out; it listens only while main asks for it.
@@ -639,6 +663,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	local.Apply()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
+	if backups != nil {
+		go cleanReplaced(ctx, backups, jobs.Changed, time.Hour, logger)
+	}
 
 	select {
 	case err := <-serveErr:

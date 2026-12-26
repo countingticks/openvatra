@@ -1582,6 +1582,36 @@
                 "type": "null"
               }
             ]
+          },
+          "lastRestore": {
+            "description": "what this start of core did about a confirmed restore or undo; absent = there was none",
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "previous": {
+            "description": "what the last restore replaced; absent = nothing to undo",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Previous"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "staged": {
+            "description": "a checked backup that waits for the user's confirmation",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Staged"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -1623,7 +1653,7 @@
       "DataFile": {
         "properties": {
           "path": {
-            "description": "an absolute path that ends in .zip; a file there is replaced once the new one is whole",
+            "description": "an absolute path that ends in .zip; a backup replaces a file there once the new one is whole",
             "type": "string"
           }
         },
@@ -3070,6 +3100,23 @@
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      },
+      "Previous": {
+        "properties": {
+          "restoredAt": {
+            "description": "Unix ms",
+            "type": "integer"
+          },
+          "until": {
+            "description": "Unix ms; deleted after it",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "restoredAt",
+          "until"
         ],
         "type": "object"
       },
@@ -4589,6 +4636,38 @@
         ],
         "type": "object"
       },
+      "Staged": {
+        "properties": {
+          "bytes": {
+            "type": "integer"
+          },
+          "chats": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "Unix ms",
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "projects": {
+            "type": "integer"
+          },
+          "prompts": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "createdAt",
+          "chats",
+          "projects",
+          "files",
+          "prompts",
+          "bytes"
+        ],
+        "type": "object"
+      },
       "StartDownload": {
         "properties": {
           "catalogId": {
@@ -5200,7 +5279,7 @@
                 }
               }
             },
-            "description": "Error. Codes: internal."
+            "description": "Error. Codes: internal, restore_pending."
           }
         },
         "summary": "Replace the local API key with a new one",
@@ -5242,7 +5321,7 @@
                 }
               }
             },
-            "description": "Error. Codes: bad_request, chat_not_found, attachment_too_large, attachment_type, attachment_empty, attachment_unreadable, chat_unavailable."
+            "description": "Error. Codes: bad_request, chat_not_found, attachment_too_large, attachment_type, attachment_empty, attachment_unreadable, chat_unavailable, restore_pending."
           }
         },
         "summary": "Upload a file to attach to a message; answers its metadata",
@@ -5319,7 +5398,7 @@
                 }
               }
             },
-            "description": "Error. Codes: attachment_not_found, attachment_in_use, chat_unavailable."
+            "description": "Error. Codes: attachment_not_found, attachment_in_use, chat_unavailable, restore_pending."
           }
         },
         "summary": "Delete an upload no sent message uses",
@@ -5529,7 +5608,7 @@
                 }
               }
             },
-            "description": "Error. Codes: catalog_unreachable, catalog_bad_signature, catalog_bad_file."
+            "description": "Error. Codes: catalog_unreachable, catalog_bad_signature, catalog_bad_file, restore_pending."
           }
         },
         "summary": "Check for a newer signed list of suggested models",
@@ -5564,7 +5643,7 @@
                 }
               }
             },
-            "description": "Error. Codes: unknown_catalog_entry, no_models_folder, outside_models_folder, not_installed, unload_timeout, trash_failed, internal."
+            "description": "Error. Codes: unknown_catalog_entry, no_models_folder, outside_models_folder, not_installed, unload_timeout, trash_failed, internal, restore_pending."
           }
         },
         "summary": "Move a downloaded model to the Recycle Bin",
@@ -5632,7 +5711,7 @@
                 }
               }
             },
-            "description": "Error. Codes: chat_unavailable."
+            "description": "Error. Codes: chat_unavailable, restore_pending."
           }
         },
         "summary": "Delete every temporary chat, stopping their answers first",
@@ -5667,7 +5746,7 @@
                 }
               }
             },
-            "description": "Error. Codes: chat_not_found, chat_unavailable."
+            "description": "Error. Codes: chat_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Delete a chat, stopping its answer first",
@@ -5808,7 +5887,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, model_not_found, project_not_found, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, model_not_found, project_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Rename a chat, change its model or options, pin or archive it, move it to a project, keep a temporary one",
@@ -5866,7 +5945,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Branch the chat from a finished answer: a new chat with the conversation up to it",
@@ -5924,7 +6003,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, compact_pending, nothing_to_compact, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, compact_pending, nothing_to_compact, chat_unavailable, restore_pending."
           }
         },
         "summary": "Summarise the chat's earlier messages now, keeping the last two turns",
@@ -6082,7 +6161,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, run_not_found, chat_busy, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, run_not_found, chat_busy, chat_unavailable, restore_pending."
           }
         },
         "summary": "Go back to a run: retract it and every later run, and answer its first input",
@@ -6222,7 +6301,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal, restore_pending."
           }
         },
         "summary": "Replace the api config section if rev is still current",
@@ -6330,7 +6409,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal, restore_pending."
           }
         },
         "summary": "Replace the catalog config section if rev is still current",
@@ -6438,7 +6517,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal, restore_pending."
           }
         },
         "summary": "Replace the chat config section if rev is still current",
@@ -6552,7 +6631,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal, restore_pending."
           }
         },
         "summary": "Replace the engine.llamaserver config section if rev is still current",
@@ -6666,7 +6745,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal, restore_pending."
           }
         },
         "summary": "Replace the provider.llamacpp config section if rev is still current",
@@ -6774,7 +6853,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal."
+            "description": "Error. Codes: invalid_request, invalid_config, config_conflict, config_unavailable, shell_only_field, internal, restore_pending."
           }
         },
         "summary": "Replace the search config section if rev is still current",
@@ -6809,7 +6888,7 @@
             "description": "Error."
           }
         },
-        "summary": "The backup, restore or import that runs, or how the last one ended",
+        "summary": "The backup, restore or import that runs, or how the last one ended, and what there is to restore or undo",
         "tags": [
           "data"
         ],
@@ -6848,7 +6927,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, data_busy, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, data_busy, chat_unavailable, restore_pending."
           }
         },
         "summary": "Write the chats, projects, files, prompts and settings to one file",
@@ -6877,6 +6956,123 @@
           }
         },
         "summary": "Cancel the running data job; answers once it has cleaned up",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "ui"
+      }
+    },
+    "/api/data/restore": {
+      "post": {
+        "operationId": "startRestore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusBody"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, bad_request, data_busy, chat_unavailable, restore_pending."
+          }
+        },
+        "summary": "Check a backup and unpack it beside the live data, which stays as it is until the restore is confirmed",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "shell"
+      }
+    },
+    "/api/data/restore/confirm": {
+      "post": {
+        "operationId": "confirmRestore",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: nothing_staged, data_busy, chat_unavailable, restore_pending."
+          }
+        },
+        "summary": "Put the checked backup in place at core's next start; the caller restarts core",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "shell"
+      }
+    },
+    "/api/data/restore/undo": {
+      "post": {
+        "operationId": "undoRestore",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: nothing_to_undo, data_busy, chat_unavailable, restore_pending."
+          }
+        },
+        "summary": "Put back what the last restore replaced at core's next start; the caller restarts core",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "shell"
+      }
+    },
+    "/api/data/staged": {
+      "delete": {
+        "operationId": "dropStagedRestore",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: restore_pending."
+          }
+        },
+        "summary": "Drop the checked backup",
         "tags": [
           "data"
         ],
@@ -6945,7 +7141,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, unknown_model, no_models_folder, models_folder_unwritable, already_installed, not_enough_space, hf_repo_not_found, hf_gated, hf_unreachable, hf_bad_answer, hf_rate_limited, hf_token_refused, hf_quant_not_found, hf_incomplete_model, downloads_unavailable, internal."
+            "description": "Error. Codes: invalid_request, bad_request, unknown_model, no_models_folder, models_folder_unwritable, already_installed, not_enough_space, hf_repo_not_found, hf_gated, hf_unreachable, hf_bad_answer, hf_rate_limited, hf_token_refused, hf_quant_not_found, hf_incomplete_model, downloads_unavailable, internal, restore_pending."
           }
         },
         "summary": "Queue a catalog model, the CUDA engine or a Hugging Face quant",
@@ -6987,7 +7183,7 @@
                 }
               }
             },
-            "description": "Error. Codes: unknown_model, no_download, internal."
+            "description": "Error. Codes: unknown_model, no_download, internal, restore_pending."
           }
         },
         "summary": "Cancel a download and drop its partial files",
@@ -7029,7 +7225,7 @@
                 }
               }
             },
-            "description": "Error. Codes: unknown_model, not_running, internal."
+            "description": "Error. Codes: unknown_model, not_running, internal, restore_pending."
           }
         },
         "summary": "Pause a download",
@@ -7071,7 +7267,7 @@
                 }
               }
             },
-            "description": "Error. Codes: unknown_model, no_download, no_models_folder, models_folder_unwritable, already_installed, not_enough_space, not_paused, internal."
+            "description": "Error. Codes: unknown_model, no_download, no_models_folder, models_folder_unwritable, already_installed, not_enough_space, not_paused, internal, restore_pending."
           }
         },
         "summary": "Resume a paused or failed download",
@@ -7408,7 +7604,7 @@
                 }
               }
             },
-            "description": "Error. Codes: internal."
+            "description": "Error. Codes: internal, restore_pending."
           }
         },
         "summary": "Remove the saved Hugging Face token",
@@ -7441,7 +7637,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_key, internal."
+            "description": "Error. Codes: invalid_key, internal, restore_pending."
           }
         },
         "summary": "Save the Hugging Face token, encrypted",
@@ -7651,7 +7847,7 @@
                 }
               }
             },
-            "description": "Error. Codes: model_not_found, model_busy, no_models_folder, outside_models_folder, unload_timeout, trash_failed, internal."
+            "description": "Error. Codes: model_not_found, model_busy, no_models_folder, outside_models_folder, unload_timeout, trash_failed, internal, restore_pending."
           }
         },
         "summary": "Move a model's files to the Recycle Bin",
@@ -7793,7 +7989,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, project_exists, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, project_exists, chat_unavailable, restore_pending."
           }
         },
         "summary": "Make a project",
@@ -7828,7 +8024,7 @@
                 }
               }
             },
-            "description": "Error. Codes: project_not_found, chat_unavailable."
+            "description": "Error. Codes: project_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Delete a project and all its chats, stopping their answers first",
@@ -7933,7 +8129,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, project_not_found, project_exists, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, project_not_found, project_exists, chat_unavailable, restore_pending."
           }
         },
         "summary": "Rename a project or change its instructions",
@@ -8042,7 +8238,7 @@
                 }
               }
             },
-            "description": "Error. Codes: bad_request, project_not_found, project_full, project_file_exists, attachment_too_large, attachment_type, attachment_empty, attachment_unreadable, chat_unavailable."
+            "description": "Error. Codes: bad_request, project_not_found, project_full, project_file_exists, attachment_too_large, attachment_type, attachment_empty, attachment_unreadable, chat_unavailable, restore_pending."
           }
         },
         "summary": "Add a text file to a project",
@@ -8085,7 +8281,7 @@
                 }
               }
             },
-            "description": "Error. Codes: project_not_found, attachment_not_found, chat_unavailable."
+            "description": "Error. Codes: project_not_found, attachment_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Remove a file from a project",
@@ -8157,7 +8353,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_prompt, prompt_exists."
+            "description": "Error. Codes: invalid_request, bad_prompt, prompt_exists, restore_pending."
           }
         },
         "summary": "Save a new prompt",
@@ -8192,7 +8388,7 @@
                 }
               }
             },
-            "description": "Error. Codes: prompt_not_found, trash_failed."
+            "description": "Error. Codes: prompt_not_found, trash_failed, restore_pending."
           }
         },
         "summary": "Move a prompt's file to the Recycle Bin",
@@ -8265,7 +8461,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_prompt, prompt_not_found, prompt_exists."
+            "description": "Error. Codes: invalid_request, bad_prompt, prompt_not_found, prompt_exists, restore_pending."
           }
         },
         "summary": "Change or rename a prompt",
@@ -8307,7 +8503,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, run_not_found, model_not_found, no_chat_model, chat_busy, attachment_not_found, model_no_vision, project_not_found, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, chat_not_found, run_not_found, model_not_found, no_chat_model, chat_busy, attachment_not_found, model_no_vision, project_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Send a message: to a new chat, or to a chat by id",
@@ -8384,7 +8580,7 @@
                 }
               }
             },
-            "description": "Error. Codes: run_not_found, run_not_interrupted, chat_unavailable."
+            "description": "Error. Codes: run_not_found, run_not_interrupted, chat_unavailable, restore_pending."
           }
         },
         "summary": "Continue a run that a restart cut off",
@@ -8419,7 +8615,7 @@
                 }
               }
             },
-            "description": "Error. Codes: run_not_found, chat_unavailable."
+            "description": "Error. Codes: run_not_found, chat_unavailable, restore_pending."
           }
         },
         "summary": "Stop a run, keeping the answer so far",
@@ -8492,7 +8688,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, internal."
+            "description": "Error. Codes: invalid_request, internal, restore_pending."
           }
         },
         "summary": "Remove a search provider's saved key",
@@ -8550,7 +8746,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, invalid_key, internal."
+            "description": "Error. Codes: invalid_request, invalid_key, internal, restore_pending."
           }
         },
         "summary": "Save a search provider's key, encrypted",
@@ -8624,7 +8820,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, attachment_type, source_missing, attachment_too_large, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, attachment_type, source_missing, attachment_too_large, chat_unavailable, restore_pending."
           }
         },
         "summary": "Register a file the user picked; its id lasts until core stops",
@@ -8723,7 +8919,7 @@
                 }
               }
             },
-            "description": "Error. Codes: invalid_request, bad_request, attachment_not_found, source_missing, source_changed, attachment_too_large, chat_unavailable."
+            "description": "Error. Codes: invalid_request, bad_request, attachment_not_found, source_missing, source_changed, attachment_too_large, chat_unavailable, restore_pending."
           }
         },
         "summary": "Remember where an attached file is on disk",
