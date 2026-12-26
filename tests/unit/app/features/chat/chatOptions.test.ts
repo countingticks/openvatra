@@ -4,6 +4,7 @@ import {
   answerSampling,
   defaultChatOptions,
   effortFor,
+  forModel,
   newChatOptions,
   parseChatOptions,
   sameOptions,
@@ -23,6 +24,22 @@ describe('parseChatOptions', () => {
 
   it('rejects search: "yes"', () => {
     expect(parseChatOptions(JSON.stringify({ ...valid, search: 'yes' }))).toBeNull()
+  })
+
+  it('keeps a persona', () => {
+    const stored = { ...valid, persona: 'tutor' }
+    expect(parseChatOptions(JSON.stringify(stored))).toEqual(stored)
+  })
+
+  it.each([
+    ['a draft stored without the field', valid],
+    ['an empty one', { ...valid, persona: '' }]
+  ])('reads %s as no persona', (_name, stored) => {
+    expect(parseChatOptions(JSON.stringify(stored))).toEqual(valid)
+  })
+
+  it.each([1, null, ['tutor']])('rejects persona: %j', (persona) => {
+    expect(parseChatOptions(JSON.stringify({ ...valid, persona }))).toBeNull()
   })
 
   it.each([
@@ -190,5 +207,28 @@ describe('answerSampling', () => {
     ['no model', undefined]
   ])('gives nothing for %s', (_name, model) => {
     expect(answerSampling(model, { thinking: true })).toEqual({})
+  })
+})
+
+describe('persona', () => {
+  const base = { ...defaultChatOptions }
+
+  it.each([
+    ['absent and absent', {}, {}, true],
+    ['absent and empty', {}, { persona: '' }, true],
+    ['the same name', { persona: 'tutor' }, { persona: 'tutor' }, true],
+    ['another name', { persona: 'tutor' }, { persona: 'editor' }, false],
+    ['a name and none', { persona: 'tutor' }, {}, false]
+  ])('compares %s', (_name, a, b, same) => {
+    expect(sameOptions({ ...base, ...a }, { ...base, ...b })).toBe(same)
+  })
+
+  it('is kept when the model changes', () => {
+    expect(forModel({ ...base, persona: 'tutor' }, { efforts: { m: 'high' } }, 'm').persona).toBe('tutor')
+  })
+
+  it('is never there in a new chat', () => {
+    const lastOptions = { thinking: true, effort: 'low', preset: 'default', persona: 'tutor' } as const
+    expect(newChatOptions({ lastOptions }, 'm')).not.toHaveProperty('persona')
   })
 })

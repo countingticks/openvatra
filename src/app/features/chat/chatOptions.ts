@@ -67,7 +67,7 @@ function setFields(sampling: ChatSampling | null | undefined): [string, number][
   })
 }
 
-/** The four keys and an optional search flag, or null for anything else: storage can hold what an older or hand-edited build wrote. */
+/** The four keys, with search, sampling and persona where set, or null for anything else: storage can hold what an older or hand-edited build wrote. */
 export function parseChatOptions(raw: string | null): ChatOptions | null {
   if (raw === null) return null
   let value: unknown
@@ -77,7 +77,10 @@ export function parseChatOptions(raw: string | null): ChatOptions | null {
     return null
   }
   if (typeof value !== 'object' || value === null) return null
-  const { thinking, effort, preset, instructions, search, sampling } = value as Record<string, unknown>
+  const { thinking, effort, preset, instructions, search, sampling, persona } = value as Record<
+    string,
+    unknown
+  >
   if (
     typeof thinking !== 'boolean' ||
     typeof effort !== 'string' ||
@@ -85,7 +88,8 @@ export function parseChatOptions(raw: string | null): ChatOptions | null {
     typeof preset !== 'string' ||
     !presets.includes(preset) ||
     typeof instructions !== 'string' ||
-    (search !== undefined && typeof search !== 'boolean')
+    (search !== undefined && typeof search !== 'boolean') ||
+    (persona !== undefined && typeof persona !== 'string')
   ) {
     return null
   }
@@ -100,6 +104,7 @@ export function parseChatOptions(raw: string | null): ChatOptions | null {
     preset,
     instructions,
     ...(search === undefined ? {} : { search }),
+    ...(persona ? { persona } : {}),
     ...(parsed !== null && setFields(parsed).length > 0 ? { sampling: parsed } : {})
   } as ChatOptions
 }
@@ -130,6 +135,7 @@ export function sameOptions(a: ChatOptions, b: ChatOptions): boolean {
     a.preset === b.preset &&
     a.instructions === b.instructions &&
     (a.search ?? false) === (b.search ?? false) &&
+    (a.persona ?? '') === (b.persona ?? '') &&
     sameSampling(a.sampling, b.sampling)
   )
 }
