@@ -108,6 +108,19 @@ func TestRejectsMissingOrWrongToken(t *testing.T) {
 	}
 }
 
+func TestNoAnswerIsKeptInTheWindowsCache(t *testing.T) {
+	f := newGate(t)
+	for name, q := range map[string]gateReq{
+		"an answer": {path: "/v1/models"},
+		"a refusal": {path: "/v1/models", noAuth: true},
+		"a page":    {path: "/v1/models", origin: testOrigin},
+	} {
+		if got := f.send(q).Header().Values("Cache-Control"); len(got) != 1 || got[0] != "no-store" {
+			t.Errorf("%s: Cache-Control = %q", name, got)
+		}
+	}
+}
+
 func TestHealthAnswersWithoutAToken(t *testing.T) {
 	if rec := newGate(t).send(gateReq{path: "/health", noAuth: true}); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d %s, want 200", rec.Code, rec.Body.String())

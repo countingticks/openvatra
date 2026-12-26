@@ -1,5 +1,5 @@
 import { execFile } from 'child_process'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { promisify } from 'util'
@@ -93,6 +93,18 @@ const hasFiles = (chatId: string): Promise<boolean> =>
     () => false
   )
 
+/** The files of the profile that hold the text, in the database, the logs, the window's storage and its cache. */
+async function filesWith(text: string): Promise<string[]> {
+  const found: string[] = []
+  for (const entry of await readdir(userDataDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath, entry.name)
+    const bytes = await readFile(path).catch(() => Buffer.alloc(0)) // a lock file, or one that is gone by now
+    if (bytes.includes(text) || bytes.includes(text, 0, 'utf16le')) found.push(path.slice(userDataDir.length))
+  }
+  return found
+}
+
 /** Looks for text in the sidebar's search and says how many chats have it. */
 async function expectFound(text: string, count: number): Promise<void> {
   const button = page.getByRole('button', { name: 'Search chats' })
@@ -164,13 +176,16 @@ test('one with a file is in no list, and is gone with its file once another chat
   await expect(rows()).toHaveCount(1)
 })
 
-test('one that is open when the app closes is gone at the next start, which opens a new chat', async () => {
+test('one that is open when the app closes leaves none of its words, and the next start opens a new chat', async () => {
   await page.getByRole('button', { name: 'New chat', exact: true }).click()
   await toggle().click()
   const chatId = await ask('a giraffe question')
   expect(await statusOf(chatId)).toBe(200)
 
   await app.close()
+  await expect.poll(() => filesWith('zebra question'), { timeout: 20_000 }).toEqual([])
+  await expect.poll(() => filesWith('giraffe question'), { timeout: 20_000 }).toEqual([])
+  expect(await filesWith('ordinary question')).not.toEqual([])
   await launch()
 
   await expect(box()).toHaveAttribute('placeholder', 'Ask anything…')

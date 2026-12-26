@@ -202,6 +202,11 @@ function start(): void {
       (contents) => browserSession?.owns(contents.session) ?? false
     )
 
+    // Core's answers aren't cached; versions before 2026-12-26 left the text of chats there, deleted ones too.
+    void session.defaultSession
+      .clearCache()
+      .catch((error: unknown) => log.warn('Could not clear the cache', error))
+
     // No Electron menu: the app draws its own (≡ in the title bar), and Alt must reach it instead of revealing a
     // hidden native menu bar. Editing shortcuts (Ctrl+C/V/Z…) are handled by Chromium itself, menu or not.
     Menu.setApplicationMenu(null)
