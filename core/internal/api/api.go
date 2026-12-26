@@ -16,6 +16,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/downloads"
 	"github.com/countingticks/openvatra/core/internal/event"
 	"github.com/countingticks/openvatra/core/internal/fit"
+	"github.com/countingticks/openvatra/core/internal/importer"
 	"github.com/countingticks/openvatra/core/internal/models"
 	"github.com/countingticks/openvatra/core/internal/projects"
 	"github.com/countingticks/openvatra/core/internal/prompts"
@@ -58,13 +59,14 @@ type Deps struct {
 	Prompts  *prompts.Service // nil only in tests that do not call the prompt routes
 	// Attachments is nil without a writable database: the attachment routes answer 503.
 	Attachments *attachments.Service
-	FileIndex   FileIndex       // nil = no project file has anything left to index
-	OCR         PageReader      // nil only in tests that do not call the route
-	Search      Search          // nil only in tests that do not call the search routes
-	Data        *datajob.Runner // nil only in tests that do not call the data routes
-	Backup      *backup.Service // nil without a writable database: a backup answers 503
-	Sched       sched.Scheduler // the /v1 chat route takes a lease from it; nil = no lease
-	Logger      *slog.Logger    // nil = discard
+	FileIndex   FileIndex         // nil = no project file has anything left to index
+	OCR         PageReader        // nil only in tests that do not call the route
+	Search      Search            // nil only in tests that do not call the search routes
+	Data        *datajob.Runner   // nil only in tests that do not call the data routes
+	Backup      *backup.Service   // nil without a writable database: a backup answers 503
+	Import      *importer.Service // nil without a writable database: an import answers 503
+	Sched       sched.Scheduler   // the /v1 chat route takes a lease from it; nil = no lease
+	Logger      *slog.Logger      // nil = discard
 
 	// CatalogRefresh checks for a newer list of suggested models; nil only in tests that do not call the route.
 	CatalogRefresh CatalogRefresh
@@ -127,7 +129,7 @@ func routes(d Deps, t *tokens) []Route {
 	routes = append(routes, searchRoutes(d.Search)...)
 	routes = append(routes, localAPIRoutes(d.LocalAPI)...)
 	routes = append(routes, browserRoutes(d.Relay)...)
-	routes = append(routes, dataRoutes(d.Data, d.Backup)...)
+	routes = append(routes, dataRoutes(d.Data, d.Backup, d.Import)...)
 	routes = append(routes,
 		Raw(http.MethodGet, "/v1/models", UI, "openaiModels", "List the models on disk, OpenAI style",
 			modelList(d.ListModels)).

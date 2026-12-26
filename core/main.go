@@ -39,6 +39,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/hf"
 	"github.com/countingticks/openvatra/core/internal/host"
 	"github.com/countingticks/openvatra/core/internal/hw"
+	"github.com/countingticks/openvatra/core/internal/importer"
 	"github.com/countingticks/openvatra/core/internal/logs"
 	"github.com/countingticks/openvatra/core/internal/models"
 	"github.com/countingticks/openvatra/core/internal/ocr"
@@ -568,6 +569,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	var engine *runengine.Engine
 	var projectService *projects.Service
 	var backups *backup.Service
+	var imports *importer.Service
 	// Untyped nils without a database, never a nil pointer inside the interface.
 	var scheduler sched.Scheduler
 	var fileIndex api.FileIndex
@@ -592,6 +594,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			ForgetCache: lc.ForgetChat, Logger: logger})
 		backups = backup.New(backup.Config{DataDir: *dataDir, Version: version, Store: chatStore, DiskFree: hw.DiskFree,
 			Check: cfg.Check, Logger: logger})
+		imports = importer.New(importer.Config{Store: chatStore, Logger: logger})
 		projectService = projects.New(projects.Config{Store: chatStore, Chats: chatService, Files: files, Logger: logger})
 		scheduler = fifo
 		// Before Recover, which would mark an open run of one interrupted.
@@ -634,7 +637,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Token: token, Origins: origins, Port: actualPort, Version: version, Shutdown: stop, ListModels: listModels, Choose: choose, Fit: fitAt, Resident: lc, Upstream: lc,
 		Config: cfg, Hardware: hardware, Catalog: cat, Removal: remover, Downloads: dl, Engines: engines, HF: hfClient, HFToken: tokens,
 		Log: eventLog, Chats: chatService, Runs: engine, Projects: projectService, Prompts: savedPrompts, Attachments: files, FileIndex: fileIndex, OCR: ocr.New(*tesseractDir, logger), Search: searcher, Sched: scheduler,
-		Logger: logger, CatalogRefresh: refresher, Relay: relay, Data: jobs, Backup: backups,
+		Logger: logger, CatalogRefresh: refresher, Relay: relay, Data: jobs, Backup: backups, Import: imports,
 	}
 	// The opt-in local OpenAI API: its own listener and key, following the api section (decision 12).
 	keys := api.NewAPIKeys(*dataDir, logger)

@@ -20,7 +20,7 @@ func (e *Engine) CheckSpec(s Spec) (Spec, error) {
 		return Spec{}, ErrBadTemporary
 	}
 	if s.Profile == "" {
-		s.Profile = defaultProfile
+		s.Profile = DefaultProfile
 	}
 	quotesBad, replied := false, false
 	if len(s.Quotes) > 0 {

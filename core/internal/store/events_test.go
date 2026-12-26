@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"slices"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -265,6 +266,9 @@ func TestReadOnlyStoreReadsButDoesNotWrite(t *testing.T) {
 		!errors.Is(err, event.ErrUnavailable) {
 		t.Fatalf("append streams: built %v, err %v", built, err)
 	}
+	if err := s.AppendQuiet(ctx, quietChat("a", 1, 2, 3)); !errors.Is(err, event.ErrUnavailable) {
+		t.Fatalf("append quietly: %v", err)
+	}
 	if got, err := s.Log().Read(ctx, 0, event.Filter{}, 10); err != nil || len(got) != 1 {
 		t.Fatalf("read = %+v, %v", got, err)
 	}
@@ -399,6 +403,76 @@ func TestAppendStreamsOfEmptyBatchesWritesNothing(t *testing.T) {
 	}
 	if info := must(s.Log().Info(ctx)); info.Head != 0 {
 		t.Fatalf("head = %d", info.Head)
+	}
+}
+
+// quietChat is a finished chat of one turn, asked and answered at those times.
+func quietChat(chatID string, created, asked, answered int64) []TimedPayload {
+	runID := "run:" + NewID()
+	return []TimedPayload{
+		{"chat:" + chatID, created, event.ChatCreated{Model: "m1", Profile: "chat"}},
+		{"chat:" + chatID, created, event.ChatTitled{Title: "Sourdough", Source: "user"}},
+		{runID, asked, event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "import", RequestID: "import:" + chatID}},
+		{runID, asked, event.InputReceived{ChatID: chatID, Text: "How long does it rise?", RequestID: "import:" + chatID}},
+		{runID, answered, answer(chatID, "Overnight in the fridge.", false)},
+		{runID, answered, event.RunFinished{ChatID: chatID, State: "done"}},
+	}
+}
+
+func TestAppendQuietKeepsTheTimesFillsTheViewsAndPublishesNothing(t *testing.T) {
+	s, bus := newEventStore(t)
+	_, ch, cancel := bus.Subscribe(event.Filter{})
+	defer cancel()
+	if err := s.AppendQuiet(ctx, quietChat("a", 1000, 2000, 3000)); err != nil {
+		t.Fatal(err)
+	}
+	c := readChat(t, s, "a")
+	if c.CreatedAt != 1000 || c.UpdatedAt != 3000 || c.Title != "Sourdough" || c.ActiveRun != "" || c.LastSeq != 6 {
+		t.Errorf("chat = %+v, want it made at 1000, updated at 3000 and with no open run", c)
+	}
+	msgs, runs, _, err := s.Transcript(ctx, "a")
+	if err != nil || len(msgs) != 2 || msgs[0].CreatedAt != 2000 || msgs[1].CreatedAt != 3000 {
+		t.Errorf("messages = %+v, %v", msgs, err)
+	}
+	if len(runs) != 1 || runs[0].Origin != "import" || runs[0].State != "done" || runs[0].CreatedAt != 2000 || runs[0].FinishedAt != 3000 {
+		t.Errorf("runs = %+v", runs)
+	}
+	var times []int64
+	for i, e := range must(s.Log().Read(ctx, 0, event.Filter{}, 10)) {
+		times = append(times, e.Time)
+		if e.Seq != int64(i+1) {
+			t.Errorf("event %d has seq %d", i, e.Seq)
+		}
+	}
+	if want := []int64{1000, 1000, 2000, 2000, 3000, 3000}; !slices.Equal(times, want) {
+		t.Errorf("event times = %v, want %v", times, want)
+	}
+	if got := hitIDs(search(t, s, "fridge")); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("search found %v", got)
+	}
+	// The bus delivers before an append returns, so an event of the import would come before this one.
+	last := must(s.Log().Append(ctx, "system", event.ChatsImported{Count: 1}))
+	if got := <-ch; got.Seq != last[0].Seq || got.Type != "chats.imported" {
+		t.Errorf("published %+v, want only chats.imported", got)
+	}
+}
+
+func TestAppendQuietErrorLeavesNoRow(t *testing.T) {
+	s, _ := newEventStore(t)
+	boom := errors.New("boom")
+	s.AddProjector(fakeProjector(func(_ *sql.Tx, e event.Event) error {
+		if e.Type == "run.finished" {
+			return boom
+		}
+		return nil
+	}))
+	if err := s.AppendQuiet(ctx, quietChat("a", 1000, 2000, 3000)); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, table := range []string{"events", "chats", "runs", "messages", "requests", "messages_fts"} {
+		if n := row(t, s, "SELECT count(*) FROM "+table); n != "[0]" {
+			t.Errorf("%s has %s rows, want none", table, n)
+		}
 	}
 }
 

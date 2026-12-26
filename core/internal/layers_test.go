@@ -64,6 +64,7 @@ var layers = map[string]pkg{
 	"fit":         {layer: application},
 	"hf":          {layer: application},
 	"hw":          {layer: application},
+	"importer":    {layer: application},
 	"models":      {layer: application},
 	"profile":     {layer: application},
 	"projects":    {layer: application},

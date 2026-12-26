@@ -155,6 +155,14 @@ type ChatTemporary struct {
 
 func (ChatTemporary) EventType() Type { return Type{Name: "chat.temporary", V: 1, Class: Durable} }
 
+// ChatsImported goes on system after an import that added chats. Their own events are stored but never published, so
+// this one makes the window read the list again.
+type ChatsImported struct {
+	Count int `json:"count"`
+}
+
+func (ChatsImported) EventType() Type { return Type{Name: "chats.imported", V: 1, Class: Durable} }
+
 // ProjectCreated starts a project on project:<id>.
 type ProjectCreated struct {
 	Name string `json:"name"`
@@ -182,7 +190,7 @@ type RunQueued struct {
 	ChatID    string `json:"chatId"`
 	Profile   string `json:"profile"`
 	Model     string `json:"model"`
-	Origin    string `json:"origin" enum:"user,branch"`
+	Origin    string `json:"origin" enum:"user,branch,import"`
 	RequestID string `json:"requestId"`
 	Action    string `json:"action,omitempty" enum:"compact" doc:"compact: a compact-only run; absent = ask"`
 }
@@ -583,7 +591,7 @@ func (DataChanged) EventType() Type { return Type{Name: "data.changed", V: 1, Cl
 var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
 	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, ChatBranched{}, TurnRetracted{}, ChatDeleted{},
-	ChatPinned{}, ChatArchived{}, ChatProject{}, ChatTemporary{}, ChatContext{},
+	ChatPinned{}, ChatArchived{}, ChatProject{}, ChatTemporary{}, ChatsImported{}, ChatContext{},
 	ProjectCreated{}, ProjectUpdated{}, ProjectDeleted{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},

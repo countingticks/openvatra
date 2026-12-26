@@ -1,0 +1,103 @@
+[
+  {
+    "id": "chosen",
+    "title": "The branch that was open",
+    "create_time": 1700000000,
+    "current_node": "a2",
+    "mapping": {
+      "root": { "id": "root", "message": null, "parent": null, "children": ["q"] },
+      "q": {
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000001,
+          "content": { "content_type": "text", "parts": ["Question"] }
+        },
+        "parent": "root",
+        "children": ["a1", "a2", "a3"]
+      },
+      "a1": {
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000002,
+          "content": { "content_type": "text", "parts": ["First try"] }
+        },
+        "parent": "q",
+        "children": []
+      },
+      "a2": {
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000003,
+          "content": { "content_type": "text", "parts": ["Second try"] }
+        },
+        "parent": "q",
+        "children": []
+      },
+      "a3": {
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000004,
+          "content": { "content_type": "text", "parts": ["Third try"] }
+        },
+        "parent": "q",
+        "children": []
+      }
+    }
+  },
+  {
+    "id": "newest",
+    "title": "No open branch",
+    "create_time": 1700000000,
+    "current_node": "gone",
+    "mapping": {
+      "q": {
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000001,
+          "content": { "content_type": "text", "parts": ["Question"] }
+        },
+        "parent": null
+      },
+      "z": {
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000002,
+          "content": { "content_type": "text", "parts": ["First try"] }
+        },
+        "parent": "q"
+      },
+      "a": {
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000003,
+          "content": { "content_type": "text", "parts": ["Second try"] }
+        },
+        "parent": "q"
+      }
+    }
+  },
+  {
+    "id": "loop",
+    "title": "A loop",
+    "create_time": 1700000000,
+    "current_node": "a",
+    "mapping": {
+      "q": {
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000001,
+          "content": { "content_type": "text", "parts": ["Question"] }
+        },
+        "parent": "a"
+      },
+      "a": {
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000002,
+          "content": { "content_type": "text", "parts": ["Answer"] }
+        },
+        "parent": "q"
+      }
+    }
+  }
+]

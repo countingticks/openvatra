@@ -1,0 +1,75 @@
+[
+  {
+    "id": "files",
+    "title": "Files and pictures",
+    "create_time": 1700000000,
+    "current_node": "a3",
+    "mapping": {
+      "q1": {
+        "parent": null,
+        "message": {
+          "author": { "role": "user" },
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              {
+                "content_type": "image_asset_pointer",
+                "asset_pointer": "file-service://file-1",
+                "width": 10,
+                "height": 10
+              },
+              { "content_type": "image_asset_pointer", "asset_pointer": "file-service://file-2" },
+              "What do you think?"
+            ]
+          },
+          "metadata": {
+            "attachments": [
+              { "id": "file-3", "name": "plan.pdf", "mime_type": "application/pdf", "size": 1000 },
+              { "id": "file-1", "name": "front.png", "mime_type": "image/png" },
+              { "id": "file-2", "name": "back.png", "mimeType": "image/png" }
+            ]
+          }
+        }
+      },
+      "a1": {
+        "parent": "q1",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "text", "parts": ["Good."] }
+        }
+      },
+      "q2": {
+        "parent": "a1",
+        "message": {
+          "author": { "role": "user" },
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [{ "content_type": "image_asset_pointer" }]
+          }
+        }
+      },
+      "a2": {
+        "parent": "q2",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "text", "parts": ["A cat."] }
+        }
+      },
+      "q3": {
+        "parent": "a2",
+        "message": {
+          "author": { "role": "user" },
+          "content": { "content_type": "text", "parts": [""] },
+          "metadata": { "attachments": [{ "name": "notes.txt" }] }
+        }
+      },
+      "a3": {
+        "parent": "q3",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "text", "parts": ["Notes."] }
+        }
+      }
+    }
+  }
+]

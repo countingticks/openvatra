@@ -297,6 +297,26 @@ func TestEventsCatchUpAcrossPages(t *testing.T) {
 	expectNoEvent(t, events)
 }
 
+func TestEventsTooFarBehindStartOver(t *testing.T) {
+	log := storeLogWithBuffer(t, 8192)
+	appendConfig(t, log, "system", 5001)
+	srv := eventsServer(t, log)
+	info := logInfo(t, log)
+
+	near := openStream(t, srv, "after=1&log="+info.ID, false)
+	if got := nextEvent(t, near); got != helloFrame(info.ID, 5001, false) {
+		t.Fatalf("5,000 behind: hello = %q", got)
+	}
+	expectSeqs(t, near, 1, 5001)
+
+	far := openStream(t, srv, "after=0&log="+info.ID, false)
+	if got := nextEvent(t, far); got != helloFrame(info.ID, 5001, true) {
+		t.Fatalf("5,001 behind: hello = %q", got)
+	}
+	appendConfig(t, log, "system", 1)
+	expectSeqs(t, far, 5001, 5002) // straight after hello: no catch-up
+}
+
 func TestEventsAppendRacingTheAttachIsSentOnce(t *testing.T) {
 	// Room for every append: while the handler catches up it does not drain its channel, and a full one would end
 	// the stream (fell behind, tested on its own), which is not what this test is about.

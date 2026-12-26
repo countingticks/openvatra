@@ -1,0 +1,94 @@
+[
+  {
+    "conversation_id": "turns",
+    "title": "Turns",
+    "create_time": 1700000000,
+    "update_time": 1700000900,
+    "is_archived": true,
+    "default_model_slug": "gpt-default",
+    "current_node": "n7",
+    "mapping": {
+      "n0": {
+        "parent": null,
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000001,
+          "content": { "content_type": "text", "parts": ["Hello, how can I help?"] }
+        }
+      },
+      "n1": {
+        "parent": "n0",
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000002,
+          "content": { "content_type": "text", "parts": ["One"] }
+        }
+      },
+      "n2": {
+        "parent": "n1",
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000003,
+          "content": { "content_type": "text", "parts": ["Two"] }
+        }
+      },
+      "n3": {
+        "parent": "n2",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000004,
+          "content": { "content_type": "text", "parts": ["Let me look."] },
+          "metadata": { "model_slug": "gpt-4o" }
+        }
+      },
+      "n4": {
+        "parent": "n3",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000005,
+          "content": { "content_type": "text", "parts": ["Three"] }
+        }
+      },
+      "n5": {
+        "parent": "n4",
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000006,
+          "content": { "content_type": "text", "parts": ["Next"] }
+        }
+      },
+      "n6": {
+        "parent": "n5",
+        "message": {
+          "author": { "role": "assistant" },
+          "create_time": 1700000007,
+          "content": { "content_type": "text", "parts": ["Four"] }
+        }
+      },
+      "n7": {
+        "parent": "n6",
+        "message": {
+          "author": { "role": "user" },
+          "create_time": 1700000008,
+          "content": { "content_type": "text", "parts": ["Never answered"] }
+        }
+      }
+    }
+  },
+  {
+    "id": "empty",
+    "title": "Only a greeting",
+    "create_time": 1700000000,
+    "current_node": "n0",
+    "mapping": {
+      "n0": {
+        "parent": null,
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "text", "parts": ["Hello"] }
+        }
+      }
+    }
+  },
+  { "id": "null", "title": null, "mapping": null, "current_node": null }
+]

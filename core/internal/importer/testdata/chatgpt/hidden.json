@@ -1,0 +1,121 @@
+[
+  {
+    "id": "hidden",
+    "title": "What stays out",
+    "create_time": 1700000000,
+    "current_node": "n14",
+    "mapping": {
+      "n0": { "parent": null, "message": null },
+      "n1": {
+        "parent": "n0",
+        "message": {
+          "author": { "role": "system" },
+          "content": { "content_type": "text", "parts": ["OUT system"] }
+        }
+      },
+      "n2": {
+        "parent": "n1",
+        "message": {
+          "author": { "role": "user" },
+          "content": { "content_type": "text", "parts": ["OUT hidden"] },
+          "metadata": { "is_visually_hidden_from_conversation": true }
+        }
+      },
+      "n3": {
+        "parent": "n2",
+        "message": {
+          "author": { "role": "user" },
+          "content": { "content_type": "user_editable_context", "user_profile": "OUT", "text": "OUT profile" }
+        }
+      },
+      "n4": {
+        "parent": "n3",
+        "message": {
+          "author": { "role": "user" },
+          "recipient": "all",
+          "content": { "content_type": "text", "parts": ["Question"] }
+        }
+      },
+      "n5": {
+        "parent": "n4",
+        "message": {
+          "author": { "role": "assistant" },
+          "recipient": "python",
+          "content": { "content_type": "code", "language": "unknown", "text": "OUT tool call" }
+        }
+      },
+      "n6": {
+        "parent": "n5",
+        "message": {
+          "author": { "role": "tool", "name": "python" },
+          "recipient": "all",
+          "content": { "content_type": "execution_output", "text": "OUT tool result" }
+        }
+      },
+      "n7": {
+        "parent": "n6",
+        "message": {
+          "author": { "role": "assistant" },
+          "recipient": "all",
+          "content": {
+            "content_type": "thoughts",
+            "thoughts": [{ "content": "OUT" }],
+            "text": "OUT thoughts"
+          }
+        }
+      },
+      "n8": {
+        "parent": "n7",
+        "message": {
+          "author": { "role": "assistant" },
+          "recipient": "all",
+          "content": { "content_type": "reasoning_recap", "content": "OUT", "text": "OUT recap" }
+        }
+      },
+      "n9": {
+        "parent": "n8",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "model_editable_context", "text": "OUT memory" }
+        }
+      },
+      "n10": {
+        "parent": "n9",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "tether_browsing_display", "text": "OUT browsing" }
+        }
+      },
+      "n11": {
+        "parent": "n10",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "tether_quote", "text": "OUT quote" }
+        }
+      },
+      "n12": {
+        "parent": "n11",
+        "message": {
+          "author": { "role": "assistant" },
+          "content": { "content_type": "system_error", "text": "OUT error" }
+        }
+      },
+      "n13": {
+        "parent": "n12",
+        "message": {
+          "author": { "role": "assistant" },
+          "recipient": "all",
+          "content": { "content_type": "text", "parts": ["", " \n"] }
+        }
+      },
+      "n14": {
+        "parent": "n13",
+        "message": {
+          "author": { "role": "assistant" },
+          "recipient": "all",
+          "content": { "content_type": "text", "parts": ["Answer"] }
+        }
+      }
+    }
+  }
+]

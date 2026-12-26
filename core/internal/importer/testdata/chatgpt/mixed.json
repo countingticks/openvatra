@@ -1,0 +1,35 @@
+[
+  { "title": "Neither format" },
+  {
+    "id": "one",
+    "title": "One",
+    "create_time": 1700000000,
+    "current_node": "q",
+    "mapping": {
+      "q": {
+        "parent": null,
+        "message": {
+          "author": { "role": "user" },
+          "content": { "content_type": "text", "parts": ["Brackets ]}, and \"quotes\\\""] }
+        }
+      }
+    }
+  },
+  { "id": "wrong", "title": "A mapping of another shape", "mapping": ["q"] },
+  { "uuid": "claude", "name": "Claude's", "chat_messages": [] },
+  {
+    "id": "two",
+    "title": "Two",
+    "create_time": 1700000000,
+    "current_node": "q",
+    "mapping": {
+      "q": {
+        "parent": null,
+        "message": {
+          "author": { "role": "user" },
+          "content": { "content_type": "text", "parts": ["Second"] }
+        }
+      }
+    }
+  }
+]

@@ -1726,3 +1726,28 @@ func TestDeleteChatOfUnknownChatIsErrNotFoundAndAppendsNothing(t *testing.T) {
 		t.Errorf("head moved from %d to %d", before, after)
 	}
 }
+
+func TestFinishingARunReadsOnlyItsChatsMessages(t *testing.T) {
+	s, err := Open(t.TempDir(), event.NewBus(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.writer().Query("EXPLAIN QUERY PLAN "+skipCompact, "chat", "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var line string
+		if err := rows.Scan(&id, &parent, &unused, &line); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, line)
+	}
+	if want := []string{"SEARCH messages USING INDEX messages_chat (chat_id=?)"}; !slices.Equal(plan, want) {
+		t.Errorf("plan = %q, want %q", plan, want)
+	}
+}
