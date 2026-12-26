@@ -15,13 +15,19 @@ export function DeletePrompt({
   onDelete(): void
   onKeep(): void
 }): React.JSX.Element {
+  const box = useRef<HTMLDivElement>(null)
   const keep = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => keep.current?.focus({ preventScroll: true }), [])
+  useLayoutEffect(() => {
+    keep.current?.focus({ preventScroll: true })
+    // It is taller than the buttons it takes the place of; jsdom has no scrollIntoView.
+    box.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [])
 
   return (
     <div
+      ref={box}
       role="alert"
-      className="flex items-center gap-2 rounded-[10px] border border-border p-3 text-[13px] select-none"
+      className="flex scroll-mb-6 items-center gap-2 rounded-[10px] border border-border p-3 text-[13px] select-none"
     >
       <p className="min-w-0 flex-1 wrap-anywhere">
         Move “{name}” to the Recycle Bin?{persona && ' Chats that use it go on without it.'}

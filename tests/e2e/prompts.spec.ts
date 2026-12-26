@@ -113,7 +113,6 @@ test('long names, texts and questions fit, at the usual size and the smallest', 
     await row(long).click()
     await dialog().getByRole('button', { name: 'Delete…' }).click()
     const question = dialog().getByRole('alert')
-    await question.scrollIntoViewIfNeeded()
     // Not 1: Chromium's ratio comes out a hair under it for a box on fractional pixels.
     await expect(question).toBeInViewport({ ratio: 0.99 })
     expect(await question.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)

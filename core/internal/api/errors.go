@@ -79,7 +79,7 @@ var errorTable = []mapped{
 	{store.ErrProjectExists, http.StatusConflict, "project_exists", "There is already a project with this name."},
 	{projects.ErrBadProject, http.StatusBadRequest, "bad_request", ""},
 	{prompts.ErrNotFound, http.StatusNotFound, "prompt_not_found", "No prompt with that name."},
-	{prompts.ErrExists, http.StatusConflict, "prompt_exists", "There is already a prompt with this name."},
+	{prompts.ErrExists, http.StatusConflict, "prompt_exists", "There is already a prompt or persona with this name."},
 	{prompts.ErrBadPrompt, http.StatusBadRequest, "bad_prompt", ""},
 	{prompts.ErrTrash, http.StatusInternalServerError, "trash_failed", "The prompt couldn't be moved to the Recycle Bin."},
 	{attachments.ErrNotFound, http.StatusNotFound, "attachment_not_found", "No attachment with that id."},

@@ -348,7 +348,7 @@ describe('the prompt editor', () => {
   })
 
   it.each([
-    ['prompt_exists', 409, 'There is already a prompt with this name.'],
+    ['prompt_exists', 409, 'There is already a prompt or persona with this name.'],
     ['bad_prompt', 400, 'Windows keeps this name for itself.']
   ])("shows core's text under Name for %s", async (error, status, message) => {
     const { coreHttp } = await show([])
