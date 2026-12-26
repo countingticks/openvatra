@@ -298,6 +298,17 @@ export function Composer({
       const attached = await composerFiles.settled()
       // A temporary chat left while its files were uploading: the message is gone with it.
       if (isLeft(storage)) return
+      if (attached === null) {
+        // Those files were dropped with the switch. The message stays in its box instead of going without them.
+        const now = status(sentBox)
+        if (now.status === 'sending' && now.requestId === sending.requestId) {
+          fire(sentBox, {
+            type: 'failed',
+            message: 'Not sent: you left this chat while a file was uploading. Attach it again.'
+          })
+        }
+        return
+      }
       if (!hasText(text) && !hasReply && attached.length === 0) {
         fire(sentBox, { type: 'failed', message: 'No file could be attached.' })
         return

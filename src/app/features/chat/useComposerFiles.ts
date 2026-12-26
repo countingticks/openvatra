@@ -48,11 +48,14 @@ interface Uploaded {
 /** The chips, and the box they belong to. */
 interface Shown extends Box {
   files: ComposerFile[]
+  /** Counts the changes of box: the same one shown again has lost what was uploading. */
+  visit: number
 }
 
 /**
  * The chips of the message box for one chat: each file uploads as soon as it is added, the done ones are kept in
- * `storage` per chat (like the draft), and `settled` gives the ids a send needs once every upload has finished.
+ * `storage` per chat (like the draft), and `settled` gives the ids a send needs once every upload has finished, or null
+ * when another chat was shown meanwhile.
  */
 export function useComposerFiles(
   chatId: string | undefined,
@@ -62,7 +65,7 @@ export function useComposerFiles(
   add(files: File[]): void
   remove(key: string): void
   fill(forChatId: string | undefined, attachments: Attachment[]): void
-  settled(): Promise<Attachment[]>
+  settled(): Promise<Attachment[] | null>
   clear(forChatId: string | undefined): void
 } {
   const { files: platformFiles } = usePlatform()
@@ -75,7 +78,8 @@ export function useComposerFiles(
   const [shown, setShown] = useState<Shown>(() => ({
     key,
     storage,
-    files: parseAttachments(storage.get(key)).map(doneChip)
+    files: parseAttachments(storage.get(key)).map(doneChip),
+    visit: 0
   }))
   // The PDFs being read, by chip.
   const readings = useRef(new Map<string, AbortController>())
@@ -92,7 +96,8 @@ export function useComposerFiles(
     current = {
       key,
       storage,
-      files: same ? shown.files : parseAttachments(storage.get(key)).map(doneChip)
+      files: same ? shown.files : parseAttachments(storage.get(key)).map(doneChip),
+      visit: shown.visit + 1
     }
     setShown(current)
   }
@@ -230,12 +235,13 @@ export function useComposerFiles(
       commit(attachments.map(doneChip))
     },
     async settled() {
-      const forKey = latest.current.key
+      const { key: forKey, visit } = latest.current
       for (;;) {
         const running = pending.current.get(forKey)
         if (!running || running.size === 0) break
         await Promise.all([...running])
       }
+      if (latest.current.visit !== visit) return null
       return latest.current.files.flatMap((file) => (file.attachment ? [file.attachment] : []))
     },
     clear(forChatId) {
