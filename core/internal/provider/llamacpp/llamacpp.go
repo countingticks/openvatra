@@ -208,7 +208,7 @@ func (r *Provider) Acquire(ctx context.Context, kind provider.Kind, model string
 	if err != nil {
 		return "", nil, err
 	}
-	if err := r.beginCall(ctx, l, "", false); err != nil {
+	if err := r.beginCall(ctx, l, "", false, false); err != nil {
 		done()
 		return "", nil, err
 	}

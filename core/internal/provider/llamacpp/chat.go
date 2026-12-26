@@ -98,7 +98,7 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request, emit func
 		return provider.Result{}, err
 	}
 	defer release()
-	if err := p.beginCall(ctx, l, req.CacheKey, req.ChatFollows); err != nil {
+	if err := p.beginCall(ctx, l, req.CacheKey, req.Private, req.ChatFollows); err != nil {
 		return provider.Result{}, err
 	}
 	s, ok := &stream{emit: emit}, false

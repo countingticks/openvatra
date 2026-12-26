@@ -11,7 +11,7 @@ import (
 )
 
 func pieceLines(piece []Message) string {
-	r := CompactRequest("m", "", "SYS", "", "", piece, NewWindow(8192))
+	r := CompactRequest("m", "", false, "SYS", "", "", piece, NewWindow(8192))
 	return r.Messages[1].Parts[0].Text
 }
 
@@ -196,9 +196,9 @@ func TestCompactRequest(t *testing.T) {
 	w := NewWindow(8192)
 	piece := []Message{msg(1, "user", "hi"), msg(2, "assistant", "hello"), msg(3, "tool", "result")}
 
-	r := CompactRequest("m", "k", "SYS", "", "", piece, w)
+	r := CompactRequest("m", "k", true, "SYS", "", "", piece, w)
 	want := "Previous summary:\nnone\n\nConversation to summarise:\nUser: hi\n\nAssistant: hello\n\nTool: result\n\nWrite the new summary."
-	if r.Model != "m" || !r.NoThinking || !r.Summary || r.MaxOut != SummaryMax(w) || r.CacheKey != "k" || len(r.Messages) != 2 ||
+	if r.Model != "m" || !r.NoThinking || !r.Summary || r.MaxOut != SummaryMax(w) || r.CacheKey != "k" || !r.Private || len(r.Messages) != 2 ||
 		r.Messages[0].Role != "system" || r.Messages[0].Parts[0].Text != "SYS" || r.Messages[1].Role != "user" ||
 		r.Messages[1].Parts[0].Text != want {
 		t.Fatalf("request = %+v", r)
@@ -210,7 +210,7 @@ func TestCompactRequest(t *testing.T) {
 		if len(pieces) != 1 {
 			t.Fatalf("pieces = %d", len(pieces))
 		}
-		r := CompactRequest("m", "", "SYS", "", "", pieces[0], w)
+		r := CompactRequest("m", "", false, "SYS", "", "", pieces[0], w)
 		for _, m := range r.Messages {
 			if len(m.Parts) != 1 || m.Parts[0].Kind != provider.PartText {
 				t.Fatalf("parts = %+v", m.Parts)
@@ -221,12 +221,12 @@ func TestCompactRequest(t *testing.T) {
 		}
 	})
 
-	r = CompactRequest("m", "", "SYS", "OLD", "", piece, w)
+	r = CompactRequest("m", "", false, "SYS", "OLD", "", piece, w)
 	if !strings.HasPrefix(r.Messages[1].Parts[0].Text, "Previous summary:\nOLD\n\n") {
 		t.Fatalf("user = %q", r.Messages[1].Parts[0].Text)
 	}
 
-	r = CompactRequest("m", "", "SYS", "", "dates", piece, w)
+	r = CompactRequest("m", "", false, "SYS", "", "dates", piece, w)
 	if got := r.Messages[1].Parts[0].Text; !strings.HasSuffix(got, "Tool: result\n\nFocus the summary on: dates\n\nWrite the new summary.") {
 		t.Fatalf("user = %q", got)
 	}

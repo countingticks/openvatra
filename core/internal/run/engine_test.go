@@ -2117,6 +2117,39 @@ func TestCompaction(t *testing.T) {
 	})
 }
 
+func TestATemporaryChatsPromptsArePrivateUntilItIsKept(t *testing.T) {
+	// TestCompaction's long chat: the fourth input compacts before its answer.
+	f := newFixture(t, answer("a1"), answer("a2"), answer(long("a3", 700)), answer("SUMMARY ONE"), answer("a4"), answer("a5"))
+	f.size = 2048
+	chatID := store.NewID()
+	if _, err := f.store.Log().Append(bg, "chat:"+chatID,
+		event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{long("q1", 700), long("q2", 700), long("q3", 700), long("q4", 1200)} {
+		if _, fin := f.say(chatID, text); fin.State != "done" {
+			t.Fatalf("finished %+v", fin)
+		}
+	}
+	reqs := f.model.Requests()
+	if len(reqs) != 5 || !reqs[3].Summary {
+		t.Fatalf("%d requests, want 5 with the summary fourth", len(reqs))
+	}
+	for i, r := range reqs {
+		if !r.Private || r.CacheKey != chatID {
+			t.Errorf("request %d: Private %v, CacheKey %q, want true and the chat's id", i, r.Private, r.CacheKey)
+		}
+	}
+
+	if _, err := f.store.Log().Append(bg, "chat:"+chatID, event.ChatTemporary{}); err != nil {
+		t.Fatal(err)
+	}
+	f.say(chatID, "q5")
+	if last := f.model.Requests()[5]; last.Private || last.CacheKey != chatID {
+		t.Errorf("after it was kept: Private %v, CacheKey %q, want false and the chat's id", last.Private, last.CacheKey)
+	}
+}
+
 func TestCompactionAfterTheAnswer(t *testing.T) {
 	// A chat on a 2,048 window (Trigger 1,229): three 1,400-rune answers take it over only after the third, and a
 	// summary of the first turn takes it back under.

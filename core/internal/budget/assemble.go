@@ -56,6 +56,7 @@ type Known struct {
 // Input is everything Assemble plans from.
 type Input struct {
 	Model, CacheKey string
+	Private         bool          // provider.Request.Private of every request made from it
 	Fixed           string        // the profile's system prompt, date filled in
 	FixedTokens     int           // exact count of Fixed; 0 = estimate it
 	Summary         *Summary      // latest compaction, if any
@@ -96,7 +97,7 @@ type Parts struct {
 // Plan is the outcome of Assemble.
 type Plan struct {
 	Verdict Verdict
-	Request provider.Request // Send: Model, CacheKey and Messages (system first); other verdicts: zero
+	Request provider.Request // Send: Model, CacheKey, Private and Messages (system first); other verdicts: zero
 	Tokens  int              // expected prompt size; set for every verdict
 	Parts   Parts            // where Tokens go; set for every verdict
 	Files   []string         // Send: the ids of the text files the prompt holds, whole or as passages, each once
@@ -385,7 +386,7 @@ func Assemble(in Input, w Window) Plan {
 			msgs = append(msgs, s.message())
 		}
 		plan.Verdict = Send
-		plan.Request = provider.Request{Model: in.Model, CacheKey: in.CacheKey, Messages: msgs}
+		plan.Request = provider.Request{Model: in.Model, CacheKey: in.CacheKey, Private: in.Private, Messages: msgs}
 		return plan
 	}
 	if tokens <= w.Trigger && !in.Force {
