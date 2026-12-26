@@ -628,6 +628,13 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                             close()
                             setCustomOpen(true)
                           }}
+                          onPersonas={(create) => {
+                            close()
+                            const page = create
+                              ? ({ page: 'new', persona: true } as const)
+                              : ({ page: 'list' } as const)
+                            dispatch(settingsOpened({ section: 'prompts', page }))
+                          }}
                         />
                       )}
                     />

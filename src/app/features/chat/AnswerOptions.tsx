@@ -1,12 +1,14 @@
 import { useId, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import type { ChatOptions } from '@app/core/generated'
+import { useListPromptsQuery, type ChatOptions } from '@app/core/generated'
 import { useModels } from '@app/features/models'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@app/ui/dropdown-menu'
 import { Label } from '@app/ui/label'
@@ -37,7 +39,9 @@ function ChoiceRow<T extends string>({
   choices,
   onChange,
   onItemClick,
-  closeOnClick = []
+  closeOnClick = [],
+  fallback = '',
+  end
 }: {
   label: string
   value: T
@@ -47,22 +51,28 @@ function ChoiceRow<T extends string>({
   onItemClick?(value: T): void
   /** The items that close the menu when clicked; the others keep it open. */
   closeOnClick?: readonly T[]
+  /** Shown when no choice has `value`. */
+  fallback?: string
+  /** Items under the choices, after a divider, outside their scrolling part. */
+  end?: React.ReactNode
 }): React.JSX.Element {
-  const shown = choices.find((choice) => choice.value === value)?.label ?? ''
+  const shown = choices.find((choice) => choice.value === value)?.label ?? fallback
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`${label}: ${shown}`}
         className={`${row} hover:bg-accent focus-visible:bg-focus-fill focus-visible:outline-hidden data-popup-open:bg-accent focus-visible:data-popup-open:bg-focus-fill`}
       >
-        <span className={trim}>{label}</span>
-        <span className="flex items-center gap-1 text-muted-foreground">
-          <span className={trim}>{shown}</span>
-          <ChevronRight aria-hidden className="size-3.5" />
+        <span className={`shrink-0 ${trim}`}>{label}</span>
+        <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+          {/* Clipped sideways only: the trimmed box would cut the descenders off. */}
+          <span className={`overflow-x-clip text-ellipsis whitespace-nowrap ${trim}`}>{shown}</span>
+          <ChevronRight aria-hidden className="size-3.5 shrink-0" />
         </span>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" className="w-52">
         <DropdownMenuRadioGroup
+          className={end ? 'max-h-56 overflow-y-auto' : undefined}
           value={value}
           onValueChange={(next) => {
             const choice = choices.find((candidate) => candidate.value === next)
@@ -76,25 +86,34 @@ function ChoiceRow<T extends string>({
               closeOnClick={closeOnClick.includes(choice.value)}
               onClick={onItemClick && (() => onItemClick(choice.value))}
             >
-              <span className="text-[13px]">{choice.label}</span>
+              <span className="min-w-0 truncate text-[13px]">{choice.label}</span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {end && (
+          <>
+            <DropdownMenuSeparator />
+            {end}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
 }
 
-/** How this chat answers (thinking, effort, style): the rows under the model list in the model button's menu. */
+/** How this chat answers (thinking, effort, style, persona): the rows under the model list in the model button's menu. */
 export function AnswerOptions({
   chatId,
   model,
-  onCustom
+  onCustom,
+  onPersonas
 }: {
   chatId: string | undefined
   model: string | null
   /** Custom was clicked: the caller closes the menu and opens the dialog. */
   onCustom(): void
+  /** *Manage personas…* (false) or *New persona…* (true) was clicked: the caller closes the menu and opens Settings. */
+  onPersonas(create: boolean): void
 }): React.JSX.Element {
   const thinkingId = useId()
   const { options, set } = useChatOptions(chatId, model)
@@ -108,12 +127,22 @@ export function AnswerOptions({
     .filter((level) => thinking.efforts.includes(level))
     .map((level) => ({ value: level, label: effortLabels[level] }))
   const effort = shownEffort(thinking, options)
+  // The menu mounts these rows when it opens: another program may have changed the files since.
+  const { data } = useListPromptsQuery(undefined, { refetchOnMountOrArgChange: true })
+  const personas = data?.prompts.filter((prompt) => prompt.persona && !prompt.problem)
+  const create = personas?.length === 0
 
   function change(next: ChatOptions): void {
     set(next).then(
       () => setFailed(false),
       () => setFailed(true)
     )
+  }
+
+  function choosePersona(name: string): void {
+    const next: ChatOptions = { ...options, persona: name }
+    if (name === '') delete next.persona
+    change(next)
   }
 
   return (
@@ -156,6 +185,21 @@ export function AnswerOptions({
         onItemClick={(preset) => {
           if (preset === 'custom') onCustom()
         }}
+      />
+      <ChoiceRow
+        label="Persona"
+        value={options.persona ?? ''}
+        choices={[
+          { value: '', label: 'None' },
+          ...(personas ?? []).map(({ name }) => ({ value: name, label: name }))
+        ]}
+        fallback={options.persona}
+        onChange={choosePersona}
+        end={
+          <DropdownMenuItem onClick={() => onPersonas(create)}>
+            <span className="text-[13px]">{create ? 'New persona…' : 'Manage personas…'}</span>
+          </DropdownMenuItem>
+        }
       />
       {failed && (
         <p role="alert" className="px-2 text-xs text-destructive">
