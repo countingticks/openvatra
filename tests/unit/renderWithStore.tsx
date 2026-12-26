@@ -169,6 +169,7 @@ export function renderWithStore(
     effective: { modelsDir: 'C:\\Users\\me\\OpenVatra\\Models' }
   })
   const bundledTag = options.engines?.tag === undefined ? 'b12078' : options.engines.tag
+  coreHttp.answer('/api/prompts', { prompts: [] })
   coreHttp.answer('/api/engines', {
     bundled: { tag: bundledTag },
     cuda: options.engines?.cuda ?? 'none',

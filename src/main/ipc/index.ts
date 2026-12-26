@@ -23,6 +23,7 @@ export interface IpcDeps {
   /** A function, because the handlers are registered before the window exists. */
   appWindow: () => AppWindow | null
   locations: FileLocations
+  promptsFolder: string
   config: Pick<ConfigClient, 'getEngine' | 'getLlamacpp' | 'setModelPath'>
   core: CoreControl
   chats: ChatExport

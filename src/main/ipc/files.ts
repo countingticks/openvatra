@@ -1,5 +1,5 @@
 import { app, dialog, ipcMain, shell } from 'electron'
-import { writeFile } from 'fs/promises'
+import { mkdir, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { z } from 'zod'
 import { attachableExtensions, opensInOwnApp } from '../../shared/fileTypes'
@@ -36,12 +36,19 @@ function checked<T>(schema: z.ZodType<T>, value: unknown, action: string): T {
 }
 
 export function registerFilesIpc(
-  { locations, config, chats, sources }: Pick<IpcDeps, 'locations' | 'config' | 'chats' | 'sources'>,
+  {
+    locations,
+    promptsFolder,
+    config,
+    chats,
+    sources
+  }: Pick<IpcDeps, 'locations' | 'promptsFolder' | 'config' | 'chats' | 'sources'>,
   sender: SenderCheck
 ): void {
   const folders: Record<AppFolder, string> = {
     settings: dirname(locations.settingsFile),
-    logs: locations.logsFolder
+    logs: locations.logsFolder,
+    prompts: promptsFolder
   }
 
   ipcMain.handle(ipcChannels.filesLocations, (event): FileLocations => {
@@ -176,6 +183,17 @@ export function registerFilesIpc(
     if (!parsed.success) {
       log.warn('Refused to open an unknown folder', folder)
       throw new Error('Unknown folder')
+    }
+    // Core makes this one with the first prompt, and there is nothing to open before that.
+    if (parsed.data === 'prompts') {
+      try {
+        await mkdir(folders.prompts, { recursive: true })
+      } catch (error) {
+        log.warn(
+          `Could not make the prompts folder: ${error instanceof Error ? error.name : 'unknown error'}`
+        )
+        throw new Error('The folder could not be opened', { cause: error })
+      }
     }
     // openPath resolves with an error message instead of rejecting.
     const failure = await shell.openPath(folders[parsed.data])

@@ -115,9 +115,9 @@ func TestPromptRoutesAnswerErrors(t *testing.T) {
 		status             int
 		code, message      string
 	}{
-		"a name in use": {http.MethodPost, "/api/prompts", body, nil, 409, "prompt_exists", "There is already a prompt with this name."},
+		"a name in use": {http.MethodPost, "/api/prompts", body, nil, 409, "prompt_exists", "There is already a prompt or persona with this name."},
 		"a rename onto a name in use": {http.MethodPut, "/api/prompts/b", body, nil, 409, "prompt_exists",
-			"There is already a prompt with this name."},
+			"There is already a prompt or persona with this name."},
 		"an empty text": {http.MethodPost, "/api/prompts", `{"name":"c","description":"","body":"","persona":false}`, nil,
 			400, "bad_prompt", "The text is empty."},
 		"a bad name": {http.MethodPut, "/api/prompts/a", `{"name":"A","description":"","body":"x","persona":false}`, nil,

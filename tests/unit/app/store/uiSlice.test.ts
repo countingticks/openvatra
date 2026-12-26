@@ -13,6 +13,7 @@ import {
   settingsOpened,
   settingsSectionSelected,
   modelsPageOpened,
+  promptsPageOpened,
   paletteClosed,
   paletteToggled,
   sidebarToggled,
@@ -51,6 +52,7 @@ describe('ui slice', () => {
       settingsOpen: false,
       settingsSection: 'general',
       modelsPage: { page: 'list' },
+      promptsPage: { page: 'list' },
       paletteOpen: false
     })
   })
@@ -103,6 +105,46 @@ describe('ui slice', () => {
     expect(onModel.modelsPage).toEqual({ page: 'model', id: 'm' })
 
     expect(reduce(onModel, settingsSectionSelected('models')).modelsPage).toEqual({ page: 'list' })
+  })
+
+  it.each([
+    ['the Prompts section', { section: 'prompts' } as const, { page: 'list' }],
+    [
+      'a prompt',
+      { section: 'prompts', page: { page: 'edit', name: 'tutor' } } as const,
+      { page: 'edit', name: 'tutor' }
+    ],
+    [
+      'a new persona',
+      { section: 'prompts', page: { page: 'new', persona: true } } as const,
+      { page: 'new', persona: true }
+    ]
+  ])('opens Settings on %s', (_name, target, page) => {
+    const open = reduce(initialUiState, settingsOpened(target))
+
+    expect(open).toMatchObject({
+      settingsSection: 'prompts',
+      promptsPage: page,
+      modelsPage: { page: 'list' }
+    })
+    expect(reduce(open, settingsOpened()).promptsPage).toEqual({ page: 'list' })
+  })
+
+  it("keeps Models' page apart from Prompts'", () => {
+    const models = reduce(initialUiState, settingsOpened({ section: 'models', page: 'more' }))
+    expect(models.promptsPage).toEqual({ page: 'list' })
+
+    const editing = reduce(models, promptsPageOpened({ page: 'edit', name: 'tutor' }))
+    expect(editing.modelsPage).toEqual({ page: 'more' })
+    expect(reduce(editing, modelsPageOpened({ page: 'list' })).promptsPage).toEqual({
+      page: 'edit',
+      name: 'tutor'
+    })
+
+    expect(reduce(editing, settingsSectionSelected('prompts'))).toMatchObject({
+      promptsPage: { page: 'list' },
+      modelsPage: { page: 'list' }
+    })
   })
 
   it('switches to the selected tab', () => {

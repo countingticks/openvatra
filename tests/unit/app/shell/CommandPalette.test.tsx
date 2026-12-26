@@ -112,6 +112,16 @@ describe('CommandPalette', () => {
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ theme: 'dark' }))
   })
 
+  it('opens Settings on Prompts', async () => {
+    show()
+    await openFromComposer()
+
+    fireEvent.click(within(palette()).getByRole('option', { name: 'Settings: Prompts' }))
+
+    const settings = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(within(settings).getByRole('heading', { level: 2, name: 'Prompts' })).toBeInTheDocument()
+  })
+
   it('marks the saved theme as current', async () => {
     show({ theme: 'light' })
     await openFromComposer()

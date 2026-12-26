@@ -40,6 +40,11 @@ function coreExePath(): string {
     : join(app.getAppPath(), 'resources', 'core', 'core.exe')
 }
 
+/** Core's data folder, next to settings.json, so one folder holds the user's data. */
+function dataDir(): string {
+  return join(app.getPath('userData'), 'data')
+}
+
 /** A folder for large files Windows can rebuild, so not in userData. */
 function localDir(name: string): string {
   // e2e cores must never update or clean the developer's real folders: each run gets its profile's own.
@@ -96,7 +101,7 @@ function coreArgs(): string[] {
     tesseractDir(),
     // Chats, attachments and documents: next to settings.json, so one folder holds the user's data.
     '--data-dir',
-    join(app.getPath('userData'), 'data')
+    dataDir()
   ]
   // Test seam: a catalog file that may name a local server. Never reachable in an installed app.
   const file = process.env['OPENVATRA_TEST_CATALOG']
@@ -235,7 +240,7 @@ function start(): void {
       exePath: coreExePath(),
       args: coreArgs(),
       launchOnlyArgs: coreLaunchOnlyArgs(),
-      dataDir: join(app.getPath('userData'), 'data'),
+      dataDir: dataDir(),
       logsDir: logsFolder(),
       onState: (state) => {
         // The relay went with the core that had it.
@@ -250,6 +255,8 @@ function start(): void {
       appUrl,
       appWindow: () => mainWindow,
       locations: { settingsFile: settingsPath, logsFolder: logsFolder() },
+      // Where core keeps them; the window never learns the path.
+      promptsFolder: join(dataDir(), 'prompts'),
       config: configClient,
       core: { state: core.state, restart: core.restart },
       chats: createChatExport(request),

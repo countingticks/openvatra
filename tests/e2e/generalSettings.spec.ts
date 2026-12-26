@@ -74,9 +74,9 @@ test('Settings fits the smallest window, and so does what is in it', async () =>
     .toEqual({ x: 24, y: 24, width: view.width - 48, height: view.height - 48 })
 
   const body = dialog.getByRole('region', { name: 'Settings body' })
-  for (const section of ['General', 'Models', 'Chat']) {
+  for (const section of ['General', 'Models', 'Chat', 'Prompts']) {
     await dialog.getByRole('button', { name: section, exact: true }).click()
-    await expect(dialog.getByRole('heading', { name: section, exact: true })).toBeVisible()
+    await expect(dialog.getByRole('heading', { level: 2, name: section, exact: true })).toBeVisible()
     expect(await body.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
   }
   await dialog.getByRole('button', { name: 'General', exact: true }).click()

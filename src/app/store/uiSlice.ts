@@ -7,17 +7,21 @@ import type { TabId } from '@shared/settings'
 import { sameRoute, type Route } from './route'
 
 /** The Settings dialog's sections, in nav order. */
-export const settingsSections = ['general', 'models', 'chat'] as const
+export const settingsSections = ['general', 'models', 'chat', 'prompts'] as const
 export type SettingsSection = (typeof settingsSections)[number]
 
 /** What Settings › Models shows: its list, or the page opened from it: a model's, or Get more models. */
 export type ModelsPage = { page: 'list' } | { page: 'model'; id: string } | { page: 'more' }
 
-/** Where Settings opens: a section, and for Models the page opened from its list. */
-export interface SettingsTarget {
-  section?: SettingsSection
-  page?: 'more'
-}
+/** What Settings › Prompts shows: its lists, or the editor of a file or of a new one. */
+export type PromptsPage =
+  { page: 'list' } | { page: 'edit'; name: string } | { page: 'new'; persona: boolean }
+
+/** Where Settings opens: a section, and for Models and Prompts the page in it. */
+export type SettingsTarget =
+  | { section?: SettingsSection; page?: undefined }
+  | { section: 'models'; page: 'more' }
+  | { section: 'prompts'; page: PromptsPage }
 
 export interface UiState {
   /** Where the window is: a tab and what is open in it. */
@@ -39,6 +43,8 @@ export interface UiState {
   settingsSection: SettingsSection
   /** Which page Settings › Models shows. */
   modelsPage: ModelsPage
+  /** Which page Settings › Prompts shows. */
+  promptsPage: PromptsPage
   /** The command palette (Ctrl+K) is open. Not saved. */
   paletteOpen: boolean
 }
@@ -56,6 +62,7 @@ export const initialUiState: UiState = {
   settingsOpen: false,
   settingsSection: 'general',
   modelsPage: { page: 'list' },
+  promptsPage: { page: 'list' },
   paletteOpen: false
 }
 
@@ -109,18 +116,24 @@ export const uiSlice = createSlice({
     sidebarYieldsSet(state, action: PayloadAction<boolean>) {
       state.sidebarYields = action.payload
     },
-    /** Opens on General and the Models list unless a target says otherwise. */
+    /** Opens on General, with Models and Prompts on their lists, unless a target says otherwise. */
     settingsOpened(state, action: PayloadAction<SettingsTarget | undefined>) {
       state.settingsOpen = true
-      state.settingsSection = action.payload?.section ?? 'general'
-      state.modelsPage = action.payload?.page === 'more' ? { page: 'more' } : { page: 'list' }
+      const target = action.payload
+      state.settingsSection = target?.section ?? 'general'
+      state.modelsPage = target?.section === 'models' && target.page ? { page: 'more' } : { page: 'list' }
+      state.promptsPage = target?.section === 'prompts' && target.page ? target.page : { page: 'list' }
     },
     modelsPageOpened(state, action: PayloadAction<ModelsPage>) {
       state.modelsPage = action.payload
     },
+    promptsPageOpened(state, action: PayloadAction<PromptsPage>) {
+      state.promptsPage = action.payload
+    },
     settingsSectionSelected(state, action: PayloadAction<SettingsSection>) {
       state.settingsSection = action.payload
       state.modelsPage = { page: 'list' }
+      state.promptsPage = { page: 'list' }
     },
     paletteToggled(state) {
       state.paletteOpen = !state.paletteOpen
@@ -142,6 +155,7 @@ export const uiSlice = createSlice({
     selectSettingsOpen: (state) => state.settingsOpen,
     selectSettingsSection: (state) => state.settingsSection,
     selectModelsPage: (state) => state.modelsPage,
+    selectPromptsPage: (state) => state.promptsPage,
     selectPaletteOpen: (state) => state.paletteOpen
   }
 })
@@ -158,6 +172,7 @@ export const {
   settingsSectionSelected,
   settingsClosed,
   modelsPageOpened,
+  promptsPageOpened,
   paletteToggled,
   paletteClosed
 } = uiSlice.actions
@@ -170,5 +185,6 @@ export const {
   selectSettingsOpen,
   selectSettingsSection,
   selectModelsPage,
+  selectPromptsPage,
   selectPaletteOpen
 } = uiSlice.selectors

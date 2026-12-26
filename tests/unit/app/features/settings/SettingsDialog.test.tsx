@@ -88,7 +88,7 @@ describe('Settings dialog', () => {
         within(sections)
           .getAllByRole('button')
           .map((button) => button.textContent)
-      ).toEqual(['General', 'Models', 'Chat'])
+      ).toEqual(['General', 'Models', 'Chat', 'Prompts'])
 
       fireEvent.click(within(sections).getByRole('button', { name: 'Models' }))
 

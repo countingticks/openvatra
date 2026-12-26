@@ -9,6 +9,7 @@ import {
   paletteClosed,
   selectPaletteOpen,
   settingsOpened,
+  settingsSections,
   sidebarToggled
 } from '@app/store/uiSlice'
 import { selectSettings, settingsChanged } from '@app/store/settingsSlice'
@@ -183,7 +184,7 @@ function PaletteBody({ onChoose }: { onChoose: (row: Row) => void }): React.JSX.
         run: () => command.run()
       }
     }),
-    ...(['general', 'models', 'chat'] as const).map((section): Row => ({
+    ...settingsSections.map((section): Row => ({
       key: `settings:${section}`,
       group: 'Settings',
       label: `Settings: ${section[0].toUpperCase()}${section.slice(1)}`,
