@@ -1,10 +1,11 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowUp, Paperclip, Plus, Square } from 'lucide-react'
 import { usePlatform } from '@app/platform/usePlatform'
-import type { Attachment, Quote } from '@app/core/generated'
+import type { Attachment, PromptItem, Quote } from '@app/core/generated'
 import { QuoteCard } from './QuoteCard'
-import { SlashMenu } from './SlashMenu'
+import { SlashMenu, type SlashRow } from './SlashMenu'
 import { commandReason, matchCommands, slashOptionId, slashQuery, type SlashCommand } from './slashCommands'
+import { fillPrompt, matchPrompts, promptQuery } from './slashPrompts'
 import { Hint } from '@app/ui/Hint'
 import {
   DropdownMenu,
@@ -47,6 +48,20 @@ function parseQuotes(raw: string | null): Quote[] {
 
 const hasText = (text: string): boolean => /\S/.test(text)
 
+const rowKey = (row: SlashRow): string =>
+  row.kind === 'command'
+    ? `command:${row.command.name}`
+    : row.kind === 'prompt'
+      ? `prompt:${row.prompt.name}`
+      : 'new'
+
+/** Puts the caret at `at` and brings it into view: setting the selection doesn't scroll, taking the focus does. */
+function showCaret(el: HTMLTextAreaElement, at: number): void {
+  el.setSelectionRange(at, at)
+  el.blur()
+  el.focus()
+}
+
 const idle: ComposerState = { status: 'idle' }
 
 interface KeyedState {
@@ -83,6 +98,12 @@ interface ComposerProps {
   footer: React.ReactNode
   /** Slash commands offered when the draft starts with `/`. */
   commands?: SlashCommand[]
+  /** Saved prompts for the slash menu; undefined while they aren't known. */
+  prompts?: readonly PromptItem[]
+  /** *New prompt…* was picked. */
+  onNewPrompt?(): void
+  /** The draft has just become a `/…`: a moment to read the prompts again. */
+  onSlash?(): void
   /** On mount, take the focus only when nothing else has it. Default false: take it, as a chat opening does. */
   yieldFocus?: boolean
 }
@@ -99,6 +120,9 @@ export function Composer({
   menuItems,
   footer,
   commands = [],
+  prompts,
+  onNewPrompt,
+  onSlash,
   yieldFocus = false
 }: ComposerProps): React.JSX.Element {
   const { storage } = usePlatform()
@@ -115,15 +139,36 @@ export function Composer({
   const composerFiles = useComposerFiles(chatId)
   const { files } = composerFiles
 
-  // The slash menu: open while the draft is just `/letters` and a command matches. Esc closes it for
-  // this text, any edit reopens it; the active row restarts at the first one whenever the query changes.
+  // The slash menu: open while the draft is a `/name` that a command or a prompt matches. Esc closes it for this
+  // text, any edit reopens it; the active row restarts at the first one whenever the name changes.
   const menuId = useId()
   const [closedFor, setClosedFor] = useState<string | null>(null)
-  const [picked, setPicked] = useState({ query: '', index: 0 })
-  const query = slashQuery(text)
-  const matches = query === null ? [] : matchCommands(commands, query)
-  const menuOpen = matches.length > 0 && closedFor !== text
-  const active = picked.query === (query?.name ?? '') ? picked.index : 0
+  const [picked, setPicked] = useState<{ query: string; key: string } | null>(null)
+  const asCommand = slashQuery(text)
+  const asPrompt = promptQuery(text)
+  const rows: SlashRow[] = [
+    ...(asCommand === null ? [] : matchCommands(commands, asCommand)).map((command): SlashRow => ({
+      kind: 'command',
+      command
+    })),
+    ...(asPrompt === null ? [] : matchPrompts(prompts ?? [], asPrompt)).map((prompt): SlashRow => ({
+      kind: 'prompt',
+      prompt
+    })),
+    ...(text === '/' && prompts?.length === 0 && onNewPrompt ? [{ kind: 'new' } as const] : [])
+  ]
+  const args = asPrompt?.args ?? null
+  const menuOpen = rows.length > 0 && closedFor !== text
+  const queried = asPrompt?.name ?? ''
+  const at = picked?.query === queried ? rows.findIndex((row) => rowKey(row) === picked.key) : -1
+  const active = Math.max(at, 0)
+  // The active row is remembered by what it is, so that a list read again doesn't move the choice.
+  const activeKey = rows.length > 0 ? rowKey(rows[active]) : null
+  if (activeKey === null ? picked !== null : picked?.query !== queried || picked.key !== activeKey) {
+    setPicked(activeKey === null ? null : { query: queried, key: activeKey })
+  }
+  // While an input method composes, a click on a row does nothing, as no key does.
+  const composing = useRef(false)
 
   /** Moves the send cycle of `forKey`'s chat; an event for a chat no longer shown starts from idle there too. */
   const fire = (forKey: string, event: ComposerEvent): ComposerState => {
@@ -161,6 +206,7 @@ export function Composer({
   }, [chatId, projectId, yieldsAtMount])
 
   function change(next: string): void {
+    if (next.startsWith('/') && !text.startsWith('/')) onSlash?.()
     setText(next)
     setClosedFor(null)
     storage.set(key, next === '' ? null : next)
@@ -175,6 +221,12 @@ export function Composer({
     el.focus()
     el.setSelectionRange(el.value.length, el.value.length)
   }, [focusEnd])
+
+  // Where a prompt's text put the caret, after the render that shows the text.
+  const [caretAt, setCaretAt] = useState<{ at: number } | null>(null)
+  useEffect(() => {
+    if (caretAt !== null && field.current) showCaret(field.current, caretAt.at)
+  }, [caretAt])
 
   /** Stored lists are written at once, so storage always holds what the shown chat's chips show. */
   const storedQuotes = (forChatId: string | undefined): Quote[] =>
@@ -258,25 +310,54 @@ export function Composer({
     composerFiles.clear(sentChatId)
   }
 
-  function runCommand(command: SlashCommand): void {
-    const args = query?.args ?? null
-    if (commandReason(command, args) !== null) return
-    command.run(args?.trim() ?? '')
-    change('')
+  /** Replaces the draft with a prompt's text. */
+  function insert(filled: string, caret: number): void {
+    const el = field.current
+    // Through the browser where it can, so that Ctrl+Z gives the draft back; over 200 line breaks that takes seconds.
+    if (el && filled.split('\n').length <= 201) {
+      el.focus()
+      el.select()
+      // The input event it fires goes through `change`.
+      if (document.execCommand?.('insertText', false, filled)) {
+        showCaret(el, caret)
+        return
+      }
+    }
+    change(filled)
+    setCaretAt({ at: caret })
+  }
+
+  function pick(row: SlashRow): void {
+    if (composing.current) return
+    if (row.kind === 'prompt') {
+      const filled = fillPrompt(row.prompt.body, args ?? '')
+      insert(filled.text, filled.caret)
+      // A text that starts with a `/` itself must not open the menu again: the next Enter sends it.
+      setClosedFor(filled.text)
+    } else if (row.kind === 'new') {
+      change('')
+      onNewPrompt?.()
+    } else {
+      const commandArgs = asCommand?.args ?? null
+      if (commandReason(row.command, commandArgs) !== null) return
+      row.command.run(commandArgs?.trim() ?? '')
+      change('')
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
     if (event.nativeEvent.isComposing) return
     if (menuOpen) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      // With one row the arrows stay the caret's: the text after a name may have several lines.
+      if (rows.length > 1 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
-        setPicked({ query: query?.name ?? '', index: (active + step + matches.length) % matches.length })
+        setPicked({ query: queried, key: rowKey(rows[(active + step + rows.length) % rows.length]) })
         return
       }
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
-        runCommand(matches[active])
+        pick(rows[active])
         return
       }
       if (event.key === 'Escape') {
@@ -297,15 +378,7 @@ export function Composer({
   const sending = shown.status === 'sending'
   return (
     <div className="relative flex flex-col gap-2">
-      {menuOpen && (
-        <SlashMenu
-          id={menuId}
-          commands={matches}
-          active={active}
-          args={query?.args ?? null}
-          onPick={runCommand}
-        />
-      )}
+      {menuOpen && <SlashMenu id={menuId} rows={rows} active={active} args={args} onPick={pick} />}
       <div className="flex flex-col gap-1.5 rounded-[18px] border bg-popover p-2 shadow-[0_1px_2px_rgba(24,24,27,0.06)]">
         {files.length > 0 && (
           <ul aria-label="Attached files" className="flex gap-1.5 overflow-x-auto pb-1">
@@ -388,6 +461,8 @@ export function Composer({
             placeholder={chatId === undefined || chatId === '' ? 'Ask anything…' : 'Reply…'}
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
+            onCompositionStart={() => (composing.current = true)}
+            onCompositionEnd={() => (composing.current = false)}
             onPaste={(event) => {
               const pasted = Array.from(event.clipboardData.files)
               if (pasted.length === 0) return

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Box, ChevronLeft, MessageSquare, Settings, TextQuote, X, type LucideIcon } from 'lucide-react'
 import { ChatSection } from './ChatSection'
 import { GeneralSection } from './GeneralSection'
@@ -89,12 +89,24 @@ export function SettingsDialog(): React.JSX.Element {
     if (open && backFocused) backButton.current?.focus({ preventScroll: true })
   }, [open, backFocused])
 
+  // Opened right on a new prompt, its Name takes the focus before the dialog looks at what had it, so closing would
+  // leave the focus nowhere: it is noted here.
+  const opensOnNew = onPrompt && promptsPage.page === 'new'
+  const [wasOpen, setWasOpen] = useState(false)
+  const [opener, setOpener] = useState<HTMLElement | null>(null)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    const focused = document.activeElement
+    if (open) setOpener(opensOnNew && focused instanceof HTMLElement ? focused : null)
+  }
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && dispatch(settingsClosed())}>
       <DialogContent
         showCloseButton={false}
-        // Opened right on a new prompt, the dialog must not take the focus from its Name.
-        initialFocus={!(onPrompt && promptsPage.page === 'new')}
+        // The dialog must not take the focus from a new prompt's Name.
+        initialFocus={!opensOnNew}
+        finalFocus={() => (opener?.isConnected && opener !== document.body ? opener : true)}
         className="flex h-[640px] max-h-[calc(100%-48px)] w-[900px] gap-0 overflow-hidden rounded-[14px] bg-popover p-0 text-popover-foreground shadow-2xl ring-border sm:max-w-[calc(100%-48px)]"
       >
         <div className="flex w-[196px] shrink-0 flex-col gap-0.5 border-r border-border bg-sidebar px-2.5 py-4">

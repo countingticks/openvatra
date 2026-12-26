@@ -9,6 +9,7 @@ import {
   useGetSearchQuery,
   useListProjectFilesQuery,
   useListProjectsQuery,
+  useListPromptsQuery,
   useResumeRunMutation,
   useRewindChatMutation,
   useStartRunMutation,
@@ -184,6 +185,10 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
   const [stopRun] = useStopRunMutation()
   const [resumeRun] = useResumeRunMutation()
   const [compactChat] = useCompactChatMutation()
+  // Only the list is watched: reading it again must not draw the transcript.
+  const { saved, refetch: readPrompts } = useListPromptsQuery(undefined, {
+    selectFromResult: ({ data }) => ({ saved: data?.prompts })
+  })
   const [rewindChat] = useRewindChatMutation()
   const [branchChat] = useBranchChatMutation()
   const [updateChat] = useUpdateChatMutation()
@@ -579,6 +584,11 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 onSend={send}
                 onStop={stop}
                 menuItems={<WebSearchItem chatId={chatId} model={model} />}
+                prompts={saved?.filter((prompt) => !prompt.persona && !prompt.problem)}
+                onSlash={() => void readPrompts()}
+                onNewPrompt={() =>
+                  dispatch(settingsOpened({ section: 'prompts', page: { page: 'new', persona: false } }))
+                }
                 commands={
                   chatId !== undefined && view !== null
                     ? [

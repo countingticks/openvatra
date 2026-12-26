@@ -9,6 +9,7 @@ import {
   type Event,
   type MessageStats,
   type ProjectFile,
+  type PromptItem,
   type RunSnapshot,
   type Thinking,
   type Transcript,
@@ -18,6 +19,7 @@ import { coreApi } from '@app/core/coreApi'
 import type { ModelInfo } from '@app/core/types'
 import { ChatScreen } from '@app/features/chat'
 import { newChatKey, panelToggled, selectChatPanel } from '@app/features/panel'
+import { SettingsDialog } from '@app/features/settings'
 import { PlatformProvider } from '@app/platform/PlatformProvider'
 import { applyMotion } from '@app/ui/motion'
 import { useOverPanel } from '@app/ui/overPanel'
@@ -1254,10 +1256,12 @@ describe('ChatScreen', () => {
       const field = await box()
 
       fireEvent.change(field, { target: { value: '/' } })
-      const options = await screen.findAllByRole('option')
+      await screen.findByRole('option', { name: /New prompt/ })
+      const options = screen.getAllByRole('option')
       expect(options.map((option) => option.textContent)).toEqual([
         expect.stringContaining('compact'),
-        expect.stringContaining('branch')
+        expect.stringContaining('branch'),
+        expect.stringContaining('New prompt…')
       ])
       expect(options[1]).toHaveTextContent('Continue in a new chat from the last answer')
 
@@ -2346,6 +2350,89 @@ describe('ChatScreen sending', () => {
 
       expect(rises('next')).toBe(false)
     })
+  })
+})
+
+describe('ChatScreen saved prompts', () => {
+  const saved = (name: string, overrides: Partial<PromptItem> = {}): PromptItem => ({
+    name,
+    body: `The ${name} text`,
+    description: '',
+    persona: false,
+    updatedAt: 0,
+    ...overrides
+  })
+  const rows = (): (string | null)[] => screen.queryAllByRole('option').map((option) => option.textContent)
+  const listReads = (http: ReturnType<typeof renderWithStore>['coreHttp']): number =>
+    http.requests.filter(({ url }) => url.endsWith('/api/prompts')).length
+
+  it('offers a new chat the prompts, without personas and broken files', async () => {
+    const { coreHttp } = show()
+    coreHttp.answer('/api/prompts', {
+      prompts: [
+        saved('summary'),
+        saved('tutor', { persona: true }),
+        saved('broken', { body: '', problem: { message: 'No text', line: 0 } }),
+        saved('brief')
+      ]
+    })
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(0))
+
+    await type('/')
+
+    await waitFor(() => expect(rows()).toEqual(['/summary', '/brief']))
+  })
+
+  it('reads the list again when a "/" is typed', async () => {
+    const { coreHttp } = show()
+    await type('/')
+    await screen.findByRole('option', { name: /New prompt/ })
+    coreHttp.answer('/api/prompts', { prompts: [saved('summary')] })
+
+    await type('')
+    await type('/')
+
+    await waitFor(() => expect(rows()).toEqual(['/summary']))
+  })
+
+  it('"New prompt…" opens the editor with Name focused, and closing Settings gives the box the focus', async () => {
+    renderWithStore(
+      <>
+        <ChatScreen showWelcome={false} />
+        <SettingsDialog />
+      </>,
+      {},
+      { models: [model('tiny')] }
+    )
+    const box = message()
+    await waitFor(() => expect(box).toHaveFocus())
+    await type('/')
+    await screen.findByRole('option', { name: /New prompt/ })
+
+    enter()
+
+    const name = await screen.findByRole('textbox', { name: 'Name' })
+    await waitFor(() => expect(name).toHaveFocus())
+    expect(screen.getByRole('heading', { name: 'New prompt' })).toBeInTheDocument()
+
+    fireEvent.keyDown(name, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(box).toHaveFocus())
+    expect(box).toHaveValue('')
+  })
+
+  it("leaves the commands as they are when the prompts can't be loaded", async () => {
+    const { coreHttp } = show({
+      open: { transcript: transcript({ items: [input(1, 'q'), answer(2, 'a')], seq: 2 }) }
+    })
+    coreHttp.answer('/api/prompts', { error: 'internal', message: 'disk' }, { status: 500 })
+    await screen.findByText('q')
+
+    await type('/')
+    await waitFor(() => expect(listReads(coreHttp)).toBeGreaterThan(1))
+
+    expect(rows()).toEqual([expect.stringContaining('/compact'), expect.stringContaining('/branch')])
   })
 })
 
