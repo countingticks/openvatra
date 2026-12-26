@@ -489,9 +489,9 @@ func (e *Engine) askedSearches(ctx context.Context, runID string) (map[int64]str
 	}
 }
 
-// validIDs is true for at most maxAttachments ids, none empty, none twice.
+// validIDs is true for at most MaxAttachments ids, none empty, none twice.
 func validIDs(ids []string) bool {
-	if len(ids) > maxAttachments {
+	if len(ids) > MaxAttachments {
 		return false
 	}
 	seen := make(map[string]bool, len(ids))

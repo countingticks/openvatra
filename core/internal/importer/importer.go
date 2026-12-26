@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/event"
@@ -14,24 +15,33 @@ import (
 	"github.com/countingticks/openvatra/core/internal/store"
 )
 
+// Files keeps the texts of the files a chat had attached; *attachments.Service implements it.
+type Files interface {
+	Put(ctx context.Context, u attachments.Upload) (event.Attachment, error)
+	Claim(ctx context.Context, chatID string, ids []string) error
+	Delete(ctx context.Context, id string) error
+}
+
 // Config is what a Service needs.
 type Config struct {
 	Store  *store.Store
+	Files  Files
 	Logger *slog.Logger // nil = discard
 }
 
 // Service writes the conversations of an export as chats.
 type Service struct {
 	store *store.Store
+	files Files
 	log   *slog.Logger
 }
 
-// New is a Service over c.Store, which must be writable.
+// New is a Service over c.Store, which must be writable, and c.Files.
 func New(c Config) *Service {
 	if c.Logger == nil {
 		c.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{store: c.Store, log: c.Logger}
+	return &Service{store: c.Store, files: c.Files, log: c.Logger}
 }
 
 // Import makes a chat of every conversation of the export at path that isn't here yet, each in a transaction of its
@@ -61,7 +71,7 @@ func (s *Service) Import(ctx context.Context, path string, report func(done, tot
 			result.Existing++
 			return nil
 		}
-		if err := s.store.AppendQuiet(ctx, chatEvents(c)); err != nil {
+		if err := s.write(ctx, c); err != nil {
 			return err
 		}
 		result.Imported++
@@ -71,6 +81,50 @@ func (s *Service) Import(ctx context.Context, path string, report func(done, tot
 		err = &datajob.Error{Code: "export_damaged", Err: err, Message: "The file breaks off. " + before(result.Imported)}
 	}
 	return result, err
+}
+
+// write stores the chat's files, then the chat in one transaction, then moves the files into its folder. A cancel or a
+// failure before the transaction leaves nothing of the chat; files of a core that stopped there are pending uploads,
+// which the cleanup removes.
+func (s *Service) write(ctx context.Context, c Chat) error {
+	var ids []string
+	written := false
+	defer func() {
+		if written {
+			return
+		}
+		for _, id := range ids {
+			if err := s.files.Delete(context.WithoutCancel(ctx), id); err != nil {
+				s.log.Warn("delete a file of a chat that wasn't imported", "err", err)
+			}
+		}
+	}()
+	sent := make([][]event.Attachment, len(c.Turns))
+	for i, t := range c.Turns {
+		for _, f := range t.Files {
+			upload, err := attachments.TextUpload(f.Name, f.Text)
+			if err != nil {
+				return err
+			}
+			a, err := s.files.Put(ctx, upload)
+			if err != nil {
+				return err
+			}
+			ids, sent[i] = append(ids, a.ID), append(sent[i], a)
+		}
+	}
+	chatID := store.NewID()
+	if err := s.store.AppendQuiet(ctx, chatEvents(chatID, c, sent)); err != nil {
+		return err
+	}
+	written = true
+	if len(ids) > 0 {
+		// The chat is there, so a cancel must not stop the move. A file that can't be moved is still read where it is.
+		if err := s.files.Claim(context.WithoutCancel(ctx), chatID, ids); err != nil {
+			s.log.Warn("claim the files of an imported chat", "chat", chatID, "err", err)
+		}
+	}
+	return nil
 }
 
 // before says how many chats an import that broke off had written.
@@ -94,9 +148,9 @@ func requestID(c Chat, turn int) string {
 	return id
 }
 
-// chatEvents is a new chat with the turns of c, as if they had been asked and answered here at their times.
-func chatEvents(c Chat) []store.TimedPayload {
-	chatID := store.NewID()
+// chatEvents is a new chat with the turns of c, as if they had been asked and answered here at their times; files are
+// those of each turn.
+func chatEvents(chatID string, c Chat, files [][]event.Attachment) []store.TimedPayload {
 	model := c.Source
 	for _, t := range c.Turns {
 		if t.Answer != "" {
@@ -122,7 +176,7 @@ func chatEvents(c Chat) []store.TimedPayload {
 		stream, request, answered := "run:"+store.NewID(), requestID(c, i), cmp.Or(t.Model, model)
 		add(stream, t.Asked,
 			event.RunQueued{ChatID: chatID, Profile: run.DefaultProfile, Model: answered, Origin: "import", RequestID: request},
-			event.InputReceived{ChatID: chatID, Text: t.Text, RequestID: request})
+			event.InputReceived{ChatID: chatID, Text: t.Text, Attachments: files[i], RequestID: request})
 		if t.Answer == "" {
 			add(stream, t.Asked, event.RunFinished{ChatID: chatID, State: string(run.Stopped)})
 			last = t.Asked

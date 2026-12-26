@@ -115,12 +115,14 @@ var (
 	ErrNoVision         = errors.New("model can't see images")
 )
 
+// MaxAttachments is how many files a message can have.
+const MaxAttachments = 10
+
 const (
 	maxInputRunes      = 200_000
 	maxQuoteRunes      = 4_000
 	maxReplyRunes      = 4_000
 	maxFocusRunes      = 1_000
-	maxAttachments     = 10
 	defaultContextSize = 16_384
 	readPage           = 1000
 	waitWhy            = "another chat is answering"

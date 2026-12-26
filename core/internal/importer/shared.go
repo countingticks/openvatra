@@ -9,11 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/countingticks/openvatra/core/internal/attachments"
+	"github.com/countingticks/openvatra/core/internal/run"
 )
 
 // maxName is the longest conversation id or model name that is taken over, in characters.
@@ -74,6 +78,21 @@ type message struct {
 	at          int64    // Unix ms; 0 = the export has no possible time
 }
 
+// fitted is m with the files that a chat takes, at most room of them; the others are named as not imported.
+func (m message) fitted(room int) message {
+	var files []File
+	left := slices.Clone(m.left)
+	for _, f := range m.files {
+		if _, err := attachments.TextUpload(f.Name, f.Text); err != nil || len(files) == room {
+			left = append(left, cmp.Or(oneLine(f.Name), "file"))
+		} else {
+			files = append(files, f)
+		}
+	}
+	m.files, m.left = files, left
+	return m
+}
+
 // shownAs is the message's text with the line that names what was left out.
 func (m message) shownAs() string {
 	if len(m.left) == 0 {
@@ -104,14 +123,16 @@ func withTurns(chat Chat, shown []message, created, updated int64, model string,
 	for len(shown) > 0 {
 		var turn Turn
 		var questions, answers []string
-		asked := false
+		asked, room := false, run.MaxAttachments
 		for ; len(shown) > 0 && !shown[0].answer; shown = shown[1:] {
 			last = max(last, shown[0].at)
 			asked, turn.Asked = true, last
-			if text := shown[0].shownAs(); text != "" {
+			m := shown[0].fitted(room)
+			room -= len(m.files)
+			if text := m.shownAs(); text != "" {
 				questions = append(questions, text)
 			}
-			turn.Files = append(turn.Files, shown[0].files...)
+			turn.Files = append(turn.Files, m.files...)
 		}
 		for ; len(shown) > 0 && shown[0].answer; shown = shown[1:] {
 			last = max(last, shown[0].at)
