@@ -6,6 +6,9 @@ export const coreEvent = createAction<Event>('core/event')
 
 export type DeltaEvent = MessageDeltaEvent | ReasoningDeltaEvent
 
+/** Core's log is another one than before, as after a restore: what the window remembers of the old one is void. */
+export const logReplaced = createAction('core/logReplaced')
+
 /** The answer deltas read in one chunk of the stream, in order; only `liveSlice` reads them. */
 export const liveDeltas = createAction<DeltaEvent[]>('core/liveDeltas')
 

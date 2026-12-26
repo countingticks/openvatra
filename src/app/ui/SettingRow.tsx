@@ -6,7 +6,7 @@ export interface RowMessage {
   /** alert for a problem, status for an answer the user asked for */
   role: 'alert' | 'status'
   /** Its colour; muted without one. */
-  tone?: 'destructive' | 'warning'
+  tone?: 'default' | 'destructive' | 'warning'
 }
 
 interface SettingRowProps {
@@ -22,11 +22,17 @@ interface SettingRowProps {
   controlId?: string
   /** On whichever of the hint and the message shows. */
   hintId?: string
+  /** Under the hint, such as a progress bar. */
+  below?: React.ReactNode
   /** The control, shown on the right. */
   children: React.ReactNode
 }
 
-const tones = { destructive: 'text-destructive', warning: 'text-warning' } as const
+const tones = {
+  default: 'text-foreground',
+  destructive: 'text-destructive',
+  warning: 'text-warning'
+} as const
 
 /** One setting: its label and a one-line hint on the left, the control on the right, a divider below. */
 export function SettingRow({
@@ -37,6 +43,7 @@ export function SettingRow({
   labelId,
   controlId,
   hintId,
+  below,
   children
 }: SettingRowProps): React.JSX.Element {
   return (
@@ -77,6 +84,7 @@ export function SettingRow({
             </p>
           )
         )}
+        {below}
       </div>
       <div className="flex shrink-0 items-center">{children}</div>
     </div>

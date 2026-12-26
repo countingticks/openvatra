@@ -10,12 +10,6 @@ import { fileShown, selectShownChat } from './panelSlice'
 /** The hosts whose dialog is open: there is one dialog, and more than one place to ask for it. */
 const asking = new WeakSet<FilesApi>()
 
-/** Main's own words for a failure; Electron puts "Error invoking remote method '…': Error: " in front. */
-export function openFileMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
-}
-
 /**
  * Lets the user pick a file on the PC and opens it in the chat's panel, also when another chat is shown by then. It
  * rejects when the file can't be opened. Undefined on a host without files.

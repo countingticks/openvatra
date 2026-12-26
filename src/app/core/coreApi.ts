@@ -6,6 +6,7 @@ export const coreApi = generatedApi.enhanceEndpoints({
   endpoints: {
     listModels: { keepUnusedDataFor: Infinity },
     listDownloads: { keepUnusedDataFor: Infinity },
+    getData: { keepUnusedDataFor: Infinity },
     // Hugging Face answers are asked for by the user and never refetched by the event stream's invalidateAll.
     // Ten minutes, so paging back and forth within a search costs Hugging Face nothing.
     searchHf: { providesTags: [], keepUnusedDataFor: 600 },

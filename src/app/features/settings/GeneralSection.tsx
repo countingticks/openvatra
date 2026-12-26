@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { DataSettings } from './DataSettings'
 import { FileLocations } from './FileLocations'
 import { LocalApiSettings } from './LocalApiSettings'
 import { Dropdown } from '@app/ui/Dropdown'
@@ -26,7 +27,7 @@ const motionOptions = [
 export function GeneralSection(): React.JSX.Element {
   const settings = useAppSelector(selectSettings)
   const dispatch = useAppDispatch()
-  const { files } = usePlatform()
+  const { files, data } = usePlatform()
   const change = (patch: SettingsPatch): void => {
     dispatch(settingsChanged(patch))
   }
@@ -92,6 +93,8 @@ export function GeneralSection(): React.JSX.Element {
       <LocalApiSettings />
 
       {files && <FileLocations />}
+
+      {data && <DataSettings host={data} />}
     </div>
   )
 }

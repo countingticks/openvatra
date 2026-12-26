@@ -1,4 +1,5 @@
 import { registerConfigSync } from './core/configSync'
+import { registerDataSync } from './core/dataSync'
 import { followCoreState } from './core/followCoreState'
 import { followPrompts } from './core/promptsSync'
 import { followCoreStream } from './core/stream'
@@ -21,6 +22,7 @@ export function createApp(options: AppStoreOptions): AppStore {
   // Listeners first, so no frame arrives before the one that applies it. The stream before core's state, so the
   // first ready state opens it. Like the settings subscription, both live as long as the window.
   registerConfigSync(startListening)
+  registerDataSync(startListening)
   registerModels(startListening)
   registerRuns(startListening)
   registerPanel(startListening)

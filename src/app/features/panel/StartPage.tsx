@@ -1,13 +1,14 @@
 import { memo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileText, FolderOpen, Globe } from 'lucide-react'
+import { ipcErrorText } from '@app/lib/ipcErrorText'
 import { useListProjectFilesQuery, type Attachment } from '@app/core/generated'
 import { chatFiles, useRunView } from '@app/features/runs'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch } from '@app/store/hooks'
 import { focusAddress, focusContent } from './panelFocus'
 import { fileShown, isChatId, pageOpened, panelFile, projectOfKey } from './panelSlice'
-import { openFileMessage, useOpenFile } from './useOpenFile'
+import { useOpenFile } from './useOpenFile'
 
 const rowClass =
   'flex h-[34px] min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left outline-hidden hover:bg-accent focus-visible:bg-focus-fill'
@@ -43,7 +44,7 @@ export const StartPage = memo(function StartPage({ chat }: { chat: string }): Re
     setFailure(null)
     openFile?.().catch((error: unknown) => {
       console.error('Could not open the file', error)
-      setFailure(openFileMessage(error))
+      setFailure(ipcErrorText(error))
     })
   }
 

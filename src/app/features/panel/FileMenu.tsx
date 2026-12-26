@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import type { Source } from '@app/core/generated'
+import { ipcErrorText } from '@app/lib/ipcErrorText'
 import { usePlatform } from '@app/platform/usePlatform'
 import { useAppDispatch } from '@app/store/hooks'
 import {
@@ -13,7 +14,7 @@ import {
 import { Hint } from '@app/ui/Hint'
 import { opensInOwnApp } from '@shared/fileTypes'
 import { zoomed, type PanelTab } from './panelSlice'
-import { openFileMessage, useOpenFile } from './useOpenFile'
+import { useOpenFile } from './useOpenFile'
 import { ZoomRow } from './ZoomRow'
 
 interface MenuAction {
@@ -57,7 +58,7 @@ export function FileMenu({
             .writeText(path)
             .catch((error: unknown) => console.error('Could not copy', error))
       },
-      openFile && { label: 'Open file…', act: openFile, message: openFileMessage }
+      openFile && { label: 'Open file…', act: openFile, message: ipcErrorText }
     ],
     [
       here && opensInOwnApp(path) && { label: 'Open in its own app', act: () => files.openInOwnApp(id) },

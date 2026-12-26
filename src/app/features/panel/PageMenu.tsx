@@ -1,4 +1,5 @@
 import { MoreHorizontal } from 'lucide-react'
+import { ipcErrorText } from '@app/lib/ipcErrorText'
 import { useGetConfigSearchQuery } from '@app/core/generated'
 import { updateSearchSettings } from '@app/core/searchSettings'
 import { blockedBy, siteName } from '@app/lib/siteName'
@@ -16,7 +17,7 @@ import { Hint } from '@app/ui/Hint'
 import { cookieKeeping, viewports, viewportSizes, type KeepCookies, type Viewport } from '@shared/browser'
 import { PageChoice } from './PageChoice'
 import { pageMuted, pageSized, zoomed, type PanelPage, type PanelTab } from './panelSlice'
-import { openFileMessage, useOpenFile } from './useOpenFile'
+import { useOpenFile } from './useOpenFile'
 import { ZoomRow } from './ZoomRow'
 
 interface MenuAction {
@@ -82,7 +83,7 @@ export function PageMenu({
         act: async () => void (await browser.saveScreenshot(tab.id)),
         message: () => "Couldn't save the screenshot."
       },
-    openFile && { label: 'Open file…', act: openFile, message: openFileMessage },
+    openFile && { label: 'Open file…', act: openFile, message: ipcErrorText },
     address !== '' && browser && { label: 'Open in your browser', act: () => browser.openInBrowser(tab.id) },
     address !== '' &&
       browser &&

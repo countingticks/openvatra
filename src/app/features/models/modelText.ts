@@ -1,6 +1,7 @@
 // Words and the status dot for models, used by the model button and its popover.
 import type { Choice } from '@app/core/generated'
 import type { ModelInfo } from '@app/core/types'
+import { ipcErrorText } from '@app/lib/ipcErrorText'
 
 /** A memory total in whole GB: 12282 MiB → 12. */
 export function wholeGigabytes(bytes: number): number {
@@ -99,9 +100,7 @@ function coreReason(error: unknown): string | null {
 export function failureReason(error: unknown): string {
   const fromCore = coreReason(error)
   if (fromCore !== null) return fromCore
-  // Electron puts "Error invoking remote method '…': Error: " in front of main's message; people need only the end.
-  const message = error instanceof Error ? error.message : String(error)
-  return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
+  return ipcErrorText(error)
 }
 
 /** core's error code from a failed call ("not_enough_space"); null when core didn't answer with one. */
