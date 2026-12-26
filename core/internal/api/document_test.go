@@ -106,6 +106,23 @@ func TestDocumentEvents(t *testing.T) {
 	}
 }
 
+func TestDocumentTemporaryChats(t *testing.T) {
+	doc := decodeDoc(t, Document(Deps{}))
+	for _, name := range []string{"StartRun", "ChatItem", "ChatCreated", "ChatTemporary"} {
+		if got := at(t, doc, "components", "schemas", name, "properties", "temporary", "type"); got != "boolean" {
+			t.Errorf("%s.temporary = %v, want a boolean", name, got)
+		}
+	}
+	// updateChat's body has a path parameter beside it, so its schema is written in place.
+	if got := at(t, doc, "paths", "/api/chats/{id}", "patch", "requestBody", "content", "application/json", "schema",
+		"properties", "temporary", "type"); !slices.Equal(anyStrings(got), []string{"boolean", "null"}) {
+		t.Errorf("updateChat's temporary = %v, want a boolean or null", got)
+	}
+	if got := at(t, doc, "paths", "/api/chats/temporary", "delete", "operationId"); got != "deleteTemporaryChats" {
+		t.Errorf("operationId = %v", got)
+	}
+}
+
 func anyStrings(v any) []string {
 	var out []string
 	for _, s := range v.([]any) {

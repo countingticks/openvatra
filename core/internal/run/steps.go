@@ -457,13 +457,18 @@ func applyOptions(req *provider.Request, o event.ChatOptions, t provider.Thinkin
 
 // decideTitle sets st.WantTitle once, when the worker starts: a run titles its chat when its profile asks for
 // titles, it is the chat's first run, it has no answer yet and the user has not named the chat. A run resumed after
-// its answer gets no title.
+// its answer gets no title, nor does a chat that started temporary.
 func (e *Engine) decideTitle(w *worker, st *State) {
 	p, ok := e.c.Profiles.Get(st.Profile)
 	if !ok || !p.Title || st.Answers > 0 {
 		return
 	}
 	want, err := e.firstUntitledRun(w.ctx, *st)
+	if err == nil && want {
+		var temporary bool
+		temporary, err = e.startedTemporary(w.ctx, st.ChatID)
+		want = !temporary
+	}
 	if err != nil {
 		if w.ctx.Err() == nil {
 			e.log.Warn("run title check failed", "run", st.ID, "chat", st.ChatID, "err", err)
@@ -484,6 +489,19 @@ func (e *Engine) firstUntitledRun(ctx context.Context, st State) (bool, error) {
 		return false, err
 	}
 	return len(runs) > 0 && runs[0].ID == st.ID, nil
+}
+
+// startedTemporary reports whether the chat was temporary when it was made, kept since or not: its first event says so.
+func (e *Engine) startedTemporary(ctx context.Context, chatID string) (bool, error) {
+	events, err := e.c.Log.Read(ctx, 0, event.Filter{Streams: []string{"chat:" + chatID}}, 1)
+	if err != nil || len(events) == 0 {
+		return false, err
+	}
+	var created event.ChatCreated
+	if err := json.Unmarshal(events[0].Data, &created); err != nil {
+		return false, err
+	}
+	return created.Temporary, nil
 }
 
 // titleStep asks for the title under a lease of its own.

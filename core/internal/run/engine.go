@@ -94,6 +94,7 @@ type Spec struct {
 	Options   *event.ChatOptions
 	Search    string // "always" = search the web for Text whatever the chat's options say; "" = as they say
 	ProjectID string // a new chat's project; "" = none; with ChatID it is ErrBadInput
+	Temporary bool   // the new chat is temporary; with ChatID or ProjectID it is ErrBadTemporary
 }
 
 // Ref names the run a send went to; Seq is the log position a client reads the run from.
@@ -104,6 +105,7 @@ type Ref struct {
 
 var (
 	ErrBadInput         = errors.New("bad input")
+	ErrBadTemporary     = errors.New("only a new chat outside a project can be temporary")
 	ErrRunNotFound      = errors.New("run not found")
 	ErrNotInterrupted   = errors.New("run is not interrupted")
 	ErrChatBusy         = errors.New("chat has an active run")

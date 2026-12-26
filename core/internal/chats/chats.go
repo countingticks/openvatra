@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -206,17 +207,26 @@ type SendInput struct {
 	Options                        *event.ChatOptions // a new chat's options; ignored with ChatID; nil = from lastOptions
 	Search                         string             // "always" = search the web for this message; "" = as the options say
 	ProjectID                      string             // a new chat's project; "" = none; with ChatID it is run.ErrBadInput
+	// Temporary makes the new chat temporary and then deletes every other temporary chat; with ChatID or ProjectID it is
+	// run.ErrBadTemporary.
+	Temporary bool
 }
 
 // Service is the chats API over the store, the engine and the config.
 type Service struct {
 	c   Config
 	log *slog.Logger
+	// temporary, capacity 1, holds a value while someone starts, keeps or deletes temporary chats: without it two sends
+	// at once would each delete the other's chat, and a delete could take one that was just kept.
+	temporary chan struct{}
 }
 
 const (
 	maxTitleRunes       = 200
 	maxInstructionRunes = 4_000
+
+	// othersTime is how long a send waits for the temporary chats before its own to be deleted.
+	othersTime = 10 * time.Second
 )
 
 func New(c Config) *Service {
@@ -224,14 +234,24 @@ func New(c Config) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{c: c, log: log}
+	return &Service{c: c, log: log, temporary: make(chan struct{}, 1)}
+}
+
+// lockTemporary waits for the turn to change which chats are temporary; without an error the caller calls unlock.
+func (s *Service) lockTemporary(ctx context.Context) (unlock func(), err error) {
+	select {
+	case s.temporary <- struct{}{}:
+		return func() { <-s.temporary }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Send starts a run for the input, or adds it to the chat's active run.
 func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 	spec := run.Spec{ChatID: in.ChatID, Text: in.Text, Quotes: in.Quotes, Attachments: in.Attachments,
 		RequestID: in.RequestID, Replace: in.Replace, ReplaceFrom: in.ReplaceFrom,
-		Search: in.Search, ProjectID: in.ProjectID}
+		Search: in.Search, ProjectID: in.ProjectID, Temporary: in.Temporary}
 	// A new chat's model is picked below; a placeholder lets the engine check the rest of the send first.
 	check := spec
 	if check.ChatID == "" {
@@ -288,7 +308,11 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		options = &o
 	}
 	spec.Model, spec.Options = model, options
-	ref, err := s.c.Engine.Start(ctx, spec)
+	start := s.c.Engine.Start
+	if in.Temporary {
+		start = s.startTemporary
+	}
+	ref, err := start(ctx, spec)
 	if err == nil && in.Model != "" {
 		s.rememberModel(in.Model)
 	}
@@ -296,6 +320,27 @@ func (s *Service) Send(ctx context.Context, in SendInput) (run.Ref, error) {
 		s.rememberOptions(*options, nil, model)
 	}
 	return ref, err
+}
+
+// startTemporary starts spec's temporary chat and then deletes every other one. The send stands when that fails: core's
+// stop and start delete what is left.
+func (s *Service) startTemporary(ctx context.Context, spec run.Spec) (run.Ref, error) {
+	unlock, err := s.lockTemporary(ctx)
+	if err != nil {
+		return run.Ref{}, err
+	}
+	defer unlock()
+	ref, err := s.c.Engine.Start(ctx, spec)
+	if err != nil {
+		return ref, err
+	}
+	// The client may be gone by now; the chats before must still go.
+	del, cancel := context.WithTimeout(context.WithoutCancel(ctx), othersTime)
+	defer cancel()
+	if err := s.deleteTemporary(del, ref.ChatID); err != nil {
+		s.log.Warn("delete the temporary chats before this one", "chat", ref.ChatID, "err", err)
+	}
+	return ref, nil
 }
 
 // newChatModel is the model a new chat starts on: the one named, else lastModel, else the first chat model installed.
@@ -445,6 +490,16 @@ func (s *Service) RenamePersona(ctx context.Context, from, to string) {
 	if err != nil {
 		s.log.Warn("could not rename the persona of chats", "err", err)
 		return
+	}
+	// The list leaves the temporary ones out; one deleted meanwhile needs no new name.
+	temporary, err := s.c.Store.TemporaryChats(ctx)
+	if err != nil {
+		s.log.Warn("could not rename the persona of temporary chats", "err", err)
+	}
+	for _, id := range temporary {
+		if chat, _, err := s.c.Store.Chat(ctx, id); err == nil {
+			rows = append(rows, chat)
+		}
 	}
 	for _, chat := range rows {
 		if chat.Options.Persona != from {
@@ -600,10 +655,17 @@ type ChatChange struct {
 	// Pinned and Archived can't both be true: a chat is never in both.
 	Pinned, Archived *bool
 	ProjectID        *string // "" = out of its project
+	Temporary        *bool   // only false: keep a temporary chat; nothing on any other chat
 }
 
 // ErrNoProject is a chat put in a project that doesn't exist.
 var ErrNoProject = errors.New("no project with that id")
+
+// ErrKeepFirst is a temporary chat pinned, archived, moved to a project or branched: only a kept chat can be.
+var ErrKeepFirst = errors.New("keep the chat first")
+
+// ErrOnlyKeep is a change that would make an existing chat temporary.
+var ErrOnlyKeep = errors.New("a chat can be kept, not made temporary")
 
 // checkProject is ErrNoProject unless id is "" (no project) or an existing project's.
 func (s *Service) checkProject(ctx context.Context, id string) error {
@@ -618,12 +680,25 @@ func (s *Service) checkProject(ctx context.Context, id string) error {
 }
 
 // Update renames the chat as the user, moves it to another installed chat model, sets its answer options, pins or
-// archives it and/or moves it to a project, and returns it after.
+// archives it, moves it to a project and/or keeps a temporary one, and returns it after.
 func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.ChatRow, int64, error) {
 	title, model := c.Title, c.Model
+	if c.Temporary != nil {
+		unlock, err := s.lockTemporary(ctx)
+		if err != nil {
+			return store.ChatRow{}, 0, err
+		}
+		defer unlock()
+	}
 	chat, seq, err := s.c.Store.Chat(ctx, id)
 	if err != nil {
 		return store.ChatRow{}, 0, err
+	}
+	if c.Temporary != nil && *c.Temporary {
+		return store.ChatRow{}, 0, ErrOnlyKeep
+	}
+	if chat.Temporary && (c.Pinned != nil || c.Archived != nil || c.ProjectID != nil) {
+		return store.ChatRow{}, 0, ErrKeepFirst
 	}
 	pin := c.Pinned != nil && *c.Pinned
 	if pin && c.Archived != nil && *c.Archived {
@@ -671,6 +746,9 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 			return store.ChatRow{}, 0, err
 		}
 		payloads = append(payloads, event.ChatProject{ProjectID: *c.ProjectID})
+	}
+	if c.Temporary != nil && chat.Temporary {
+		payloads = append(payloads, event.ChatTemporary{})
 	}
 	if len(payloads) == 0 {
 		return chat, seq, nil
@@ -722,11 +800,14 @@ type summaryStats struct {
 }
 
 // Branch makes a new chat holding a copy of every visible run of chatID up to the answer at seq; seq 0 means the
-// newest answer that can be branched. last is the seq of the last event written.
+// newest answer that can be branched. last is the seq of the last event written. A temporary chat is ErrKeepFirst.
 func (s *Service) Branch(ctx context.Context, chatID string, seq int64) (newChatID string, last int64, err error) {
 	chat, _, err := s.c.Store.Chat(ctx, chatID)
 	if err != nil {
 		return "", 0, err
+	}
+	if chat.Temporary {
+		return "", 0, ErrKeepFirst
 	}
 	msgs, runs, _, err := s.c.Store.Transcript(ctx, chatID)
 	if err != nil {
@@ -1007,6 +1088,10 @@ func isDigits(s string) bool {
 
 // Delete stops the chat's active run, waiting for it to end, then deletes the chat with its runs.
 func (s *Service) Delete(ctx context.Context, id string) error {
+	chat, _, err := s.c.Store.Chat(ctx, id)
+	if err != nil {
+		return err
+	}
 	if err := s.c.Engine.DeleteChat(ctx, id); err != nil {
 		return err
 	}
@@ -1017,6 +1102,38 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		if err := s.c.Files.DeleteChat(ctx, id); err != nil {
 			s.log.Warn("delete chat attachments", "chat", id, "error", err)
 		}
+		if chat.Temporary {
+			s.c.Store.CutWAL(ctx) // the names of its files left the database only now
+		}
 	}
 	return nil
+}
+
+// DeleteTemporary deletes every temporary chat except keep ("" = none), each as Delete does. One that can't be deleted
+// doesn't stop the others; the errors come back joined.
+func (s *Service) DeleteTemporary(ctx context.Context, keep string) error {
+	unlock, err := s.lockTemporary(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.deleteTemporary(ctx, keep)
+}
+
+// deleteTemporary is DeleteTemporary for a caller that has the turn.
+func (s *Service) deleteTemporary(ctx context.Context, keep string) error {
+	ids, err := s.c.Store.TemporaryChats(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		if id == keep {
+			continue
+		}
+		if err := s.Delete(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("chat %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -583,6 +583,59 @@ func TestPostRunsStartsAChatInAProject(t *testing.T) {
 		`{"requestId":"r2","chatId":"`+ref.ChatID+`","text":"more","projectId":"`+project+`"}`), 400, "bad_request")
 }
 
+func TestATemporaryChatOverTheAPI(t *testing.T) {
+	f := newRunsFixture(t, chatModels, hiTurn, hiTurn)
+	wantMessage := func(rec *httptest.ResponseRecorder, message string) {
+		t.Helper()
+		wantErrorCode(t, rec, 400, "bad_request")
+		if got := errorBody(t, rec)["message"]; got != message {
+			t.Errorf("message = %q, want %q", got, message)
+		}
+	}
+	lists := func(chatID string, want bool) {
+		t.Helper()
+		for _, path := range []string{"/api/chats", "/api/chats?q=hello"} {
+			rec := f.call(http.MethodGet, path, "")
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), chatID) != want {
+				t.Errorf("GET %s = %d %s, want the chat in it: %v", path, rec.Code, rec.Body, want)
+			}
+		}
+	}
+
+	ref := f.start(`{"requestId":"r1","text":"hello","temporary":true}`)
+	f.waitFor("run.finished", ref.RunID)
+	chat := "/api/chats/" + ref.ChatID
+	var body ChatBody
+	f.get(chat, &body)
+	if !body.Chat.Temporary {
+		t.Errorf("chat = %+v, want it temporary", body.Chat)
+	}
+	lists(ref.ChatID, false)
+
+	const onlyNew = "only a new chat outside a project can be temporary"
+	wantMessage(f.call(http.MethodPost, "/api/runs", `{"requestId":"r2","chatId":"`+ref.ChatID+`","text":"hi","temporary":true}`), onlyNew)
+	wantMessage(f.call(http.MethodPost, "/api/runs", `{"requestId":"r2","projectId":"p","text":"hi","temporary":true}`), onlyNew)
+	for _, patch := range []string{`{"pinned":true}`, `{"archived":true}`, `{"projectId":"p"}`} {
+		wantMessage(f.call(http.MethodPatch, chat, patch), "keep the chat first")
+	}
+	wantMessage(f.call(http.MethodPost, chat+"/branch", `{}`), "keep the chat first")
+	wantMessage(f.call(http.MethodPatch, chat, `{"temporary":true}`), "temporary can only be false: it keeps the chat")
+
+	rec := f.call(http.MethodPatch, chat, `{"temporary":false}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"temporary"`) {
+		t.Errorf("PATCH temporary false = %d %s, want no temporary", rec.Code, rec.Body)
+	}
+	lists(ref.ChatID, true)
+
+	second := f.start(`{"requestId":"r3","text":"hello again","temporary":true}`)
+	f.waitFor("run.finished", second.RunID)
+	if rec := f.call(http.MethodDelete, "/api/chats/temporary", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE /api/chats/temporary = %d %s, want 204", rec.Code, rec.Body)
+	}
+	wantErrorCode(t, f.call(http.MethodGet, "/api/chats/"+second.ChatID, ""), 404, "chat_not_found")
+	lists(ref.ChatID, true)
+}
+
 func TestRunAndChatRoutesWithoutADatabaseAre503(t *testing.T) {
 	h := testHandler(t, Deps{})
 	for _, c := range []struct{ method, path, body string }{
@@ -595,6 +648,7 @@ func TestRunAndChatRoutesWithoutADatabaseAre503(t *testing.T) {
 		{http.MethodGet, "/api/chats/x/messages", ""},
 		{http.MethodPatch, "/api/chats/x", `{"title":"t"}`},
 		{http.MethodDelete, "/api/chats/x", ""},
+		{http.MethodDelete, "/api/chats/temporary", ""},
 		{http.MethodGet, "/api/chats/x/export", ""},
 		{http.MethodPost, "/api/chats/x/branch", `{"seq":1}`},
 	} {

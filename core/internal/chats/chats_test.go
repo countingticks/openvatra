@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -42,6 +45,7 @@ type fixture struct {
 	eng    *run.Engine
 	svc    *Service
 	files  *attachments.Service // the engine's Files, over the same store
+	dir    string               // the store's folder
 	events <-chan event.Event
 
 	mu        sync.Mutex
@@ -60,7 +64,8 @@ func (f *fixture) setModels(list []provider.Model) {
 func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn) *fixture {
 	t.Helper()
 	bus := event.NewBus(4096)
-	st, err := store.Open(t.TempDir(), bus)
+	dir := t.TempDir()
+	st, err := store.Open(dir, bus)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +74,7 @@ func newFixture(t *testing.T, list []provider.Model, turns ...providertest.Turn)
 	cfg := config.New(st, discard)
 	config.Register[Settings, struct{}](cfg, ID, DefaultSettings(), nil)
 	model := providertest.NewScripted(turns...)
-	f := &fixture{t: t, store: st, cfg: cfg, events: events, list: list}
+	f := &fixture{t: t, store: st, cfg: cfg, dir: dir, events: events, list: list}
 	models := func(context.Context) ([]provider.Model, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -1151,8 +1156,11 @@ func TestARenamedPersonaStaysWithItsChats(t *testing.T) {
 	using := seed("old")
 	archived := seed("old", event.ChatArchived{Archived: true})
 	other := seed("other")
+	temporary := store.NewID()
+	f.write("chat:"+temporary, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true},
+		event.ChatOptions{Effort: "high", Preset: "precise", Persona: "old"})
 	updated := func() (at []int64) {
-		for _, id := range []string{using, archived, other} {
+		for _, id := range []string{using, archived, other, temporary} {
 			at = append(at, f.chat(id).UpdatedAt)
 		}
 		return at
@@ -1162,10 +1170,10 @@ func TestARenamedPersonaStaysWithItsChats(t *testing.T) {
 
 	f.svc.RenamePersona(bg, "old", "new")
 
-	if got := f.countType("chat.options") - events; got != 2 {
-		t.Errorf("%d chat.options events, want 2", got)
+	if got := f.countType("chat.options") - events; got != 3 {
+		t.Errorf("%d chat.options events, want 3", got)
 	}
-	for id, persona := range map[string]string{using: "new", archived: "new", other: "other"} {
+	for id, persona := range map[string]string{using: "new", archived: "new", other: "other", temporary: "new"} {
 		want := event.ChatOptions{Effort: "high", Preset: "precise", Persona: persona}
 		if got := f.chatOptions(id); got != want {
 			t.Errorf("options = %+v, want %+v", got, want)
@@ -2510,6 +2518,317 @@ func TestFileSize(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// seedTemporary writes a temporary chat on m1 with one finished run.
+func (f *fixture) seedTemporary(text string) string {
+	f.t.Helper()
+	id := store.NewID()
+	f.write("chat:"+id, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true})
+	f.seedRun(id, "m1", runDone, seedInput(id, text), seedAnswer(id, "a1", false))
+	return id
+}
+
+func (f *fixture) temporaryChats() []string {
+	f.t.Helper()
+	ids, err := f.store.TemporaryChats(bg)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return ids
+}
+
+func (f *fixture) asked() {
+	f.t.Helper()
+	select {
+	case <-f.model.Started():
+	case <-time.After(5 * time.Second):
+		f.t.Fatal("the model was not asked")
+	}
+}
+
+// failingWriter is the store, but fail can't be deleted.
+type failingWriter struct {
+	*store.Store
+	fail string
+}
+
+func (w failingWriter) DeleteChat(ctx context.Context, id string) error {
+	if id == w.fail {
+		return errors.New("disk full")
+	}
+	return w.Store.DeleteChat(ctx, id)
+}
+
+// meetingSends is a writer and a log that hold a send back once its chat is written, until a second one is too, at
+// most 300 ms: two sends that can overlap always do.
+type meetingSends struct {
+	*store.Store
+	event.Log
+	written atomic.Int32
+	both    chan struct{}
+}
+
+func (m *meetingSends) AppendStreams(ctx context.Context, build func(int64) ([]store.Batch, error)) ([]event.Event, error) {
+	events, err := m.Store.AppendStreams(ctx, build)
+	if m.written.Add(1) == 2 {
+		close(m.both)
+	}
+	return events, err
+}
+
+// Publish is where a send that wrote its chat comes by, without the engine's lock.
+func (m *meetingSends) Publish(stream string, p event.Payload) {
+	select {
+	case <-m.both:
+	case <-time.After(300 * time.Millisecond):
+	}
+	m.Log.Publish(stream, p)
+}
+
+// useWriter makes the service one whose engine writes through log and w, and returns what the service logs.
+func (f *fixture) useWriter(log event.Log, w run.Writer) *strings.Builder {
+	f.t.Helper()
+	eng := run.New(run.Config{Log: log, Views: f.store, Writer: w, Chat: f.model,
+		Sched: sched.NewFIFO(nil), Profiles: noTitles(), Files: f.files,
+		Model: func(_ context.Context, id string) (provider.Model, error) {
+			return provider.Model{ID: id, Kind: provider.ModelChat, Context: 8192}, nil
+		}})
+	f.t.Cleanup(eng.Close)
+	var logged strings.Builder
+	f.eng = eng
+	f.svc = New(Config{Store: f.store, Engine: eng, Config: f.cfg, Files: f.files, Logger: slog.New(slog.NewTextHandler(&logged, nil)),
+		Models: func(context.Context) ([]provider.Model, error) { return installed, nil }})
+	return &logged
+}
+
+func TestOnlyANewChatOutsideAProjectCanBeTemporary(t *testing.T) {
+	f := newFixture(t, installed)
+	existing, project := f.seedChat("Trip"), f.seedProject("Trip")
+	before := f.logLen()
+	for name, in := range map[string]SendInput{
+		"an existing chat": {RequestID: "r1", ChatID: existing, Text: "hello", Temporary: true},
+		"in a project":     {RequestID: "r2", ProjectID: project, Text: "hello", Temporary: true},
+	} {
+		if _, err := f.svc.Send(bg, in); !errors.Is(err, run.ErrBadTemporary) {
+			t.Errorf("%s: Send = %v, want ErrBadTemporary", name, err)
+		}
+	}
+	if n := f.logLen(); n != before {
+		t.Errorf("%d events written, want none", n-before)
+	}
+}
+
+func TestATemporarySendDeletesTheOnesBefore(t *testing.T) {
+	f := newFixture(t, installed, providertest.Turn{Text: []string{"so far"}, Hang: true}, answer, answer)
+	first := f.send(SendInput{RequestID: "r1", Text: "one", Temporary: true})
+	f.asked()
+	second := f.send(SendInput{RequestID: "r2", Text: "two", Temporary: true})
+	if got := f.temporaryChats(); !slices.Equal(got, []string{second.ChatID}) {
+		t.Errorf("temporary chats = %q, want only the second", got)
+	}
+	if _, _, err := f.svc.Get(bg, first.ChatID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Get of the first = %v, want ErrNotFound", err)
+	}
+	f.waitFor("run.finished", "run:"+second.RunID)
+
+	// A send that isn't temporary, or that fails, deletes none.
+	f.send(SendInput{RequestID: "r3", Text: "three"})
+	if _, err := f.svc.Send(bg, SendInput{RequestID: "r4", Text: " ", Temporary: true}); !errors.Is(err, run.ErrBadInput) {
+		t.Fatalf("Send of a blank text = %v, want ErrBadInput", err)
+	}
+	if got := f.temporaryChats(); !slices.Equal(got, []string{second.ChatID}) {
+		t.Errorf("temporary chats = %q, want the second still", got)
+	}
+}
+
+func TestATemporarySendStandsWhenTheOneBeforeCantBeDeleted(t *testing.T) {
+	f := newFixture(t, installed, answer)
+	stuck := f.seedTemporary("a secret plan")
+	log := f.useWriter(f.store.Log(), failingWriter{f.store, stuck})
+
+	ref := f.send(SendInput{RequestID: "r1", Text: "another secret", Temporary: true})
+
+	if got := f.temporaryChats(); !slices.Equal(got, []string{stuck, ref.ChatID}) {
+		t.Errorf("temporary chats = %q, want both", got)
+	}
+	if got := log.String(); !strings.Contains(got, stuck) || !strings.Contains(got, "disk full") || strings.Contains(got, "secret") {
+		t.Errorf("log = %q, want the failure with the chat's id and no text", got)
+	}
+}
+
+func TestTwoTemporarySendsAtOnceLeaveOne(t *testing.T) {
+	f := newFixture(t, installed)
+	meet := &meetingSends{Store: f.store, Log: f.store.Log(), both: make(chan struct{})}
+	f.useWriter(meet, meet)
+	var wg sync.WaitGroup
+	refs := make([]run.Ref, 2)
+	for i := range refs {
+		wg.Go(func() {
+			ref, err := f.svc.Send(bg, SendInput{RequestID: "r" + strconv.Itoa(i), Text: "hello", Temporary: true})
+			if err != nil {
+				t.Errorf("Send: %v", err)
+			}
+			refs[i] = ref
+		})
+	}
+	wg.Wait()
+	// Each deleting the other's would leave none.
+	got := f.temporaryChats()
+	if len(got) != 1 || (got[0] != refs[0].ChatID && got[0] != refs[1].ChatID) {
+		t.Errorf("temporary chats = %q, want one of %q and %q", got, refs[0].ChatID, refs[1].ChatID)
+	}
+}
+
+func TestATemporaryChatMustBeKeptFirst(t *testing.T) {
+	f := newFixture(t, installed)
+	id, project := f.seedTemporary("one"), f.seedProject("Trip")
+	before := f.logLen()
+	for name, c := range map[string]ChatChange{
+		"pinned":       {Pinned: ptr(true)},
+		"unpinned":     {Pinned: ptr(false)},
+		"archived":     {Archived: ptr(true)},
+		"in a project": {ProjectID: &project},
+		"with a title": {Title: ptr("Trip"), Pinned: ptr(true)},
+	} {
+		if _, _, err := f.svc.Update(bg, id, c); !errors.Is(err, ErrKeepFirst) {
+			t.Errorf("%s: Update = %v, want ErrKeepFirst", name, err)
+		}
+	}
+	if _, _, err := f.svc.Branch(bg, id, 0); !errors.Is(err, ErrKeepFirst) {
+		t.Errorf("Branch = %v, want ErrKeepFirst", err)
+	}
+	if n := f.logLen(); n != before {
+		t.Errorf("%d events written, want none", n-before)
+	}
+
+	if _, _, err := f.svc.Update(bg, id, ChatChange{Temporary: ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if chat, _, err := f.svc.Update(bg, id, ChatChange{Pinned: ptr(true), ProjectID: &project}); err != nil ||
+		chat.PinnedAt == 0 || chat.ProjectID != project {
+		t.Errorf("Update once kept = %+v, %v, want it pinned in the project", chat, err)
+	}
+	if _, _, err := f.svc.Branch(bg, id, 0); err != nil {
+		t.Errorf("Branch once kept = %v", err)
+	}
+}
+
+func TestATemporaryChatTakesEveryOtherChange(t *testing.T) {
+	f := newFixture(t, installed, providertest.Turn{Text: []string{"a summary"}})
+	id := f.seedTemporary("one")
+	for _, text := range []string{"two", "three", "four"} { // a compact needs four turns
+		f.seedRun(id, "m1", runDone, seedInput(id, text), seedAnswer(id, "answer to "+text, false))
+	}
+	last, _ := f.seedRun(id, "m1", runDone, seedInput(id, "five"), seedAnswer(id, "a5", false))
+
+	options := event.ChatOptions{Effort: "high", Preset: "precise"}
+	chat, _, err := f.svc.Update(bg, id, ChatChange{Title: ptr("Trip"), Model: ptr("m2"), Options: &options})
+	if err != nil || chat.Title != "Trip" || chat.Model != "m2" || !chat.Options.Equal(options) || !chat.Temporary {
+		t.Errorf("Update = %+v, %v, want the title, model and options on a chat still temporary", chat, err)
+	}
+	if r, err := f.eng.Rewind(bg, id, last); err != nil || r.Text != "five" {
+		t.Errorf("Rewind = %+v, %v, want the last input", r, err)
+	}
+	if text, err := f.svc.Export(bg, id); err != nil || !strings.HasPrefix(text, "# Trip\n") || !strings.Contains(text, "answer to four") {
+		t.Errorf("Export = %q, %v", text, err)
+	}
+	ref, err := f.eng.Compact(bg, id, "")
+	if err != nil {
+		t.Fatalf("Compact = %v", err)
+	}
+	f.waitFor("compaction.completed", "run:"+ref.RunID)
+}
+
+func TestKeepingATemporaryChat(t *testing.T) {
+	f := newFixture(t, installed, providertest.Turn{Text: []string{"so far"}, Hang: true})
+	ref := f.send(SendInput{RequestID: "r1", Text: "hello", Temporary: true})
+	f.asked()
+
+	if _, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Temporary: ptr(true)}); !errors.Is(err, ErrOnlyKeep) {
+		t.Errorf("Update to temporary = %v, want ErrOnlyKeep", err)
+	}
+	if n := f.countType("chat.temporary"); n != 0 {
+		t.Errorf("%d chat.temporary events, want none", n)
+	}
+	for _, step := range []string{"kept", "kept again"} {
+		chat, _, err := f.svc.Update(bg, ref.ChatID, ChatChange{Temporary: ptr(false)})
+		if err != nil || chat.Temporary || chat.Title != "hello" || chat.TitleSource != "auto" {
+			t.Errorf("%s: Update = %+v, %v, want it kept with its cut title", step, chat, err)
+		}
+		if n := f.countType("chat.temporary"); n != 1 {
+			t.Errorf("%s: %d chat.temporary events, want 1", step, n)
+		}
+	}
+	if r, _, err := f.svc.Run(bg, ref.RunID); err != nil || r.State != "running" {
+		t.Errorf("run = %q, %v, want it still answering", r.State, err)
+	}
+	if err := f.svc.DeleteTemporary(bg, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, err := f.svc.List(bg); err != nil || len(rows) != 1 || rows[0].ID != ref.ChatID {
+		t.Errorf("List = %+v, %v, want the kept chat", rows, err)
+	}
+}
+
+func TestDeleteTemporaryStopsTheAnswerAndRemovesEverything(t *testing.T) {
+	f := newFixture(t, installed, providertest.Turn{Text: []string{"so far"}, Hang: true})
+	var forgotten []string
+	f.svc = New(Config{Store: f.store, Engine: f.eng, Config: f.cfg, Files: f.files,
+		Models:      func(context.Context) ([]provider.Model, error) { return installed, nil },
+		ForgetCache: func(id string) { forgotten = append(forgotten, id) }})
+	ordinary := f.seedChat("Trip")
+	a, err := f.files.Put(bg, attachments.Upload{Name: "zanzibarmarker.md", Data: []byte("# Notes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := f.send(SendInput{RequestID: "r1", Text: "hello", Attachments: []string{a.ID}, Temporary: true})
+	f.asked()
+
+	if err := f.svc.DeleteTemporary(bg, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	seen := f.waitFor("chat.deleted", "system")
+	if !slices.ContainsFunc(seen, func(e event.Event) bool { return e.Type == "run.finished" && e.Stream == "run:"+ref.RunID }) {
+		t.Error("the answer did not finish before the delete")
+	}
+	if _, _, err := f.svc.Get(bg, ref.ChatID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Get = %v, want ErrNotFound", err)
+	}
+	if _, err := f.files.Text(bg, a.ID); !errors.Is(err, attachments.ErrNotFound) {
+		t.Errorf("Text of its file = %v, want attachments.ErrNotFound", err)
+	}
+	if !slices.Equal(forgotten, []string{ref.ChatID}) {
+		t.Errorf("forgotten = %q, want the chat", forgotten)
+	}
+	if _, _, err := f.svc.Get(bg, ordinary); err != nil {
+		t.Errorf("Get of an ordinary chat = %v", err)
+	}
+	// Its files' rows go after the chat's, so their names must not stay in the write-ahead log either.
+	for _, name := range []string{store.FileName, store.FileName + "-wal"} {
+		data, err := os.ReadFile(filepath.Join(f.dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "zanzibarmarker") {
+			t.Errorf("%s still holds the file's name", name)
+		}
+	}
+}
+
+func TestDeleteTemporaryGoesOnAfterAFailure(t *testing.T) {
+	f := newFixture(t, installed)
+	keep, stuck, last := f.seedTemporary("one"), f.seedTemporary("two"), f.seedTemporary("three")
+	f.useWriter(f.store.Log(), failingWriter{f.store, stuck})
+
+	err := f.svc.DeleteTemporary(bg, keep)
+	if err == nil || !strings.Contains(err.Error(), stuck) || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("DeleteTemporary = %v, want the stuck chat's error", err)
+	}
+	if got := f.temporaryChats(); !slices.Equal(got, []string{keep, stuck}) {
+		t.Errorf("temporary chats = %q, want %q gone", got, last)
+	}
+}
 
 func TestUpdateStoresACustomSamplingAndRemembersIt(t *testing.T) {
 	f := newFixture(t, installed, answer)

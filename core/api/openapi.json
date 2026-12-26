@@ -661,6 +661,10 @@
             },
             "type": "array"
           },
+          "temporary": {
+            "description": "true until it is kept; no list or search has such a chat",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -4559,6 +4563,10 @@
             ],
             "type": "string"
           },
+          "temporary": {
+            "description": "the new chat is in no list and is deleted when another one starts or core stops; not with chatId or projectId",
+            "type": "boolean"
+          },
           "text": {
             "type": "string"
           }
@@ -5498,6 +5506,31 @@
         "x-scope": "ui"
       }
     },
+    "/api/chats/temporary": {
+      "delete": {
+        "operationId": "deleteTemporaryChats",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: chat_unavailable."
+          }
+        },
+        "summary": "Delete every temporary chat, stopping their answers first",
+        "tags": [
+          "chats"
+        ],
+        "x-scope": "ui"
+      }
+    },
     "/api/chats/{id}": {
       "delete": {
         "operationId": "deleteChat",
@@ -5625,6 +5658,13 @@
                       "null"
                     ]
                   },
+                  "temporary": {
+                    "description": "only false: keep a temporary chat",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
                   "title": {
                     "type": [
                       "string",
@@ -5660,7 +5700,7 @@
             "description": "Error. Codes: invalid_request, bad_request, chat_not_found, model_not_found, project_not_found, chat_unavailable."
           }
         },
-        "summary": "Rename a chat, change its model or options, pin or archive it, move it to a project",
+        "summary": "Rename a chat, change its model or options, pin or archive it, move it to a project, keep a temporary one",
         "tags": [
           "chats"
         ],

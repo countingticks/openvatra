@@ -64,6 +64,9 @@ const logDirEnv = "OPENVATRA_LOG_DIR"
 // shutdownGrace is how long in-flight requests get to finish before we give up.
 const shutdownGrace = 5 * time.Second
 
+// temporaryGrace is how long a stopping core gives the deletion of temporary chats; the next start deletes the rest.
+const temporaryGrace = 3 * time.Second
+
 func main() {
 	err := run(os.Args[1:], os.Stdout, os.Stderr)
 	if err != nil {
@@ -564,6 +567,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 			ForgetCache: lc.ForgetChat, Logger: logger})
 		projectService = projects.New(projects.Config{Store: chatStore, Chats: chatService, Files: files, Logger: logger})
 		scheduler = fifo
+		// Before Recover, which would mark an open run of one interrupted.
+		if err := deleteTemporaryChats(ctx, chatStore, files, lc.ForgetChat); err != nil {
+			logger.Error("delete the temporary chats of the last run", "err", err)
+		}
 		// Before serving, so no client sees a run that is open but has no worker. Not fatal: those runs stay open
 		// and the next start tries again.
 		if err := engine.Recover(ctx); err != nil {
@@ -572,6 +579,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		// Deferred after lc.Close, so it runs first: once the server is down, before the provider and the store
 		// close. It writes nothing, so the next start marks the open runs interrupted.
 		defer engine.Close()
+		// Deferred after it, so it runs before it: only an engine that is open can stop an answer.
+		defer func() {
+			delCtx, cancel := context.WithTimeout(context.Background(), temporaryGrace)
+			defer cancel()
+			if err := chatService.DeleteTemporary(delCtx, ""); err != nil {
+				logger.Warn("delete the temporary chats", "err", err)
+			}
+		}()
 	}
 	// The side panel browser's way out; it listens only while main asks for it.
 	if len(sites) > 0 {
@@ -629,6 +644,30 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// deleteTemporaryChats deletes the temporary chats that a core which didn't stop cleanly left, with their files and
+// prompt caches. No engine runs yet, so nothing has to be stopped first. One that fails doesn't stop the others.
+func deleteTemporaryChats(ctx context.Context, st *store.Store, files *attachments.Service, forget func(string)) error {
+	ids, err := st.TemporaryChats(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		if err := st.DeleteChat(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("chat %s: %w", id, err))
+			continue
+		}
+		forget(id)
+		if err := files.DeleteChat(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("chat %s files: %w", id, err))
+		}
+	}
+	if len(ids) > 0 {
+		st.CutWAL(ctx) // the names of their files left the database after their chats
+	}
+	return errors.Join(errs...)
 }
 
 // closeSpareConns makes srv's Shutdown close at once the connections that never sent a request. Shutdown would
