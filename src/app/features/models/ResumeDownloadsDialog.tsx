@@ -4,7 +4,7 @@ import { useResumeDownloadMutation } from '@app/core/generated'
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@app/ui/dialog'
 import { useCoreState } from '@app/core/useCoreState'
 import { useAppSelector } from '@app/store/hooks'
-import { selectActiveTab } from '@app/store/uiSlice'
+import { selectRoute } from '@app/store/uiSlice'
 import { DownloadBar } from './DownloadBar'
 import { downloadName } from './downloadName'
 import { downloadPercent } from './hfText'
@@ -24,7 +24,11 @@ export function ResumeDownloadsDialog(): React.JSX.Element | null {
   const ready = useCoreState()?.status === 'ready'
   const { catalog, downloads } = useSetup()
   const showWelcome = useShowWelcome()
-  const chatOpen = useAppSelector(selectActiveTab) === 'chat'
+  // The page replaces a new chat and a project's page; a saved chat is read without it.
+  const pageRoute = useAppSelector((state) => {
+    const route = selectRoute(state)
+    return route.tab === 'chat' && !route.chatId
+  })
   const decided = useRef(false)
   const [offered, setOffered] = useState<DownloadItem[]>([])
   const [resumeDownload] = useResumeDownloadMutation()
@@ -34,13 +38,13 @@ export function ResumeDownloadsDialog(): React.JSX.Element | null {
     // The catalog is needed for the names; wait for it so the dialog never shows raw ids.
     if (decided.current || !ready || !catalog || downloads.length === 0 || showWelcome === null) return
     decided.current = true
-    const onPage = showWelcome && chatOpen ? welcomeDownload(downloads) : undefined
+    const onPage = showWelcome && pageRoute ? welcomeDownload(downloads) : undefined
     setOffered(
       downloads.filter(
         (item) => item.state === 'paused' && !(onPage && (item.id === onPage.id || item.id === 'engine-cuda'))
       )
     )
-  }, [ready, catalog, downloads, showWelcome, chatOpen])
+  }, [ready, catalog, downloads, showWelcome, pageRoute])
 
   if (offered.length === 0) return null
 

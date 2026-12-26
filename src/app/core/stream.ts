@@ -13,7 +13,7 @@ import {
   type StreamState
 } from './streamMachine'
 import { allTags, coreApi } from './coreApi'
-import { coreEvent, isDeltaEvent, liveDeltas, type DeltaEvent } from './events'
+import { coreEvent, isDeltaEvent, liveDeltas, logReplaced, type DeltaEvent } from './events'
 
 export interface StreamDeps {
   dispatch: AppDispatch
@@ -123,8 +123,11 @@ export function followCoreStream({ dispatch, getState, subscribe }: StreamDeps):
     const receive = (frame: SseFrame): void => {
       if (frame.event !== 'hello' && frame.event !== 'message') return
       const value = parseJson(frame.data)
-      if (frame.event === 'hello' && isHello(value)) feed({ type: 'hello', hello: value })
-      else if (frame.event === 'message' && isEvent(value)) feed({ type: 'event', event: value })
+      if (frame.event === 'hello' && isHello(value)) {
+        const known = state.bookmark.log
+        feed({ type: 'hello', hello: value })
+        if (known !== null && known !== value.log) dispatch(logReplaced())
+      } else if (frame.event === 'message' && isEvent(value)) feed({ type: 'event', event: value })
       else if (!warned) {
         // Once per stream: a core that keeps sending bad frames should not flood the console.
         warned = true

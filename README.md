@@ -49,9 +49,13 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 - Branch a conversation from any answer; branches nest under their source in the sidebar
 - A context meter that shows where the tokens go, with automatic and manual compaction (`/compact`)
 - Per-chat answer options and global instructions
+- Projects that keep chats, files and instructions together
+- Saved prompts, typed as `/name`, and personas a chat can take
+- Temporary chats that are deleted when you leave them
 - Attach PDF, Word, Excel, PowerPoint, EPUB, text and code files; scanned PDFs are read on this PC, in most languages
 - Files and web pages open in a panel beside the chat
 - Search across chats, find within a chat (Ctrl+F), rename, pin, archive and export
+- Import chats from a ChatGPT or Claude export
 
 ### Models
 
@@ -67,6 +71,7 @@ _Vatra_ is Romanian for _hearth_, the fire at the centre of a home.
 - Command palette (Ctrl+K) for chats, actions, models and settings
 - Custom title bar, collapsible sidebar and keyboard shortcuts throughout
 - Light and dark themes, tray mode and start with Windows
+- Back up everything to one file and restore it, with an undo for 7 days
 
 ### In development
 
@@ -145,7 +150,7 @@ Contributor and coding-agent guidelines are in [AGENTS.md](AGENTS.md).
 
 ## Data and privacy
 
-Settings, chats and logs stay on your PC, and models live in a folder you choose. Nothing is uploaded. The app connects to the internet only to download llama.cpp and the models you pick and, when you use them, for web search and the web pages you open. Web pages in the side panel lose their cookies when the app quits, unless you choose to keep them.
+Settings, chats and logs stay on your PC, and models live in a folder you choose. Nothing is uploaded. The app connects to the internet only to download llama.cpp and the models you pick and, when you use them, for web search and the web pages you open. Web pages in the side panel lose their cookies when the app quits, unless you choose to keep them. A backup holds no models or keys and isn't encrypted.
 
 ## License
 

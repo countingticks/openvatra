@@ -2,10 +2,10 @@
 // list's seq are applied, and events that arrive while the list loads wait for it.
 import type { ChatList, Event } from '@app/core/generated'
 import { coreApi } from '@app/core/coreApi'
-import { coreEvent } from '@app/core/events'
+import { coreEvent, logReplaced } from '@app/core/events'
 import { applyFiling, chatIdOf, runIdOf } from '@app/features/runs'
 import type { AppDispatch, AppStartListening } from '@app/store/store'
-import { routeReplaced, selectRoute } from '@app/store/uiSlice'
+import { chatForgotten, historyCleared, routeReplaced, selectRoute } from '@app/store/uiSlice'
 
 // The full list; a search (q) is a separate entry the events don't patch.
 const listArg = {}
@@ -21,7 +21,12 @@ function applyListEvent(list: ChatList, event: Event): { list: ChatList; missing
     const { type } = event
     return {
       list: next,
-      missing: type === 'run.queued' || type === 'input.received' || type === 'chat.temporary'
+      // An import's chats come without events of their own.
+      missing:
+        type === 'run.queued' ||
+        type === 'input.received' ||
+        type === 'chat.temporary' ||
+        type === 'chats.imported'
     }
   }
   const chat = list.chats[index]!
@@ -133,6 +138,7 @@ export function registerChatList(startListening: AppStartListening): void {
           api.dispatch(routeReplaced({ tab: 'chat' }))
         }
       }
+      if (event.type === 'chats.imported') api.dispatch(coreApi.util.invalidateTags(['projects']))
       if (event.seq === undefined) return
       if (chatId !== null && temporary.has(chatId)) return
       const entry = coreApi.endpoints.listChats.select(listArg)(api.getState())
@@ -143,6 +149,25 @@ export function registerChatList(startListening: AppStartListening): void {
         apply([event], entry.data, api.dispatch)
       }
       // No list: the sidebar fetches it whole when it shows.
+    }
+  })
+
+  // A restore or its undo: history is of the data that was, and the open chat may not be in this one.
+  startListening({
+    actionCreator: logReplaced,
+    effect: async (_action, api) => {
+      temporary.clear()
+      api.dispatch(historyCleared())
+      const route = api.getState().ui.tabRoutes.chat
+      if (route.tab !== 'chat' || !route.chatId) return
+      const { chatId } = route
+      const { error } = await api.dispatch(
+        coreApi.endpoints.getChat.initiate({ id: chatId }, { forceRefetch: true, subscribe: false })
+      )
+      if (error === undefined || !('status' in error) || error.status !== 404) return
+      api.dispatch(chatForgotten(chatId))
+      const shown = selectRoute(api.getState())
+      if (shown.tab === 'chat' && shown.chatId === chatId) api.dispatch(routeReplaced({ tab: 'chat' }))
     }
   })
 

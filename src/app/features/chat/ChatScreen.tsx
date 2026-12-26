@@ -118,26 +118,32 @@ function LiveContextPopover({
   )
 }
 
+/** Core's own words. It refuses a new chat with them, but would take a saved chat's send and fail the answer. */
+const noChatModel = 'No chat model is installed.'
+const noModelError = (): Error => Object.assign(new Error(noChatModel), { data: { message: noChatModel } })
+
 /**
- * The Chat tab: one chat's transcript and its message box, or a project's page. The welcome page replaces it while no
- * chat model is installed.
+ * The Chat tab: one chat's transcript and its message box, or a project's page. While no chat model is installed the
+ * welcome page replaces a new chat and a project's page; a saved chat can be read.
  */
 export function ChatScreen({ showWelcome }: { showWelcome: boolean }): React.JSX.Element {
   const dispatch = useAppDispatch()
   const route = useAppSelector(selectRoute)
   const projectId =
     route.tab === 'chat' && !route.chatId && !route.newChat ? route.projectId || undefined : undefined
-  const { shown, finished } = useHeldWelcome(showWelcome)
+  const saved = route.tab === 'chat' && !!route.chatId
+  const { shown, finished } = useHeldWelcome(showWelcome && !saved)
   // The chat that takes the page's place fades its greeting and message box in; one that was there from the start doesn't.
   const [wasShown, setWasShown] = useState(shown)
   const [afterWelcome, setAfterWelcome] = useState(false)
   if (shown !== wasShown) {
     setWasShown(shown)
-    setAfterWelcome(!shown)
+    setAfterWelcome(!shown && !saved)
   }
   // A chat opened from a project's page comes after that page, not after the welcome page.
   if (afterWelcome && projectId !== undefined) setAfterWelcome(false)
-  if (shown)
+  // A saved chat opened while the page's end plays is shown at once.
+  if (shown && !saved)
     return (
       <WelcomePage
         finished={finished}
@@ -146,11 +152,18 @@ export function ChatScreen({ showWelcome }: { showWelcome: boolean }): React.JSX
     )
   // Keyed: another project starts with its first chats, at the top.
   if (projectId !== undefined) return <ProjectPage key={projectId} projectId={projectId} />
-  return <ChatView afterWelcome={afterWelcome} />
+  return <ChatView afterWelcome={afterWelcome} noModel={showWelcome} />
 }
 
 /** The open chat (or a new one). Its own component, so the conversation's scroll hooks mount with their element. */
-function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Element {
+function ChatView({
+  afterWelcome,
+  noModel
+}: {
+  afterWelcome: boolean
+  /** No chat model is installed: the chat can only be read. */
+  noModel: boolean
+}): React.JSX.Element {
   const dispatch = useAppDispatch()
   const route = useAppSelector(selectRoute)
   const scroller = useRef<HTMLDivElement>(null)
@@ -238,6 +251,9 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
   // Inputs after this seq were sent from this box just now: their bubbles rise in. Only for the chat they were sent in.
   const [sent, setSent] = useState<{ chatId: string | undefined; after: number } | null>(null)
   if (sent !== null && sent.chatId !== chatId) setSent(null)
+  // The chat whose answer was asked again, or message edited, with no model to do it.
+  const [refused, setRefused] = useState<string | null>(null)
+  if (refused !== null && (refused !== chatId || !noModel)) setRefused(null)
   const findBar = useRef<FindBarHandle>(null)
   const beforeFind = useRef<Element | null>(null)
   const findOpen = find !== null
@@ -282,6 +298,8 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
     quotes: Quote[],
     attachments: string[]
   ): Promise<void> {
+    // The message stays in its box.
+    if (noModel) throw noModelError()
     // A new chat carries the options it was given; a saved chat's are core's.
     const options = chatId ? null : parseChatOptions(boxStorage.get(newChatOptionsKey))
     // Before the request: the message's event can arrive before core's answer.
@@ -335,6 +353,8 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
 
   function regenerate(search?: 'always'): void {
     if (chatId === undefined) return
+    // Core would take it, and the answer there is would give way to a failed one.
+    if (noModel) return setRefused(chatId)
     setSent(null)
     followLatest()
     startRun({
@@ -346,6 +366,11 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
 
   async function edit(runId: string, text: string, quotes: Quote[], attachments: string[]): Promise<void> {
     if (chatId === undefined) return
+    if (noModel) {
+      setRefused(chatId)
+      // Keeps the editor open with its text.
+      throw noModelError()
+    }
     setSent(null)
     try {
       await startRun({
@@ -633,6 +658,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 temporary={temporary}
                 answering={answering}
                 imageWarning={imageWarning}
+                problem={refused === null ? undefined : noChatModel}
                 onSend={send}
                 onStop={stop}
                 onSending={setSending}
@@ -684,7 +710,7 @@ function ChatView({ afterWelcome }: { afterWelcome: boolean }): React.JSX.Elemen
                 footer={
                   <div className="flex items-center justify-end px-1.5">
                     <ModelButton
-                      model={model}
+                      model={noModel ? null : model}
                       onPick={pick}
                       effort={modelEffort === null ? undefined : effortLabels[modelEffort]}
                       options={(close) => (

@@ -249,6 +249,110 @@ describe('ChatList', () => {
   })
 })
 
+describe('long groups', () => {
+  // All from 1970, so all stand under Older on any day.
+  const many = (count: number): ChatItem[] =>
+    Array.from({ length: count }, (_, i) => chat(`c${i + 1}`, `Chat ${i + 1}`))
+  const titles = (): string[] =>
+    within(chatList())
+      .getAllByTitle(/^Chat \d+$/)
+      .map((element) => element.title)
+  const numbered = (from: number, to: number): string[] =>
+    Array.from({ length: to - from + 1 }, (_, i) => `Chat ${from + i}`)
+  // By text: a role query over hundreds of rows takes seconds.
+  const showMore = (): HTMLElement | null => within(chatList()).queryByText('Show more')
+  const press = (): void => {
+    showMore()!.focus()
+    fireEvent.click(showMore()!)
+  }
+  const focused = (): string | null => document.activeElement!.getAttribute('title')
+  // Hundreds of rows with a menu each take longer than a test's usual 5 s on a busy PC.
+  const slow = 60_000
+
+  it.each([
+    [99, 99, false],
+    [100, 100, false],
+    [101, 100, true],
+    [350, 100, true]
+  ])(
+    'draws %i trees as %i rows at first',
+    async (count, rows, more) => {
+      show(many(count))
+      await screen.findByRole('list', { name: 'Chats' })
+
+      expect(titles()).toEqual(numbered(1, rows))
+      expect(showMore() !== null).toBe(more)
+    },
+    slow
+  )
+
+  it(
+    'draws 200 more at each press, with the focus on the first of them, and 100 again after a fold',
+    async () => {
+      show(many(350))
+      await screen.findByRole('list', { name: 'Chats' })
+
+      press()
+      expect(titles()).toEqual(numbered(1, 300))
+      expect(focused()).toBe('Chat 101')
+
+      press()
+      expect(titles()).toEqual(numbered(1, 350))
+      expect(focused()).toBe('Chat 301')
+      expect(showMore()).toBeNull()
+
+      const older = within(chatList()).getByText('Older')
+      fireEvent.click(older)
+      fireEvent.click(older)
+      expect(titles()).toEqual(numbered(1, 100))
+      expect(showMore()).not.toBeNull()
+    },
+    slow
+  )
+
+  it.each([
+    [300, 'Chat 101'],
+    [101, 'Chat 102']
+  ])(
+    'draws the open chat when it is number %i, and Show more focuses a row that is new',
+    async (open, first) => {
+      show(many(350), { lastRoute: `chat/c${open}` })
+      await screen.findByRole('list', { name: 'Chats' })
+
+      expect(titles()).toEqual([...numbered(1, 100), `Chat ${open}`])
+      press()
+
+      expect(titles()).toEqual(numbered(1, 300))
+      expect(focused()).toBe(first)
+    },
+    slow
+  )
+
+  it.each([
+    [50, 'Chat 51'],
+    [100, 'Chat 99']
+  ])(
+    'gives the focus of deleted chat number %i to %s',
+    async (number, heir) => {
+      const rendered = show(many(150))
+      rendered.coreHttp.respond('DELETE', `/api/chats/c${number}`, () => ({ status: 204 }))
+      await screen.findByRole('list', { name: 'Chats' })
+      const trigger = within(chatList()).getByLabelText(`Actions for Chat ${number}`)
+      trigger.focus()
+      fireEvent.click(trigger)
+      fireEvent.click(within(await screen.findByRole('menu')).getByText('Delete'))
+      const dialog = await screen.findByRole('dialog', { name: 'Delete chat' })
+      fireEvent.click(within(dialog).getByText('Delete', { selector: 'button' }))
+      await waitFor(() => expect(screen.queryByText('Delete chat')).toBeNull())
+
+      await push(rendered, event('chat.deleted', 2, { chatId: `c${number}` }, `chat:c${number}`))
+
+      await waitFor(() => expect(focused()).toBe(heir))
+    },
+    slow
+  )
+})
+
 describe('date groups', () => {
   const day = 24 * 3_600_000
   const now = new Date(2026, 10, 18, 15, 30).getTime()
@@ -950,7 +1054,9 @@ describe('chat actions', () => {
 
       await push(rendered, filing('chat.pinned', 2, { pinned: true }))
 
-      expect(itemNames(await openActions('Models'))).toContain('Unpin')
+      // The stream is read and the store tells React on a later frame, so the menu may open before the pin is in it.
+      const menu = await openActions('Models')
+      await waitFor(() => expect(itemNames(menu)).toContain('Unpin'))
       expect(screen.getByText('about quantization')).toBeInTheDocument()
     })
 

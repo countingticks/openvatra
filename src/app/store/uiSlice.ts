@@ -147,6 +147,11 @@ export const uiSlice = createSlice({
         state[stack] = next
       }
     },
+    /** Back and Forward lead nowhere any more. */
+    historyCleared(state) {
+      state.back = []
+      state.forward = []
+    },
     /** A new temporary chat got its id: wherever the window would lead to the new one, it leads to the chat. */
     temporaryChatStarted(state, action: PayloadAction<string>) {
       const empty: Route = { tab: 'chat', temporary: true }
@@ -217,6 +222,7 @@ export const {
   wentBack,
   wentForward,
   chatForgotten,
+  historyCleared,
   temporaryChatStarted,
   chatKept,
   sidebarToggled,

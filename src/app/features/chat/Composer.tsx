@@ -94,6 +94,8 @@ interface ComposerProps {
   onStop(): void
   /** The row under the box: the model button and the context meter. */
   footer: React.ReactNode
+  /** An error of something other than sending, shown where a send's is. */
+  problem?: string
   /** Stands left in the row under the box while no send error does. */
   notice?: React.ReactNode
   /** Slash commands offered when the draft starts with `/`. */
@@ -122,6 +124,7 @@ export function Composer({
   onStop,
   menuItems,
   footer,
+  problem,
   notice,
   commands = [],
   prompts,
@@ -192,6 +195,7 @@ export function Composer({
   }
   const shown = sameBox(machine.box, box) ? machine.state : idle
   const isSending = shown.status === 'sending'
+  const error = shown.status === 'failed' ? shown.message : problem
   useEffect(() => onSending?.(isSending), [isSending, onSending])
 
   // The chat shown now, for a send that finishes after the user moved on.
@@ -530,10 +534,10 @@ export function Composer({
       </div>
       {/* An error shares the footer's row, so it never moves the model button; a long one is cut, whole in its hint. */}
       <div className="flex items-center gap-2">
-        {shown.status === 'failed' ? (
-          <Hint label={shown.message}>
+        {error !== undefined ? (
+          <Hint label={error}>
             <p role="alert" className="min-w-0 truncate pl-2 text-xs text-destructive">
-              {shown.message}
+              {error}
             </p>
           </Hint>
         ) : (

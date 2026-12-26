@@ -204,3 +204,11 @@ describe('offer to resume with the welcome page', () => {
     expect(await within(await dialog()).findByText('Qwen3 8B')).toBeVisible()
   })
 })
+
+describe('offer to resume, over a saved chat without a model', () => {
+  it('asks about the download of the welcome page, which is not on screen', async () => {
+    start([paused('qwen3-8b')], { models: [], saved: { lastRoute: 'chat/c1' } })
+
+    expect(within(await dialog()).getByText('Qwen3 8B')).toBeVisible()
+  })
+})
