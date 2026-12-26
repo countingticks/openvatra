@@ -58,8 +58,8 @@ interface ChatRowProps {
   expanded?: boolean
   onToggleBranches?(): void
   /**
-   * The chat's id before a request that may move its row to another place; null when the request failed. `alone`: the
-   * chats branched from it stay where they are.
+   * The chat's id before a request that may move or remove its row; null when the request failed. `alone`: the chats
+   * branched from it stay where they are.
    */
   onMove?(id: string | null, alone?: boolean): void
   /** The chat goes into this project, which the sidebar unfolds. */
@@ -387,9 +387,12 @@ export function ChatRow({
         onOpenChange={setConfirmingDelete}
         onConfirm={() => {
           setConfirmingDelete(false)
+          // Its branches stay, so they can take its place.
+          onMove?.(chat.id, true)
           deleteChat({ id: chat.id })
             .unwrap()
             .catch((error: unknown) => {
+              onMove?.(null)
               console.error('Could not delete the chat', error)
             })
         }}

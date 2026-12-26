@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Plus, Search } from 'lucide-react'
 import { isCoreUnavailable } from '@app/core/baseQuery'
 import {
@@ -17,17 +18,22 @@ import {
   holdsChat,
   maxBranchDepth,
   parseIds,
+  type ChatGroup,
   type ChatGroupId,
   type ChatNode
 } from './chatGroups'
 import { ChatRow } from './ChatRow'
 import { NewProjectDialog } from './NewProjectDialog'
 import { ProjectSection } from './ProjectSection'
+import { ShowMore } from './ShowMore'
 import { Hint } from '@app/ui/Hint'
 import { sidebarIconButton } from '@app/ui/sidebarStyles'
 import { useLocalDay } from './useLocalDay'
 
 const searchDelayMs = 200
+// A group draws this many trees, and this many more per "Show more": thousands of rows with a menu each freeze the window.
+const shownAtFirst = 100
+const shownPerPress = 200
 const foldedKey = 'chat.groups.folded'
 // Archived is folded until opened, so its fold can't live in the list of folded groups: none stored would mean open.
 const archivedOpenKey = 'chat.groups.archivedOpen'
@@ -54,6 +60,8 @@ export function ChatList(): React.JSX.Element {
   const [archivedOpen, setArchivedOpen] = useState(() => storage.get(archivedOpenKey) === 'true')
   const [collapsed, setCollapsed] = useState(() => parseIds(storage.get(collapsedKey)))
   const [openProjects, setOpenProjects] = useState(() => parseIds(storage.get(openProjectsKey)))
+  // How many trees the groups that drew more than the first ones show. Not stored.
+  const [limits, setLimits] = useState<Partial<Record<ChatGroupId, number>>>({})
   // The chat New project… was chosen for; kept while the dialog closes.
   const [newProjectFor, setNewProjectFor] = useState<ChatItem | null>(null)
   const [naming, setNaming] = useState(false)
@@ -190,7 +198,19 @@ export function ChatList(): React.JSX.Element {
     searchButton.current?.focus()
   }
 
+  function showMore(group: ChatGroup): void {
+    const limit = limits[group.id] ?? shownAtFirst
+    // The open chat's tree may be drawn already.
+    const next = group.families.find((node, i) => i >= limit && !holdsChat(node, openChat))
+    flushSync(() => setLimits({ ...limits, [group.id]: limit + shownPerPress }))
+    // The button that had the focus may be gone: it goes to the first of the new rows.
+    drawnRows()
+      .find((row) => row.dataset.chatRow === next?.chat.id)
+      ?.focus()
+  }
+
   function toggleGroup(id: ChatGroupId): void {
+    setLimits({ ...limits, [id]: undefined })
     if (id === 'archived') {
       setArchivedOpen(!archivedOpen)
       storage.set(archivedOpenKey, archivedOpen ? null : 'true')
@@ -318,10 +338,10 @@ export function ChatList(): React.JSX.Element {
           <ul aria-labelledby="chats-heading" className="flex flex-col gap-0.5">
             {sidebar.groups.map((group) => {
               const isFolded = group.id === 'archived' ? !archivedOpen : folded.includes(group.id)
-              // A folded group keeps only the path from a source to the open chat.
-              const rows = isFolded
-                ? group.families.filter((node) => holdsChat(node, openChat))
-                : group.families
+              // A folded group keeps only the path from a source to the open chat; an open one its first trees, and
+              // the open chat's further down.
+              const limit = isFolded ? 0 : (limits[group.id] ?? shownAtFirst)
+              const rows = group.families.filter((node, i) => i < limit || holdsChat(node, openChat))
               const innerId = `${listId}-${group.id}`
               return (
                 <li key={group.id}>
@@ -334,6 +354,9 @@ export function ChatList(): React.JSX.Element {
                   {rows.length > 0 && (
                     <ul id={innerId} aria-label={group.label} className="flex flex-col gap-0.5">
                       {rows.map((node) => renderNode(node, 0, isFolded))}
+                      {!isFolded && rows.length < group.families.length && (
+                        <ShowMore key="more" onPress={() => showMore(group)} />
+                      )}
                     </ul>
                   )}
                 </li>
