@@ -10,24 +10,28 @@ import (
 	"github.com/countingticks/openvatra/core/internal/backup"
 	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/event"
+	"github.com/countingticks/openvatra/core/internal/importer"
 )
 
 // DataFile names the file of a data job: a path that main got from Windows' dialog. It is never logged or answered.
 type DataFile struct {
-	Path string `json:"path" doc:"an absolute path that ends in .zip; a backup replaces a file there once the new one is whole"`
+	Path string `json:"path" doc:"an absolute path that ends in .zip, or for an import also in .json; a backup replaces a file there once the new one is whole"`
 }
 
-// check refuses a path that no dialog gives. The answer doesn't name it.
-func (f DataFile) check() error {
-	if !filepath.IsAbs(f.Path) || !strings.EqualFold(filepath.Ext(f.Path), ".zip") {
-		return &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "The path must be absolute and end in .zip."}
+// check refuses a path that no dialog gives: one that doesn't end in one of exts. The answer doesn't name it.
+func (f DataFile) check(exts ...string) error {
+	ext := filepath.Ext(f.Path)
+	if !filepath.IsAbs(f.Path) || !slices.ContainsFunc(exts, func(e string) bool { return strings.EqualFold(e, ext) }) {
+		return &Error{Status: http.StatusBadRequest, Code: "bad_request",
+			Message: "The path must be absolute and end in " + strings.Join(exts, " or ") + "."}
 	}
 	return nil
 }
 
-// dataRoutes back up and restore the user's data. Only main may name a file: the window never sends or learns a path.
-// Only main confirms a restore too, since it has to restart core after it: core would count as crashed otherwise.
-func dataRoutes(jobs *datajob.Runner, backups *backup.Service) []Route {
+// dataRoutes back up, restore and import the user's data. Only main may name a file: the window never sends or learns
+// a path. Only main confirms a restore too, since it has to restart core after it: core would count as crashed
+// otherwise.
+func dataRoutes(jobs *datajob.Runner, backups *backup.Service, imports *importer.Service) []Route {
 	// seal runs mark, after which nothing writes until core has started again.
 	seal := func(mark func(*backup.Service) error) (NoContent, error) {
 		if backups == nil {
@@ -45,7 +49,7 @@ func dataRoutes(jobs *datajob.Runner, backups *backup.Service) []Route {
 		JSON(http.MethodPost, "/api/data/backup", Shell, "startBackup",
 			"Write the chats, projects, files, prompts and settings to one file",
 			func(_ context.Context, in DataFile) (StatusBody, error) {
-				if err := in.check(); err != nil {
+				if err := in.check(".zip"); err != nil {
 					return StatusBody{}, err
 				}
 				if backups == nil {
@@ -60,7 +64,7 @@ func dataRoutes(jobs *datajob.Runner, backups *backup.Service) []Route {
 		JSON(http.MethodPost, "/api/data/restore", Shell, "startRestore",
 			"Check a backup and unpack it beside the live data, which stays as it is until the restore is confirmed",
 			func(_ context.Context, in DataFile) (StatusBody, error) {
-				if err := in.check(); err != nil {
+				if err := in.check(".zip"); err != nil {
 					return StatusBody{}, err
 				}
 				if backups == nil {
@@ -68,6 +72,23 @@ func dataRoutes(jobs *datajob.Runner, backups *backup.Service) []Route {
 				}
 				return StatusBody{"started"}, jobs.Start(datajob.Restore, func(ctx context.Context, report func(done, total int64)) error {
 					_, err := backups.Stage(ctx, in.Path, report)
+					return err
+				})
+			}).
+			WithStatus(http.StatusAccepted).
+			WithErrors("invalid_request", "bad_request", "data_busy", "chat_unavailable"),
+		JSON(http.MethodPost, "/api/data/import", Shell, "startImport",
+			"Make a chat of each conversation in an export of ChatGPT; those of an earlier import stay as they are",
+			func(_ context.Context, in DataFile) (StatusBody, error) {
+				if err := in.check(".zip", ".json"); err != nil {
+					return StatusBody{}, err
+				}
+				if imports == nil {
+					return StatusBody{}, event.ErrUnavailable
+				}
+				return StatusBody{"started"}, jobs.Start(datajob.Import, func(ctx context.Context, report func(done, total int64)) error {
+					result, err := imports.Import(ctx, in.Path, report)
+					jobs.Imported(result)
 					return err
 				})
 			}).

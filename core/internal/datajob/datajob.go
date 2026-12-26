@@ -41,6 +41,16 @@ type Job struct {
 	Done  int64           `json:"done" doc:"bytes, of total"`
 	Total int64           `json:"total" doc:"0 = not known yet"`
 	Error *event.RunError `json:"error,omitempty"`
+	// Import is set once an import has ended, however it did.
+	Import *ImportResult `json:"import,omitempty" doc:"what an import that ended did, also one that was cancelled or failed"`
+}
+
+// ImportResult counts the conversations of an export by what became of them.
+type ImportResult struct {
+	Imported   int `json:"imported"`
+	Existing   int `json:"existing" doc:"already here from an earlier import"`
+	Unreadable int `json:"unreadable"`
+	Empty      int `json:"empty" doc:"nothing in it that a chat could show"`
 }
 
 // Staged is what a checked backup holds.
@@ -243,6 +253,15 @@ func (r *Runner) report(run *running, done, total int64) {
 	r.last.Done, r.last.Total = done, total
 	if time.Since(run.sent) >= reportInterval {
 		r.publishLocked()
+	}
+}
+
+// Imported sets what the running import did; its work calls it before it returns.
+func (r *Runner) Imported(result ImportResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active != nil && r.last.Kind == Import {
+		r.last.Import = &result
 	}
 }
 

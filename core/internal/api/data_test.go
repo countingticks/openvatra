@@ -19,6 +19,7 @@ import (
 	"github.com/countingticks/openvatra/core/internal/backup"
 	"github.com/countingticks/openvatra/core/internal/datajob"
 	"github.com/countingticks/openvatra/core/internal/event"
+	"github.com/countingticks/openvatra/core/internal/importer"
 	"github.com/countingticks/openvatra/core/internal/store"
 )
 
@@ -50,7 +51,8 @@ func newDataFixture(t *testing.T) *dataFixture {
 	f.backups = backup.New(backup.Config{DataDir: dir,
 		Version: "1", Store: st, Logger: logger, DiskFree: func(string) (uint64, error) { return math.MaxUint64, nil }})
 	f.jobs.Describe(func(b *datajob.DataBody) { b.Staged, b.Previous = f.backups.State() })
-	f.h = testHandler(t, Deps{Log: f.log, Data: f.jobs, Logger: logger, Backup: f.backups})
+	f.h = testHandler(t, Deps{Log: f.log, Data: f.jobs, Logger: logger, Backup: f.backups,
+		Import: importer.New(importer.Config{Store: st, Logger: logger})})
 	return f
 }
 
@@ -268,6 +270,79 @@ func TestRestoreErrors(t *testing.T) {
 	if strings.Contains(f.logged.String(), "Private") {
 		t.Errorf("the path is in the log: %s", f.logged)
 	}
+}
+
+const oneConversation = `[{"id":"a","title":"Private title","create_time":1700000000,"current_node":"q","mapping":{"q":{
+	"message":{"author":{"role":"user"},"content":{"content_type":"text","parts":["Private question"]}}}}}]`
+
+func TestAnImportThroughTheRoutes(t *testing.T) {
+	f := newDataFixture(t)
+	path := filepath.Join(f.target, "Private.JSON")
+	if err := os.WriteFile(path, []byte(oneConversation), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	events := openStream(t, eventsServer(t, f.log), "stream=system", false)
+	nextEvent(t, events) // hello
+	body := jsonBody(t, map[string]string{"path": path})
+	for _, want := range []datajob.ImportResult{{Imported: 1}, {Existing: 1}} {
+		if rec := f.post("/api/data/import", body); rec.Code != http.StatusAccepted {
+			t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+		}
+		job := f.ended().Job
+		if job.Kind != datajob.Import || job.State != datajob.StateDone || job.Import == nil || *job.Import != want {
+			t.Errorf("job = %+v, import %+v; want %+v", job, job.Import, want)
+		}
+	}
+	imported, last := 0, ""
+	for !strings.Contains(last, `"existing":1`) {
+		_, e := logEvent(t, nextEvent(t, events))
+		last = string(e.Data)
+		if e.Type == "chats.imported" {
+			imported++
+		} else if e.Type != "data.changed" {
+			t.Errorf("event %s: %s", e.Type, last)
+		}
+	}
+	if imported != 1 {
+		t.Errorf("chats.imported came %d times, want once", imported)
+	}
+	if strings.Contains(f.logged.String(), "Private") {
+		t.Errorf("the log has more than counts: %s", f.logged)
+	}
+}
+
+func TestStartImportErrors(t *testing.T) {
+	f := newDataFixture(t)
+	path := filepath.Join(f.target, "Private.json")
+	body := jsonBody(t, map[string]string{"path": path})
+	wantCode(t, callWith(f.h, http.MethodPost, "/api/data/import", issueUI(t, f.h)), http.StatusForbidden, "forbidden_scope")
+	for _, bad := range []string{"a.json", filepath.Join(f.target, "Private.txt"), f.target} {
+		rec := f.post("/api/data/import", jsonBody(t, map[string]string{"path": bad}))
+		wantCode(t, rec, http.StatusBadRequest, "bad_request")
+		if strings.Contains(rec.Body.String(), "Private") {
+			t.Errorf("the answer names the path: %s", rec.Body)
+		}
+	}
+	// Only an import takes a .json.
+	for _, route := range []string{"/api/data/backup", "/api/data/restore"} {
+		wantCode(t, f.post(route, body), http.StatusBadRequest, "bad_request")
+	}
+
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.post("/api/data/import", body); rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	want := event.RunError{Code: "not_an_export", Message: "This isn't an export from ChatGPT or Claude."}
+	if b := f.ended(); b.Job.State != datajob.StateFailed || b.Job.Error == nil || *b.Job.Error != want {
+		t.Errorf("job = %+v, want it failed with %+v", b.Job, want)
+	}
+
+	f.block()
+	wantCode(t, f.post("/api/data/import", body), http.StatusConflict, "data_busy")
+	readOnly := testHandler(t, Deps{Data: datajob.New(f.log, nil)})
+	wantCode(t, callHandler(readOnly, http.MethodPost, "/api/data/import", body), http.StatusServiceUnavailable, "chat_unavailable")
 }
 
 func TestNothingIsWrittenAfterAConfirm(t *testing.T) {

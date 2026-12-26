@@ -194,6 +194,12 @@ func (s *Store) AppendQuiet(ctx context.Context, events []TimedPayload) error {
 	}
 	s.appendMu.Lock()
 	defer s.appendMu.Unlock()
+	// A third of an import's time went to moving the write-ahead log into the database every 1,000 pages, so meanwhile
+	// that waits for more. The writer is one connection; the next ordinary append works as before.
+	if _, err := s.writer().ExecContext(ctx, "PRAGMA wal_autocheckpoint(16000)"); err != nil {
+		return fmt.Errorf("append quietly: %w", err)
+	}
+	defer s.writer().ExecContext(context.WithoutCancel(ctx), "PRAGMA wal_autocheckpoint(1000)")
 	tx, err := s.writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("append quietly: %w", err)

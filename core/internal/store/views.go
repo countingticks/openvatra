@@ -868,9 +868,11 @@ func applyRunFinished(tx *sql.Tx, runID string, e event.Event) error {
 	if _, err := tx.Exec(`UPDATE chats SET updated_at = ? WHERE id = ?`, e.Time, p.ChatID); err != nil {
 		return err
 	}
-	// A request the run never answered is over with it.
+	// A request the run never answered is over with it. The chat is named for its index: without it every finished run
+	// would read all messages of all chats.
 	if _, err := tx.Exec(`UPDATE messages SET stats = '{"state":"skipped"}'
-		WHERE run_id = ? AND role = 'compact' AND json_extract(stats, '$.state') = 'pending'`, runID); err != nil {
+		WHERE chat_id = ? AND run_id = ? AND role = 'compact' AND json_extract(stats, '$.state') = 'pending'`,
+		p.ChatID, runID); err != nil {
 		return err
 	}
 	if p.State != "failed" {

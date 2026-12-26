@@ -1698,7 +1698,7 @@
       "DataFile": {
         "properties": {
           "path": {
-            "description": "an absolute path that ends in .zip; a backup replaces a file there once the new one is whole",
+            "description": "an absolute path that ends in .zip, or for an import also in .json; a backup replaces a file there once the new one is whole",
             "type": "string"
           }
         },
@@ -2181,6 +2181,31 @@
         ],
         "type": "object"
       },
+      "ImportResult": {
+        "properties": {
+          "empty": {
+            "description": "nothing in it that a chat could show",
+            "type": "integer"
+          },
+          "existing": {
+            "description": "already here from an earlier import",
+            "type": "integer"
+          },
+          "imported": {
+            "type": "integer"
+          },
+          "unreadable": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imported",
+          "existing",
+          "unreadable",
+          "empty"
+        ],
+        "type": "object"
+      },
       "InputReceived": {
         "properties": {
           "attachments": {
@@ -2336,6 +2361,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RunError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "import": {
+            "description": "what an import that ended did, also one that was cancelled or failed",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportResult"
               },
               {
                 "type": "null"
@@ -6980,6 +7016,48 @@
           }
         },
         "summary": "Write the chats, projects, files, prompts and settings to one file",
+        "tags": [
+          "data"
+        ],
+        "x-scope": "shell"
+      }
+    },
+    "/api/data/import": {
+      "post": {
+        "operationId": "startImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusBody"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error. Codes: invalid_request, bad_request, data_busy, chat_unavailable, restore_pending."
+          }
+        },
+        "summary": "Make a chat of each conversation in an export of ChatGPT; those of an earlier import stay as they are",
         "tags": [
           "data"
         ],

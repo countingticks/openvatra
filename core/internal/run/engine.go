@@ -123,9 +123,11 @@ const (
 	maxAttachments     = 10
 	defaultContextSize = 16_384
 	readPage           = 1000
-	defaultProfile     = "chat"
 	waitWhy            = "another chat is answering"
 )
+
+// DefaultProfile is the profile of a chat whose first send names none.
+const DefaultProfile = "chat"
 
 // Engine is the only thing that advances runs: one worker goroutine per run that has something to do.
 type Engine struct {
@@ -381,7 +383,7 @@ func (e *Engine) ContextUse(ctx context.Context, chatID string) (ContextUse, err
 	}
 	p, ok := e.c.Profiles.Get(chat.Profile)
 	if !ok {
-		p, _ = e.c.Profiles.Get(defaultProfile)
+		p, _ = e.c.Profiles.Get(DefaultProfile)
 	}
 	window := defaultContextSize
 	vision := false // an unknown model sees nothing

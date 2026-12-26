@@ -210,6 +210,10 @@ const injectedRtkApi = api
         query: () => ({ url: `/api/data` }),
         providesTags: ['data']
       }),
+      startImport: build.mutation<StartImportApiResponse, StartImportApiArg>({
+        query: (queryArg) => ({ url: `/api/data/import`, method: 'POST', body: queryArg.dataFile }),
+        invalidatesTags: ['data']
+      }),
       cancelDataJob: build.mutation<CancelDataJobApiResponse, CancelDataJobApiArg>({
         query: () => ({ url: `/api/data/job`, method: 'DELETE' }),
         invalidatesTags: ['data']
@@ -660,6 +664,10 @@ export type PutConfigSearchApiArg = {
 }
 export type GetDataApiResponse = /** status 200 OK */ DataBody
 export type GetDataApiArg = void
+export type StartImportApiResponse = /** status 202 Accepted */ StatusBody
+export type StartImportApiArg = {
+  dataFile: DataFile
+}
 export type CancelDataJobApiResponse = unknown
 export type CancelDataJobApiArg = void
 export type StartRestoreApiResponse = /** status 202 Accepted */ StatusBody
@@ -1228,10 +1236,20 @@ export type SearchSettings = {
   /** your SearXNG's address, e.g. http://localhost:8888; null = none */
   searxngUrl: string | null
 }
+export type ImportResult = {
+  /** nothing in it that a chat could show */
+  empty: number
+  /** already here from an earlier import */
+  existing: number
+  imported: number
+  unreadable: number
+}
 export type Job = {
   /** bytes, of total */
   done: number
   error?: RunError | null
+  /** what an import that ended did, also one that was cancelled or failed */
+  import?: ImportResult | null
   kind: 'backup' | 'restore' | 'import'
   state: 'running' | 'done' | 'failed' | 'cancelled'
   /** 0 = not known yet */
@@ -1266,7 +1284,7 @@ export type StatusBody = {
   status: string
 }
 export type DataFile = {
-  /** an absolute path that ends in .zip; a backup replaces a file there once the new one is whole */
+  /** an absolute path that ends in .zip, or for an import also in .json; a backup replaces a file there once the new one is whole */
   path: string
 }
 export type DownloadItem = {
@@ -2210,6 +2228,7 @@ export const {
   useGetConfigSearchQuery,
   usePutConfigSearchMutation,
   useGetDataQuery,
+  useStartImportMutation,
   useCancelDataJobMutation,
   useStartRestoreMutation,
   useConfirmRestoreMutation,

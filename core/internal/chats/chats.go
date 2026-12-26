@@ -221,8 +221,10 @@ type Service struct {
 	temporary chan struct{}
 }
 
+// MaxTitleRunes is the longest title a user can give a chat, in characters.
+const MaxTitleRunes = 200
+
 const (
-	maxTitleRunes       = 200
 	maxInstructionRunes = 4_000
 
 	// othersTime is how long a send waits for the temporary chats before its own to be deleted.
@@ -707,7 +709,7 @@ func (s *Service) Update(ctx context.Context, id string, c ChatChange) (store.Ch
 	var payloads []event.Payload
 	if title != nil {
 		t := strings.TrimSpace(*title)
-		if t == "" || utf8.RuneCountInString(t) > maxTitleRunes {
+		if t == "" || utf8.RuneCountInString(t) > MaxTitleRunes {
 			return store.ChatRow{}, 0, run.ErrBadInput
 		}
 		payloads = append(payloads, event.ChatTitled{Title: t, Source: "user"})
@@ -1052,7 +1054,7 @@ func textOf(parts []event.MessagePart) string {
 
 // branchTitle is a branch's title: the source's title plus " (branch)". A source that already ends in " (branch)"
 // or " (branch N)" (N digits, first 1-9) is counted up instead: " (branch 2)", " (branch 3)". The base is cut so the
-// whole stays within maxTitleRunes. Only the source's own title is read.
+// whole stays within MaxTitleRunes. Only the source's own title is read.
 func branchTitle(source string) string {
 	t := strings.TrimRightFunc(source, unicode.IsSpace)
 	if t == "" {
@@ -1071,7 +1073,7 @@ func branchTitle(source string) string {
 	if n > 0 {
 		suffix = " (branch " + strconv.Itoa(n+1) + ")"
 	}
-	if keep := maxTitleRunes - utf8.RuneCountInString(suffix); utf8.RuneCountInString(base) > keep {
+	if keep := MaxTitleRunes - utf8.RuneCountInString(suffix); utf8.RuneCountInString(base) > keep {
 		base = strings.TrimRightFunc(string([]rune(base)[:keep]), unicode.IsSpace)
 	}
 	return base + suffix
