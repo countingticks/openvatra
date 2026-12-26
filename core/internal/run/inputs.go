@@ -38,6 +38,11 @@ func (e *Engine) catchUp(ctx context.Context, st State, runID string) (State, er
 // unanswered (every input when st.ID is ""). FixedTokens is left 0 for the caller.
 func (e *Engine) input(ctx context.Context, st State, system string) (budget.Input, error) {
 	in := budget.Input{Model: st.Model, CacheKey: st.ChatID, Fixed: system}
+	chat, _, err := e.c.Views.Chat(ctx, st.ChatID)
+	if err != nil {
+		return in, err
+	}
+	in.Private = chat.Temporary
 	msgs, _, _, err := e.c.Views.Transcript(ctx, st.ChatID)
 	if err != nil {
 		return in, err

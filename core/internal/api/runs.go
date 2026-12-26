@@ -28,6 +28,7 @@ type StartRun struct {
 	Options     *event.ChatOptions `json:"options,omitempty" doc:"a new chat's answer options; ignored with chatId"`
 	Search      string             `json:"search,omitempty" enum:"always" doc:"always: search the web for this message, whatever the chat's options say; with replace: last, for the turn's last message"`
 	ProjectID   string             `json:"projectId,omitempty" doc:"a new chat's project; not with chatId"`
+	Temporary   bool               `json:"temporary,omitempty" doc:"the new chat is in no list and is deleted when another one starts or core stops; not with chatId or projectId"`
 }
 
 type RewindChat struct {
@@ -122,6 +123,7 @@ type ChatItem struct {
 	PinnedAt     int64              `json:"pinnedAt,omitempty" doc:"Unix ms; absent = not pinned"`
 	ArchivedAt   int64              `json:"archivedAt,omitempty" doc:"Unix ms; absent = not archived"`
 	ProjectID    string             `json:"projectId,omitempty" doc:"the project it is in; absent = none"`
+	Temporary    bool               `json:"temporary,omitempty" doc:"true until it is kept; no list or search has such a chat"`
 }
 
 type ChatList struct {
@@ -217,6 +219,7 @@ type UpdateChat struct {
 	Pinned    *bool   `json:"pinned,omitempty"`
 	Archived  *bool   `json:"archived,omitempty"`
 	ProjectID *string `json:"projectId,omitempty" doc:"empty = out of its project"`
+	Temporary *bool   `json:"temporary,omitempty" doc:"only false: keep a temporary chat"`
 }
 
 var errBadFormat = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "format: md or json"}
@@ -263,7 +266,7 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 				}
 				ref, err := svc.Send(ctx, chats.SendInput{RequestID: in.RequestID, ChatID: in.ChatID, Model: in.Model,
 					Text: in.Text, Replace: in.Replace == "last", ReplaceFrom: in.ReplaceFrom, Quotes: in.Quotes, Attachments: in.Attachments, Options: in.Options,
-					Search: in.Search, ProjectID: in.ProjectID})
+					Search: in.Search, ProjectID: in.ProjectID, Temporary: in.Temporary})
 				return RunRef{RunID: ref.RunID, ChatID: ref.ChatID, Seq: ref.Seq}, err
 			}).
 			WithStatus(http.StatusAccepted).
@@ -416,17 +419,26 @@ func runRoutes(svc *chats.Service, engine *run.Engine) []Route {
 				return out, nil
 			}).
 			WithErrors("chat_not_found", "chat_unavailable"),
-		JSON(http.MethodPatch, "/api/chats/{id}", UI, "updateChat", "Rename a chat, change its model or options, pin or archive it, move it to a project",
+		JSON(http.MethodPatch, "/api/chats/{id}", UI, "updateChat", "Rename a chat, change its model or options, pin or archive it, move it to a project, keep a temporary one",
 			func(ctx context.Context, in UpdateChat) (ChatBody, error) {
 				if err := ready(); err != nil {
 					return ChatBody{}, err
 				}
 				c, seq, err := svc.Update(ctx, in.ID, chats.ChatChange{Title: in.Title, Model: in.Model, Options: in.Options,
-					Pinned: in.Pinned, Archived: in.Archived, ProjectID: in.ProjectID})
+					Pinned: in.Pinned, Archived: in.Archived, ProjectID: in.ProjectID, Temporary: in.Temporary})
 				return chatBody(seq, c), err
 			}).
 			WithErrors("invalid_request", "bad_request", "chat_not_found", "model_not_found", "project_not_found",
 				"chat_unavailable"),
+		JSON(http.MethodDelete, "/api/chats/temporary", UI, "deleteTemporaryChats",
+			"Delete every temporary chat, stopping their answers first",
+			func(ctx context.Context, _ struct{}) (NoContent, error) {
+				if err := ready(); err != nil {
+					return NoContent{}, err
+				}
+				return NoContent{}, svc.DeleteTemporary(ctx, "")
+			}).
+			WithErrors("chat_unavailable"),
 		JSON(http.MethodDelete, "/api/chats/{id}", UI, "deleteChat", "Delete a chat, stopping its answer first",
 			func(ctx context.Context, in ChatPath) (NoContent, error) {
 				if err := ready(); err != nil {
@@ -474,7 +486,7 @@ func chatBody(seq int64, c store.ChatRow) ChatBody {
 
 func chatItem(c store.ChatRow) ChatItem {
 	item := ChatItem{ID: c.ID, Title: c.Title, TitleSource: c.TitleSource, Model: c.Model, UpdatedAt: c.UpdatedAt,
-		PinnedAt: c.PinnedAt, ArchivedAt: c.ArchivedAt, ProjectID: c.ProjectID}
+		PinnedAt: c.PinnedAt, ArchivedAt: c.ArchivedAt, ProjectID: c.ProjectID, Temporary: c.Temporary}
 	if c.ActiveRun != "" {
 		item.ActiveRun = &ActiveRun{ID: c.ActiveRun, State: c.ActiveState}
 	}

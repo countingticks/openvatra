@@ -81,8 +81,8 @@ func TestDocumentListsEveryRoute(t *testing.T) {
 func TestDocumentEvents(t *testing.T) {
 	doc := decodeDoc(t, Document(Deps{}))
 	schemas := at(t, doc, "components", "schemas")
-	if n := len(at(t, schemas, "Event", "oneOf").([]any)); n != 40 {
-		t.Errorf("Event.oneOf has %d branches, want 40", n)
+	if n := len(at(t, schemas, "Event", "oneOf").([]any)); n != 41 {
+		t.Errorf("Event.oneOf has %d branches, want 41", n)
 	}
 	for _, name := range []string{"ConfigChangedEvent", "ModelStateEvent", "DownloadProgressEvent", "MessageCompletedEvent", "SchedStateEvent", "CatalogUpdatedEvent"} {
 		at(t, schemas, name)
@@ -103,6 +103,23 @@ func TestDocumentEvents(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"after", "log", "stream"}) {
 		t.Errorf("/api/events parameters = %v", names)
+	}
+}
+
+func TestDocumentTemporaryChats(t *testing.T) {
+	doc := decodeDoc(t, Document(Deps{}))
+	for _, name := range []string{"StartRun", "ChatItem", "ChatCreated", "ChatTemporary"} {
+		if got := at(t, doc, "components", "schemas", name, "properties", "temporary", "type"); got != "boolean" {
+			t.Errorf("%s.temporary = %v, want a boolean", name, got)
+		}
+	}
+	// updateChat's body has a path parameter beside it, so its schema is written in place.
+	if got := at(t, doc, "paths", "/api/chats/{id}", "patch", "requestBody", "content", "application/json", "schema",
+		"properties", "temporary", "type"); !slices.Equal(anyStrings(got), []string{"boolean", "null"}) {
+		t.Errorf("updateChat's temporary = %v, want a boolean or null", got)
+	}
+	if got := at(t, doc, "paths", "/api/chats/temporary", "delete", "operationId"); got != "deleteTemporaryChats" {
+		t.Errorf("operationId = %v", got)
 	}
 }
 

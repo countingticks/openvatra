@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/countingticks/openvatra/core/internal/api"
+	"github.com/countingticks/openvatra/core/internal/attachments"
 	"github.com/countingticks/openvatra/core/internal/chats"
 	"github.com/countingticks/openvatra/core/internal/config"
 	"github.com/countingticks/openvatra/core/internal/engine"
@@ -393,6 +394,121 @@ func waitExit(t *testing.T, done <-chan error) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("core did not exit")
+	}
+}
+
+// openStore opens the database of the core in dir, also while that core runs.
+func openStore(t *testing.T, dir string) *store.Store {
+	t.Helper()
+	st, err := store.Open(dir, event.NewBus(64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// seedOpenRun writes a chat whose only run has an input and no answer.
+func seedOpenRun(t *testing.T, st *store.Store, temporary bool, files ...event.Attachment) (chatID, runID string) {
+	t.Helper()
+	chatID, runID = store.NewID(), store.NewID()
+	add := func(stream string, ps ...event.Payload) {
+		t.Helper()
+		if _, err := st.Log().Append(context.Background(), stream, ps...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: temporary})
+	add("run:"+runID, event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: runID},
+		event.InputReceived{ChatID: chatID, Text: "a secret plan", Attachments: files, RequestID: runID})
+	return chatID, runID
+}
+
+func TestCoreDeletesTemporaryChatsWhenItStartsAndStops(t *testing.T) {
+	logDir := t.TempDir()
+	t.Setenv(logDirEnv, logDir)
+	dir := t.TempDir()
+	ctx := context.Background()
+
+	st := openStore(t, dir)
+	files := attachments.New(attachments.Config{Dir: filepath.Join(dir, "attachments"), Store: st})
+	a, err := files.Put(ctx, attachments.Upload{Name: "notes.md", Data: []byte("# Notes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, leftRun := seedOpenRun(t, st, true, a)
+	if err := files.Claim(ctx, left, []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	ordinary, ordinaryRun := seedOpenRun(t, st, false)
+	st.Close()
+
+	d, done := startCoreWith(t, []string{"--data-dir", dir})
+	if code := request(t, http.MethodGet, d.Port, "/api/chats/"+left, d.Token); code != http.StatusNotFound {
+		t.Errorf("GET the temporary chat = %d, want 404", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "attachments", left)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its files' folder: %v, want it gone", err)
+	}
+	var run api.RunSnapshot
+	if code := requestJSON(t, http.MethodGet, d.Port, "/api/runs/"+ordinaryRun, d.Token, nil, &run); code != http.StatusOK ||
+		run.State != "interrupted" {
+		t.Errorf("the ordinary chat's run = %d %+v, want it interrupted", code, run)
+	}
+
+	second := openStore(t, dir)
+	atStop, _ := seedOpenRun(t, second, true)
+	second.Close()
+	if code := request(t, http.MethodGet, d.Port, "/api/chats/"+atStop, d.Token); code != http.StatusOK {
+		t.Fatalf("GET the second temporary chat = %d, want 200", code)
+	}
+	shutdown(t, d.Port, d.Token)
+	waitExit(t, done)
+
+	after := openStore(t, dir)
+	if ids, err := after.TemporaryChats(ctx); err != nil || len(ids) != 0 {
+		t.Errorf("temporary chats after the stop = %q, %v, want none", ids, err)
+	}
+	if _, _, err := after.Chat(ctx, ordinary); err != nil {
+		t.Errorf("the ordinary chat: %v, want it kept", err)
+	}
+	log, err := os.ReadFile(filepath.Join(logDir, "core.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(log, []byte(ordinaryRun)) || bytes.Contains(log, []byte(leftRun)) {
+		t.Error("core.log should name the ordinary chat's run as interrupted, and not the temporary one's")
+	}
+	if bytes.Contains(log, []byte("secret")) {
+		t.Error("core.log holds a chat's text")
+	}
+}
+
+func TestDeleteTemporaryChatsGoesOnAfterAFailure(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, t.TempDir())
+	dir := t.TempDir()
+	files := attachments.New(attachments.Config{Dir: dir, Store: st})
+	odd := "not-a-uuid" // Files.DeleteChat refuses it
+	if _, err := st.Log().Append(ctx, "chat:"+odd, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true}); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := seedOpenRun(t, st, true)
+	ordinary, _ := seedOpenRun(t, st, false)
+
+	var forgotten []string
+	err := deleteTemporaryChats(ctx, st, files, func(id string) { forgotten = append(forgotten, id) })
+	if err == nil || !strings.Contains(err.Error(), odd) {
+		t.Errorf("deleteTemporaryChats = %v, want the first chat's error", err)
+	}
+	if !slices.Equal(forgotten, []string{odd, next}) {
+		t.Errorf("forgotten = %q, want both", forgotten)
+	}
+	if ids, err := st.TemporaryChats(ctx); err != nil || len(ids) != 0 {
+		t.Errorf("temporary chats = %q, %v, want none", ids, err)
+	}
+	if _, _, err := st.Chat(ctx, ordinary); err != nil {
+		t.Errorf("the ordinary chat: %v, want it kept", err)
 	}
 }
 

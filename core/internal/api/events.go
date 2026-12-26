@@ -48,6 +48,7 @@ var eventDocs = []eventDoc{
 	{event.ChatPinned{}.EventType(), reflect.TypeFor[event.ChatPinned]()},
 	{event.ChatArchived{}.EventType(), reflect.TypeFor[event.ChatArchived]()},
 	{event.ChatProject{}.EventType(), reflect.TypeFor[event.ChatProject]()},
+	{event.ChatTemporary{}.EventType(), reflect.TypeFor[event.ChatTemporary]()},
 	{event.ProjectCreated{}.EventType(), reflect.TypeFor[event.ProjectCreated]()},
 	{event.ProjectUpdated{}.EventType(), reflect.TypeFor[event.ProjectUpdated]()},
 	{event.ProjectDeleted{}.EventType(), reflect.TypeFor[event.ProjectDeleted]()},

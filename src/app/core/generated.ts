@@ -81,6 +81,10 @@ const injectedRtkApi = api
         }),
         providesTags: ['chats']
       }),
+      deleteTemporaryChats: build.mutation<DeleteTemporaryChatsApiResponse, DeleteTemporaryChatsApiArg>({
+        query: () => ({ url: `/api/chats/temporary`, method: 'DELETE' }),
+        invalidatesTags: ['chats']
+      }),
       deleteChat: build.mutation<DeleteChatApiResponse, DeleteChatApiArg>({
         query: (queryArg) => ({
           url: `/api/chats/${encodeURIComponent(String(queryArg.id))}`,
@@ -474,6 +478,8 @@ export type ListChatsApiResponse = /** status 200 OK */ ChatList
 export type ListChatsApiArg = {
   q?: string
 }
+export type DeleteTemporaryChatsApiResponse = unknown
+export type DeleteTemporaryChatsApiArg = void
 export type DeleteChatApiResponse = unknown
 export type DeleteChatApiArg = {
   id: string
@@ -493,6 +499,8 @@ export type UpdateChatApiArg = {
     pinned?: boolean | null
     /** empty = out of its project */
     projectId?: string | null
+    /** only false: keep a temporary chat */
+    temporary?: boolean | null
     title?: string | null
   }
 }
@@ -910,6 +918,8 @@ export type ChatItem = {
   projectId?: string
   /** search only: the best matching message */
   snippet?: SnippetPart[]
+  /** true until it is kept; no list or search has such a chat */
+  temporary?: boolean
   title: string
   titleSource: 'auto' | 'user'
   /** Unix ms */
@@ -1325,6 +1335,8 @@ export type DownloadProgressEvent = {
 export type ChatCreated = {
   model: string
   profile: string
+  /** not listed and not searched; deleted when the user leaves it */
+  temporary?: boolean
 }
 export type ChatCreatedEvent = {
   data: ChatCreated
@@ -1441,6 +1453,18 @@ export type ChatProjectEvent = {
   stream: string
   time: number
   type: 'chat.project'
+  v: number
+}
+export type ChatTemporary = {
+  temporary: boolean
+}
+export type ChatTemporaryEvent = {
+  data: ChatTemporary
+  /** durable events only */
+  seq?: number
+  stream: string
+  time: number
+  type: 'chat.temporary'
   v: number
 }
 export type ProjectCreated = {
@@ -1850,6 +1874,7 @@ export type Event =
   | ChatPinnedEvent
   | ChatArchivedEvent
   | ChatProjectEvent
+  | ChatTemporaryEvent
   | ProjectCreatedEvent
   | ProjectUpdatedEvent
   | ProjectDeletedEvent
@@ -2021,6 +2046,8 @@ export type StartRun = {
   requestId: string
   /** always: search the web for this message, whatever the chat's options say; with replace: last, for the turn's last message */
   search?: 'always'
+  /** the new chat is in no list and is deleted when another one starts or core stops; not with chatId or projectId */
+  temporary?: boolean
   text?: string
 }
 export type SearchStatus = {
@@ -2060,6 +2087,7 @@ export const {
   useRefreshCatalogMutation,
   useRemoveCatalogEntryMutation,
   useListChatsQuery,
+  useDeleteTemporaryChatsMutation,
   useDeleteChatMutation,
   useGetChatQuery,
   useUpdateChatMutation,

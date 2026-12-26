@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -723,7 +725,7 @@ func TestVersion6DatabaseWithChatsMigratesTo7AndFindsThemByTitleAndText(t *testi
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 23 {
+	if v, _ := s.Version(); v != 24 {
 		t.Fatalf("version = %d", v)
 	}
 	for q, want := range map[string]int{"cluj": 1, "eat": 1, "the bistro": 1, "zebras": 0, "walrus": 0, "penguin": 0} {
@@ -752,7 +754,7 @@ func TestVersion5DatabaseWithOldChatsMigratesAndHasNoChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.Version(); v != 23 {
+	if v, _ := s.Version(); v != 24 {
 		t.Fatalf("version = %d", v)
 	}
 	for _, table := range viewTables {
@@ -1191,13 +1193,18 @@ func TestMigration0020LeavesEarlierAnswersUnmatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chatID, runID := newChat(t, old, "one")
-	appendTo(t, old, "run:"+runID, answer(chatID, "a", false))
+	// Today's projector reads 0024's temporary column to index a message, so the messages are written by hand.
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	if _, err := old.writer().Exec(`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
+		VALUES (2, ?, 'r1', 'user', '[]', 1), (3, ?, 'r1', 'assistant', '[]', 1)`, chatID, chatID); err != nil {
+		t.Fatal(err)
+	}
 	old.Close()
 
 	s := openPicksStore(t, dir)
 	defer s.Close()
-	if v, _ := s.Version(); v != 23 {
+	if v, _ := s.Version(); v != 24 {
 		t.Fatalf("version = %d", v)
 	}
 	if got := linksOf(t, s, chatID); len(got) != 2 || got[0] != nil || got[1] != nil {
@@ -1286,13 +1293,14 @@ func TestMigration0022LeavesEarlierChatsNeitherPinnedNorArchived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The views write no column of 0022 for these events, so the older schema takes them.
-	chatID, _ := newChat(t, old, "one")
+	// The views write no later column for this event, so the older schema takes it.
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
 	old.Close()
 
 	s := openPicksStore(t, dir)
 	defer s.Close()
-	if v, _ := s.Version(); v != 23 {
+	if v, _ := s.Version(); v != 24 {
 		t.Fatalf("version = %d", v)
 	}
 	c, _, err := s.Chat(ctx, chatID)
@@ -1310,13 +1318,14 @@ func TestMigration0023LeavesEarlierChatsWithoutAProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The views write no column of 0023 for these events, so the older schema takes them.
-	chatID, _ := newChat(t, old, "one")
+	// The views write no later column for this event, so the older schema takes it.
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
 	old.Close()
 
 	s := openPicksStore(t, dir)
 	defer s.Close()
-	if v, _ := s.Version(); v != 23 {
+	if v, _ := s.Version(); v != 24 {
 		t.Fatalf("version = %d", v)
 	}
 	c, _, err := s.Chat(ctx, chatID)
@@ -1328,6 +1337,230 @@ func TestMigration0023LeavesEarlierChatsWithoutAProject(t *testing.T) {
 	}
 	if projects, _, err := s.Projects(ctx); err != nil || len(projects) != 0 {
 		t.Errorf("projects = %+v, %v, want none", projects, err)
+	}
+}
+
+func TestMigration0024LeavesEarlierChatsListedAndNotTemporary(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(dir, event.NewBus(16), embeddedUpTo(t, 23), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatID := NewID()
+	appendTo(t, old, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat"})
+	for _, q := range []string{
+		`INSERT INTO messages (seq, chat_id, run_id, role, parts, created_at)
+			VALUES (2, '` + chatID + `', 'r1', 'user', '[{"kind":"text","text":"zebra"}]', 1)`,
+		`INSERT INTO messages_fts (rowid, chat_id, body) VALUES (2, '` + chatID + `', 'zebra')`,
+	} {
+		if _, err := old.writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s := openPicksStore(t, dir)
+	defer s.Close()
+	if v, _ := s.Version(); v != 24 {
+		t.Fatalf("version = %d", v)
+	}
+	if readChat(t, s, chatID).Temporary {
+		t.Error("an earlier chat is temporary")
+	}
+	if rows, _, err := s.Chats(ctx); err != nil || !slices.Equal(chatIDs(rows), []string{chatID}) {
+		t.Errorf("Chats = %v, %v, want the chat", chatIDs(rows), err)
+	}
+	if got := hitIDs(search(t, s, "zebra")); !slices.Equal(got, []string{chatID}) {
+		t.Errorf("search = %v, want the chat", got)
+	}
+	if ids, err := s.TemporaryChats(ctx); err != nil || len(ids) != 0 {
+		t.Errorf("TemporaryChats = %v, %v, want none", ids, err)
+	}
+}
+
+// fillChat gives a new chat a run with quotes and a file, a rewound run and a user's title.
+func fillChat(t *testing.T, s *Store, created event.ChatCreated) (chatID string) {
+	t.Helper()
+	chatID = NewID()
+	appendTo(t, s, "chat:"+chatID, created)
+	first, rewound := NewID(), NewID()
+	appendTo(t, s, "run:"+first,
+		event.RunQueued{ChatID: chatID, Profile: "chat", Model: "m1", Origin: "user", RequestID: NewID()},
+		event.InputReceived{ChatID: chatID, Text: "walrus text", RequestID: NewID(),
+			Quotes:      []event.Quote{{Text: "walrus quote", Reply: "walrus reply"}, {Text: "bare quote"}},
+			Attachments: []event.Attachment{{ID: NewID(), Kind: "text", Name: "walrus.txt", Mime: "text/plain"}}},
+		event.MessageCompleted{ChatID: chatID, Model: "m1", Parts: []event.MessagePart{
+			{Kind: "reasoning", Text: "hidden"}, {Kind: "text", Text: "walrus "}, {Kind: "text", Text: "answer"}}},
+		event.CompactionCompleted{ChatID: chatID, Summary: "summary", FirstKeptSeq: 3},
+		event.RunFinished{ChatID: chatID, State: "done"})
+	queueRun(t, s, chatID, rewound, "taken back")
+	appendTo(t, s, "run:"+rewound, answer(chatID, "taken back too", false), event.RunFinished{ChatID: chatID, State: "done"})
+	appendTo(t, s, "chat:"+chatID, event.TurnRetracted{RunID: rewound}, event.ChatTitled{Title: "Walrus title", Source: "user"})
+	return chatID
+}
+
+func TestATemporaryChatIsNeitherListedNorSearchedButReadByID(t *testing.T) {
+	s, _ := newEventStore(t)
+	chatID := fillChat(t, s, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true})
+	kept, _ := newChat(t, s, "another walrus")
+	second := NewID()
+	appendTo(t, s, "chat:"+second, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true})
+
+	if rows, _, err := s.Chats(ctx); err != nil || !slices.Equal(chatIDs(rows), []string{kept}) {
+		t.Errorf("Chats = %v, %v, want only the other chat", chatIDs(rows), err)
+	}
+	if got := hitIDs(search(t, s, "walrus")); !slices.Equal(got, []string{kept}) {
+		t.Errorf("search = %v, want only the other chat", got)
+	}
+	if got := tableRows(t, s, "SELECT rowid FROM messages_fts WHERE chat_id = ?", chatID); len(got) != 0 {
+		t.Errorf("messages_fts holds %v of a temporary chat", got)
+	}
+	if c := readChat(t, s, chatID); !c.Temporary || c.Title != "Walrus title" {
+		t.Errorf("Chat = %+v, want it temporary with its title", c)
+	}
+	if msgs, runs, _, err := s.Transcript(ctx, chatID); err != nil || len(msgs) != 5 || len(runs) != 2 {
+		t.Errorf("Transcript = %d messages, %d runs, %v, want 5 and 2", len(msgs), len(runs), err)
+	}
+	if ids, err := s.TemporaryChats(ctx); err != nil || !slices.Equal(ids, []string{chatID, second}) {
+		t.Errorf("TemporaryChats = %v, %v, want both, oldest first", ids, err)
+	}
+}
+
+func TestAKeptChatIsIndexedLikeOneThatWasNeverTemporary(t *testing.T) {
+	index := func(s *Store) []string { return tableRows(t, s, "SELECT rowid, body FROM messages_fts ORDER BY rowid") }
+	never, _ := newEventStore(t)
+	fillChat(t, never, event.ChatCreated{Model: "m1", Profile: "chat"})
+	want := index(never)
+	if len(want) != 3 {
+		t.Fatalf("index = %q, want the title, an input and an answer", want)
+	}
+
+	s, _ := newEventStore(t)
+	chatID := fillChat(t, s, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true})
+	for _, step := range []string{"kept", "kept again"} {
+		appendTo(t, s, "chat:"+chatID, event.ChatTemporary{})
+		if got := index(s); !slices.Equal(got, want) {
+			t.Errorf("%s: index = %q\nwant %q", step, got, want)
+		}
+	}
+	if readChat(t, s, chatID).Temporary {
+		t.Error("still temporary")
+	}
+	if rows, _, err := s.Chats(ctx); err != nil || !slices.Equal(chatIDs(rows), []string{chatID}) {
+		t.Errorf("Chats = %v, %v, want the kept chat", chatIDs(rows), err)
+	}
+	queueRun(t, s, chatID, NewID(), "penguin")
+	if got := hitIDs(search(t, s, "penguin")); !slices.Equal(got, []string{chatID}) {
+		t.Errorf("search for a later message = %v, want the chat", got)
+	}
+}
+
+// filesWith is the database's files in dir that hold marker.
+func filesWith(t *testing.T, dir, marker string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, FileName+"*"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no database files: %v", err)
+	}
+	var found []string
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			if strings.HasSuffix(p, "-shm") { // the WAL's index: locked on Windows, and it holds no page content
+				continue
+			}
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), marker) {
+			found = append(found, filepath.Base(p))
+		}
+	}
+	return found
+}
+
+func TestADeletedTemporaryChatsTextIsInNoFile(t *testing.T) {
+	const marker = "zanzibarmarker"
+	dir := t.TempDir()
+	s, err := Open(dir, event.NewBus(4096))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	chatID, other := NewID(), NewID()
+	appendTo(t, s, "chat:"+chatID, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true})
+	appendTo(t, s, "chat:"+other, event.ChatCreated{Model: "m1", Profile: "chat"})
+	// Texts from a few bytes to several pages, between another chat's, so pages are split, shared and joined again.
+	for i := range 40 {
+		run, otherRun := NewID(), NewID()
+		queueRun(t, s, chatID, run, strings.Repeat(marker+" ", 1+i*i))
+		queueRun(t, s, other, otherRun, strings.Repeat("ordinary ", 1+i*7))
+		appendTo(t, s, "run:"+run, answer(chatID, strings.Repeat(marker+" ", 1+i*3), false))
+		if i%10 == 0 {
+			appendTo(t, s, "chat:"+chatID, event.TurnRetracted{RunID: run}, event.ChatTitled{Title: marker, Source: "user"})
+		}
+	}
+	if got := filesWith(t, dir, marker); len(got) == 0 {
+		t.Fatal("the marker is in no file before the delete, so this test sees nothing")
+	}
+
+	if err := s.DeleteChat(ctx, chatID); err != nil {
+		t.Fatal(err)
+	}
+	if got := filesWith(t, dir, marker); len(got) != 0 {
+		t.Errorf("the marker is still in %v", got)
+	}
+	if info, err := os.Stat(filepath.Join(dir, FileName+"-wal")); err != nil || info.Size() != 0 {
+		t.Errorf("write-ahead log = %v, %v, want it empty", info, err)
+	}
+	if msgs, _, _, err := s.Transcript(ctx, other); err != nil || len(msgs) != 40 {
+		t.Errorf("the other chat has %d messages, %v, want 40", len(msgs), err)
+	}
+}
+
+func TestDeletingAnotherChatLeavesTheWriteAheadLog(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, event.NewBus(64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	chatID, _ := newChat(t, s, "hello")
+	if err := s.DeleteChat(ctx, chatID); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, FileName+"-wal")); err != nil || info.Size() == 0 {
+		t.Errorf("write-ahead log = %v, %v, want it not cut", info, err)
+	}
+}
+
+func TestATemporaryChatIsDeletedWhileAReaderHoldsTheLog(t *testing.T) {
+	s, bus := newEventStore(t)
+	chatID := fillChat(t, s, event.ChatCreated{Model: "m1", Profile: "chat", Temporary: true})
+	if _, err := s.writer().Exec("PRAGMA busy_timeout = 50"); err != nil { // not the 5 s a busy cut may wait
+		t.Fatal(err)
+	}
+	tx, err := s.reader().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM chats").Scan(&n); err != nil { // the read starts here, not at Begin
+		t.Fatal(err)
+	}
+	_, live, cancel := bus.Subscribe(event.Filter{Streams: []string{"system"}})
+	defer cancel()
+
+	if err := s.DeleteChat(ctx, chatID); err != nil {
+		t.Fatalf("DeleteChat = %v, want nil", err)
+	}
+	select {
+	case e := <-live:
+		if e.Type != "chat.deleted" {
+			t.Errorf("published %s", e.Type)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no chat.deleted published")
 	}
 }
 

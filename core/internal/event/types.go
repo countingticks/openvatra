@@ -31,8 +31,9 @@ func (DownloadProgress) EventType() Type {
 
 // ChatCreated starts a chat on chat:<id>; the chat's first run follows on its own stream.
 type ChatCreated struct {
-	Model   string `json:"model"`
-	Profile string `json:"profile"`
+	Model     string `json:"model"`
+	Profile   string `json:"profile"`
+	Temporary bool   `json:"temporary,omitempty" doc:"not listed and not searched; deleted when the user leaves it"`
 }
 
 func (ChatCreated) EventType() Type { return Type{Name: "chat.created", V: 1, Class: Durable} }
@@ -146,6 +147,13 @@ type ChatProject struct {
 }
 
 func (ChatProject) EventType() Type { return Type{Name: "chat.project", V: 1, Class: Durable} }
+
+// ChatTemporary keeps a temporary chat; only false is ever written.
+type ChatTemporary struct {
+	Temporary bool `json:"temporary"`
+}
+
+func (ChatTemporary) EventType() Type { return Type{Name: "chat.temporary", V: 1, Class: Durable} }
 
 // ProjectCreated starts a project on project:<id>.
 type ProjectCreated struct {
@@ -564,7 +572,7 @@ func (AttachmentIndexing) EventType() Type {
 var Types = []Payload{
 	ConfigChanged{}, ModelState{}, DownloadProgress{},
 	ChatCreated{}, ChatTitled{}, ChatModel{}, ChatOptions{}, ChatBranched{}, TurnRetracted{}, ChatDeleted{},
-	ChatPinned{}, ChatArchived{}, ChatProject{}, ChatContext{},
+	ChatPinned{}, ChatArchived{}, ChatProject{}, ChatTemporary{}, ChatContext{},
 	ProjectCreated{}, ProjectUpdated{}, ProjectDeleted{},
 	RunQueued{}, InputReceived{}, RunStarted{}, RunPaused{}, RunResumed{}, RunFinished{},
 	MessageDelta{}, ReasoningDelta{}, PromptProgress{}, MessagePartial{}, MessageCompleted{}, CompactionCompleted{},

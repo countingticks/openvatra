@@ -666,6 +666,62 @@ func TestForgetChat(t *testing.T) {
 	})
 }
 
+func TestAPrivatePromptIsNeverWritten(t *testing.T) {
+	// The server logs "chat A" only for a request that leaves cache_prompt on, and "chat one-off" for any other.
+	private := func(f *slotFixture, key string) {
+		t.Helper()
+		f.set(func(s *slotServer) { s.prompt, s.cached = 2000, 0 })
+		req := request(key)
+		req.Private = true
+		f.complete(req)
+	}
+
+	t.Run("before another chat, after it and at an unload", func(t *testing.T) {
+		f := newSlotFixture(t, nil)
+		private(f, "A")
+		private(f, "A")
+		f.chat("B", 100, 0)
+		private(f, "A")
+		f.oneOff(true)
+		private(f, "A")
+		f.unload()
+		f.want("chat A", "chat A", "chat B", "chat A", "chat one-off", "chat A", "stop m")
+		if got := f.files(); len(got) != 0 {
+			t.Fatalf("files = %v, want none", got)
+		}
+	})
+
+	t.Run("at Close", func(t *testing.T) {
+		f := newSlotFixture(t, nil)
+		private(f, "A")
+		f.p.Close()
+		f.want("chat A", "stop m")
+		if got := f.files(); len(got) != 0 {
+			t.Fatalf("files = %v, want none", got)
+		}
+	})
+
+	t.Run("until its chat is kept and answers again", func(t *testing.T) {
+		f := newSlotFixture(t, nil)
+		private(f, "A")
+		f.chat("A", 2000, 0)
+		f.unload()
+		f.want("chat A", "chat A", "save A", "stop m")
+		if got := f.files(); len(got) != 1 {
+			t.Fatalf("files = %v, want the kept chat's", got)
+		}
+	})
+
+	t.Run("and another chat's prompt still is", func(t *testing.T) {
+		f := newSlotFixture(t, nil)
+		private(f, "A")
+		f.chat("B", 2000, 0)
+		private(f, "A")
+		f.unload()
+		f.want("chat A", "chat B", "save B", "chat A", "stop m")
+	})
+}
+
 func TestSlotCacheOnClose(t *testing.T) {
 	t.Run("a save that can't finish is not started", func(t *testing.T) {
 		f := newSlotFixture(t, nil)

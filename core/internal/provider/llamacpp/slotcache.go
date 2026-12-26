@@ -45,6 +45,8 @@ type slotCache struct {
 	last   string // the last key, kept through one-off calls
 	tokens int    // of last: its prompt and answer
 	saved  int    // of last: how many of tokens, from the start, its file covers; 0 = no file
+	// private: the owner's last call was Private, so what the slot holds is never saved.
+	private bool
 
 	readSpeed  float64 // prompt tokens per second; 0 = unknown
 	writeSpeed float64 // bytes per second
@@ -101,9 +103,9 @@ func hasFlag(args []string, names ...string) bool {
 }
 
 // beginCall waits for l's turn and makes the slot ready for key's prompt ("" = a one-off): it saves the chat the slot
-// holds and restores key's. chatFollows: the chat's own answer comes right after this one-off. Without an error the
-// caller has the turn and gives it back with endCall or endProxyCall.
-func (r *Provider) beginCall(ctx context.Context, l *loaded, key string, chatFollows bool) error {
+// holds and restores key's, unless key's is private: that has no file. chatFollows: the chat's own answer comes right
+// after this one-off. Without an error the caller has the turn and gives it back with endCall or endProxyCall.
+func (r *Provider) beginCall(ctx context.Context, l *loaded, key string, private, chatFollows bool) error {
 	c := l.cache
 	if c == nil {
 		return nil
@@ -120,7 +122,7 @@ func (r *Provider) beginCall(ctx context.Context, l *loaded, key string, chatFol
 	if !(key == "" && chatFollows && c.ramKeepsLast()) {
 		worked = r.saveSlot(l)
 	}
-	if key != "" && (!worked || ctx.Err() == nil) && r.restoreSlot(l, key) {
+	if key != "" && (!worked || ctx.Err() == nil) && r.restoreSlot(l, key, private) {
 		worked = true
 	}
 	if worked && ctx.Err() != nil {
@@ -152,7 +154,7 @@ func (r *Provider) endCall(l *loaded, req provider.Request, s *stream, ok bool) 
 	case req.CacheKey == "":
 		c.owner = ""
 	default:
-		c.owner, c.last = req.CacheKey, req.CacheKey
+		c.owner, c.last, c.private = req.CacheKey, req.CacheKey, req.Private
 		c.tokens = s.processed
 		if s.usage != nil {
 			c.tokens = s.usage.PromptTokens + s.usage.CompletionTokens
@@ -223,7 +225,7 @@ func (r *Provider) slotAction(l *loaded, action, file string) (out slotAnswer, s
 func (r *Provider) saveSlot(l *loaded) bool {
 	c := l.cache
 	key := c.owner
-	if key == "" || c.off || !c.worthSaving(r.disk.size(c.folder, key) > 0) {
+	if key == "" || c.private || c.off || !c.worthSaving(r.disk.size(c.folder, key) > 0) {
 		return false
 	}
 	size := c.expectedSize(c.tokens)
@@ -261,13 +263,13 @@ func (r *Provider) saveSlot(l *loaded) bool {
 
 // restoreSlot gives the server key's saved prompt back, if there is one, and reports whether it asked the server to.
 // Afterwards tokens and saved are key's.
-func (r *Provider) restoreSlot(l *loaded, key string) bool {
+func (r *Provider) restoreSlot(l *loaded, key string, private bool) bool {
 	c := l.cache
 	if c.last == key && c.ramKeepsLast() {
 		return false // only one-off calls came in between: llama-server still has it
 	}
 	c.tokens, c.saved = 0, 0
-	if r.cacheLimit() <= 0 || r.disk.size(c.folder, key) == 0 {
+	if private || r.cacheLimit() <= 0 || r.disk.size(c.folder, key) == 0 {
 		return false
 	}
 	out, status, took, err := r.slotAction(l, "restore", r.disk.file(c.folder, key))

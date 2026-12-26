@@ -13,9 +13,12 @@ import (
 	"github.com/countingticks/openvatra/core/internal/store"
 )
 
-// CheckSpec is s with the default profile and its quotes trimmed, or ErrBadInput when s can't be sent whatever the
-// chat holds. It reads no store; Start calls it first.
+// CheckSpec is s with the default profile and its quotes trimmed, or ErrBadInput or ErrBadTemporary when s can't be
+// sent whatever the chat holds. It reads no store; Start calls it first.
 func (e *Engine) CheckSpec(s Spec) (Spec, error) {
+	if s.Temporary && (s.ChatID != "" || s.ProjectID != "") {
+		return Spec{}, ErrBadTemporary
+	}
 	if s.Profile == "" {
 		s.Profile = defaultProfile
 	}
@@ -102,7 +105,8 @@ func (e *Engine) appendSendLocked(ctx context.Context, s Spec) (Ref, error) {
 		if err := e.checkVision(ctx, model, sent); err != nil {
 			return Ref{}, err
 		}
-		head = []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile}, event.ChatModel{Model: model}}
+		head = []event.Payload{event.ChatCreated{Model: model, Profile: s.Profile, Temporary: s.Temporary},
+			event.ChatModel{Model: model}}
 		if s.Options != nil && !s.Options.Equal(event.DefaultChatOptions()) {
 			head = append(head, *s.Options)
 		}
